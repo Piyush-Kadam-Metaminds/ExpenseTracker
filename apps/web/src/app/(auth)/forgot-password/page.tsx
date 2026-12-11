@@ -34,7 +34,7 @@ export default function ForgotPasswordPage() {
           <Notice>{sent} The link expires in 60 minutes.</Notice>
         </div>
       ) : (
-        <form onSubmit={(e) => void onSubmit(e)} className="mt-6 space-y-4">
+        <form method="post" onSubmit={(e) => void onSubmit(e)} className="mt-6 space-y-4">
           <ErrorBanner message={error} />
           <Field label="Work email">
             <Input name="email" type="email" autoComplete="email" required autoFocus />

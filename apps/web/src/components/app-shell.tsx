@@ -14,6 +14,7 @@ const NAV: { href: string; label: string; roles?: Role[] }[] = [
   { href: '/finance', label: 'Payouts', roles: ['FINANCE', 'ADMIN', 'AUDITOR'] },
   { href: '/admin/people', label: 'People', roles: ['ADMIN', 'AUDITOR'] },
   { href: '/admin/organization', label: 'Organization', roles: ['ADMIN'] },
+  { href: '/admin/approvals', label: 'Approval rules', roles: ['ADMIN', 'AUDITOR'] },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {

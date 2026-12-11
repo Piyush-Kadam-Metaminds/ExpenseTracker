@@ -6,8 +6,8 @@ import { ExpenseForm } from '@/components/expense-form';
 import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, Spinner, StatusBadge, Textarea } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
-import { ACTION_LABEL, dateTime, day, money, PAYMENT_MODE_LABEL } from '@/lib/format';
-import type { Expense } from '@/lib/types';
+import { ACTION_LABEL, dateTime, day, money, PAYMENT_MODE_LABEL, STEP_STATUS_LABEL } from '@/lib/format';
+import type { ApprovalStep, Expense } from '@/lib/types';
 
 function ExpenseDetail() {
   const { id } = useParams<{ id: string }>();
@@ -100,7 +100,9 @@ function ExpenseDetail() {
                   <Detail label="Department">{expense.department?.name ?? '—'}</Detail>
                   <Detail label="Paid with">{PAYMENT_MODE_LABEL[expense.paymentMode]}</Detail>
                   <Detail label="Billable">{expense.billable ? 'Yes' : 'No'}</Detail>
-                  <Detail label="Approver">{expense.approver?.name ?? 'Your reporting manager'}</Detail>
+                  <Detail label={expense.status === 'SUBMITTED' ? 'Waiting on' : 'Approver'}>
+                    {expense.awaitingRole === 'FINANCE' ? 'Finance team' : (expense.approver?.name ?? 'Your reporting manager')}
+                  </Detail>
                   {expense.paymentReference && <Detail label="Payment reference">{expense.paymentReference}</Detail>}
                   <div className="sm:col-span-2">
                     <Detail label="Description">{expense.description || '—'}</Detail>
@@ -148,6 +150,8 @@ function ExpenseDetail() {
           {(p.canSchedule || p.canPay) && <FinanceActions expense={expense} busy={busy} act={act} />}
         </div>
 
+        <div className="space-y-6">
+        {expense.approvalSteps.length > 0 && <ApprovalChain steps={expense.approvalSteps} />}
         <Card className="h-fit p-6">
           <h2 className="text-sm font-semibold text-slate-900">History</h2>
           <ol className="mt-4 space-y-4">
@@ -162,8 +166,48 @@ function ExpenseDetail() {
             ))}
           </ol>
         </Card>
+        </div>
       </div>
     </div>
+  );
+}
+
+const STEP_DOT: Record<string, string> = {
+  APPROVED: 'bg-emerald-500',
+  PENDING: 'bg-amber-500 ring-4 ring-amber-100',
+  WAITING: 'bg-slate-300',
+  SKIPPED: 'bg-white ring-1 ring-inset ring-slate-300',
+  REJECTED: 'bg-red-500',
+  SENT_BACK: 'bg-orange-500',
+};
+
+/** The approvers this claim goes through, in order, with where it stands now. */
+function ApprovalChain({ steps }: { steps: ApprovalStep[] }) {
+  return (
+    <Card className="h-fit p-6">
+      <h2 className="text-sm font-semibold text-slate-900">Approval path</h2>
+      <ol className="mt-4 space-y-4">
+        {steps.map((s) => {
+          const who = s.decidedBy?.name ?? s.approver?.name ?? (s.awaitingRole === 'FINANCE' ? 'Anyone in finance' : null);
+          return (
+            <li key={s.id} className={`flex gap-3 ${s.status === 'SKIPPED' ? 'opacity-60' : ''}`}>
+              <span aria-hidden className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${STEP_DOT[s.status]}`} />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-900">
+                  {s.label}
+                  {who && s.label !== who && <span className="font-normal text-slate-600"> · {who}</span>}
+                </p>
+                <p className="text-xs text-slate-500">
+                  {STEP_STATUS_LABEL[s.status]}
+                  {s.decidedAt && ` · ${dateTime(s.decidedAt)}`}
+                </p>
+                {s.note && <p className="mt-1 text-sm text-slate-700">{s.note}</p>}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </Card>
   );
 }
 

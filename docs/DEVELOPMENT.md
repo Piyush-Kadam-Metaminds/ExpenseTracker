@@ -13,7 +13,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Employees | Invite, edit, roles, reporting manager, deactivate (pending approvals move to the person's own manager) | EMP-01 (no CSV yet), EMP-02, EMP-03, EMP-04, EMP-06 |
 | Expenses | Create and delete drafts, edit drafts and sent-back claims, submit, status tracking, full history (a submitted claim can no longer be deleted) | EXP-01, EXP-03, EXP-11, EXP-12 |
 | Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default 500 in the company's base currency) | RCP-01, RCP-07 (local disk, not write-once yet) |
-| Approvals | Multi-level chains from admin rules matched on amount, category, department, project and grade; steps are reporting manager, project manager, department head, finance or a named person. Steps nobody fills, the filer, or a repeat approver are skipped with the reason shown. Without a matching rule the reporting manager approves. Approve, send back or reject (comment required for the last two); nobody approves their own claim. Admin screens for rules come next (API only for now) | APR-01, APR-02, APR-03, APR-09 |
+| Approvals | Multi-level chains from admin rules matched on amount, category, department, project and grade; steps are reporting manager, project manager, department head, finance or a named person. Steps nobody fills, the filer, or a repeat approver are skipped with the reason shown. Without a matching rule the reporting manager approves. Approve, send back or reject (comment required for the last two); nobody approves their own claim. Admins manage rules on the Approval rules page and set department heads and project managers on Organization; each claim shows its approval path | APR-01, APR-02, APR-03, APR-09 |
 | Reimbursement | Finance schedules and marks claims paid with a reference; finance cannot pay their own claim | REI-01, REI-02 (per claim, no batches yet) |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
@@ -107,6 +107,7 @@ npm run build
 - A new table with a `tenantId` needs its own policy migration. The tenancy test fails until it has one.
 - Status changes are compare-and-set updates inside a transaction that also writes the history event, so two people acting at once cannot both succeed.
 - The browser-supplied file name and type are never trusted for receipts.
+- Every `<form>` has `method="post"` (enforced by lint), so a submit before the page's JavaScript loads never puts passwords or other fields in the URL.
 - Changing the schema: edit `prisma/schema.prisma`, then `npx prisma migrate dev --name <change>`, and commit the migration.
 
 ## Decisions recorded for the product owner
@@ -130,10 +131,9 @@ These were settled by the working session and can be overruled.
 
 ## Known gaps, in planned order
 
-1. Web screens for approval rules, department heads and project managers, and the approval chain on each claim.
-2. Delegation and escalation (APR-05, APR-06), bulk approval (APR-04).
-3. Budgets (module 7), analytics (module 9), payment batches and bank files (REI-02, REI-03).
-4. Object storage with write-once retention for receipts.
-5. AI layer, starting with receipt extraction (AI-01).
-6. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
-7. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.
+1. Delegation and escalation (APR-05, APR-06), bulk approval (APR-04).
+2. Budgets (module 7), analytics (module 9), payment batches and bank files (REI-02, REI-03).
+3. Object storage with write-once retention for receipts.
+4. AI layer, starting with receipt extraction (AI-01).
+5. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
+6. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.

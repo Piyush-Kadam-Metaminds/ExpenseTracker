@@ -16,8 +16,48 @@ export interface Me {
 }
 
 export interface Category { id: string; code: string; name: string; receiptRequiredAbove: string }
-export interface Department { id: string; name: string; code: string }
-export interface Project { id: string; code: string; name: string; client: string | null; billable: boolean; active: boolean }
+export interface Department { id: string; name: string; code: string; head?: Ref | null }
+export interface Project {
+  id: string;
+  code: string;
+  name: string;
+  client: string | null;
+  billable: boolean;
+  active: boolean;
+  manager?: Ref | null;
+}
+
+export type ApprovalStepKind = 'REPORTING_MANAGER' | 'PROJECT_MANAGER' | 'DEPARTMENT_HEAD' | 'FINANCE' | 'SPECIFIC_USER';
+export type ApprovalStepStatus = 'WAITING' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'SENT_BACK' | 'SKIPPED';
+
+export interface ApprovalStep {
+  id: string;
+  position: number;
+  kind: ApprovalStepKind;
+  label: string;
+  status: ApprovalStepStatus;
+  note: string | null;
+  awaitingRole: Role | null;
+  decidedAt: string | null;
+  approver: Ref | null;
+  decidedBy: Ref | null;
+}
+
+export interface ApprovalRule {
+  id: string;
+  name: string;
+  priority: number;
+  active: boolean;
+  minAmount: string | null;
+  grade: string | null;
+  categoryId: string | null;
+  departmentId: string | null;
+  projectId: string | null;
+  category: Ref | null;
+  department: Ref | null;
+  project: { id: string; code: string; name: string } | null;
+  steps: { position: number; kind: ApprovalStepKind; user: Ref | null }[];
+}
 
 export interface ExpenseListItem {
   id: string;
@@ -66,6 +106,8 @@ export interface Expense {
   project: { id: string; code: string; name: string } | null;
   user: Ref & { email: string };
   approver: Ref | null;
+  awaitingRole: Role | null;
+  approvalSteps: ApprovalStep[];
   receipts: Receipt[];
   events: ExpenseEvent[];
   permissions: { canEdit: boolean; canDecide: boolean; canSchedule: boolean; canPay: boolean };

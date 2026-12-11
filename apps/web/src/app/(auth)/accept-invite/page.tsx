@@ -32,7 +32,7 @@ function AcceptInviteForm() {
     <Card className="p-8">
       <h1 className="text-xl font-semibold text-slate-900">Set your password</h1>
       <p className="mt-1 text-sm text-slate-600">You have been invited to file expenses. Choose a password to finish.</p>
-      <form onSubmit={(e) => void onSubmit(e)} className="mt-6 space-y-4">
+      <form method="post" onSubmit={(e) => void onSubmit(e)} className="mt-6 space-y-4">
         <ErrorBanner message={error} />
         <Field label="Password" hint="At least 12 characters.">
           <Input name="password" type="password" required minLength={12} autoComplete="new-password" autoFocus />

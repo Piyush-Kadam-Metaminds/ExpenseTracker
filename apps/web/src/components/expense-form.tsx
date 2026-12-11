@@ -82,7 +82,7 @@ export function ExpenseForm({
   const today = todayIn(me.tenant.timezone);
 
   return (
-    <form onSubmit={(e) => void handle(e)} className="space-y-5">
+    <form method="post" onSubmit={(e) => void handle(e)} className="space-y-5">
       <ErrorBanner message={error} />
       <div className="grid gap-5 sm:grid-cols-2">
         <Field label="Date">

@@ -46,7 +46,7 @@ function ResetForm() {
           </Link>
         </div>
       ) : (
-        <form onSubmit={(e) => void onSubmit(e)} className="mt-6 space-y-4">
+        <form method="post" onSubmit={(e) => void onSubmit(e)} className="mt-6 space-y-4">
           <ErrorBanner message={error} />
           <Field label="New password" hint="At least 12 characters.">
             <Input name="password" type="password" required minLength={12} autoComplete="new-password" autoFocus />

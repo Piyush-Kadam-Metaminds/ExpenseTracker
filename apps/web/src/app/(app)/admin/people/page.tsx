@@ -164,7 +164,7 @@ export default function PeoplePage() {
         {isAdmin && editing && (
           <Card className="p-6">
             <h2 className="mb-4 text-sm font-semibold text-slate-900">Edit {editing.name}</h2>
-            <form key={editing.id} onSubmit={(e) => void onSave(e)} className="space-y-4">
+            <form method="post" key={editing.id} onSubmit={(e) => void onSave(e)} className="space-y-4">
               {personFields(editing)}
               <div className="flex gap-3">
                 <Button type="submit" disabled={busy}>
@@ -248,7 +248,7 @@ export default function PeoplePage() {
         {isAdmin && (
           <Card className="p-6">
             <h2 className="mb-4 text-sm font-semibold text-slate-900">Invite someone</h2>
-            <form onSubmit={(e) => void onInvite(e)} className="space-y-4">
+            <form method="post" onSubmit={(e) => void onInvite(e)} className="space-y-4">
               {personFields()}
               <Button type="submit" disabled={busy}>
                 Create invite

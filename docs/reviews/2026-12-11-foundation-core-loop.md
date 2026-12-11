@@ -24,3 +24,17 @@ One review round, two fresh reviewers in parallel (API; web and docs), on commit
 | 18 | Docs | nit | "Default ₹500" is only true for INR companies | Fixed |
 | 19 | Infra | nit | Dev Postgres published on all interfaces | Fixed: bound to 127.0.0.1 |
 | 20 | API | nit | Payment reference stored in both the column and the history comment | Recorded: intentional, so the history reads on its own |
+
+# Review record: auditors read-only, paged lists (PR #3)
+
+One review round, one fresh reviewer, on commit ece7a00. Fixes land in the commit that adds this section.
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | A late Show more answer could land on a list whose filter had changed | Fixed: answers for any other query are dropped |
+| 2 | should-fix | Offset paging could skip or repeat rows that tie on date and time | Fixed: id added as a final sort key; test checks pages are disjoint and in order. Rows filed between two page loads can still shift the offset by a few; recorded, since Show more re-reads the total and a reload fixes it |
+| 3 | should-fix | A failed Show more hid the rows already loaded | Fixed: its error shows beside the button with Try again |
+| 4 | should-fix | New expense was offered to auditor-only users | Fixed: hidden, with an explanation in the empty state |
+| 5 | should-fix | Auditor-only users could still edit, delete or add receipts to an old draft | Fixed: every filer action needs a working role, and canEdit says so; test covers each |
+| 6 | nit | Paging test compared only first rows | Fixed |
+| 7 | nit | Auditor read test depended on an earlier test paying an expense | Fixed: test makes its own data |

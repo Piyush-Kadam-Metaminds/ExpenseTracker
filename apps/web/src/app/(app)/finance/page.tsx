@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { LoadMore } from '@/components/load-more';
 import { ExpenseTable } from '@/components/expense-table';
 import { Card, EmptyState, ErrorBanner, PageHeader, Spinner } from '@/components/ui';
-import { api, errorMessage } from '@/lib/api';
-import type { ExpenseListItem, ExpenseStatus } from '@/lib/types';
+import type { ExpenseStatus } from '@/lib/types';
+import { useExpenseList } from '@/lib/use-expense-list';
 
 const TABS: { status: ExpenseStatus; label: string }[] = [
   { status: 'APPROVED', label: 'Ready to pay' },
@@ -15,20 +16,9 @@ const TABS: { status: ExpenseStatus; label: string }[] = [
 
 export default function FinancePage() {
   const [status, setStatus] = useState<ExpenseStatus>('APPROVED');
-  const [items, setItems] = useState<ExpenseListItem[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const list = useExpenseList(`view=finance&status=${status}`);
+  const { items, error } = list;
 
-  useEffect(() => {
-    let current = true;
-    setItems(null);
-    setError(null);
-    api<{ items: ExpenseListItem[] }>(`/expenses?view=finance&status=${status}`)
-      .then((r) => current && setItems(r.items))
-      .catch((e: unknown) => current && setError(errorMessage(e)));
-    return () => {
-      current = false;
-    };
-  }, [status]);
 
   return (
     <>
@@ -50,7 +40,12 @@ export default function FinancePage() {
       </div>
       <ErrorBanner message={error} />
       <Card>
-        {error ? null : !items ? <Spinner /> : items.length === 0 ? <EmptyState title="Nothing in this list" /> : <ExpenseTable items={items} showOwner />}
+        {error ? null : !items ? <Spinner /> : items.length === 0 ? <EmptyState title="Nothing in this list" /> : (
+          <>
+            <ExpenseTable items={items} showOwner />
+            <LoadMore shown={items.length} total={list.total} busy={list.loadingMore} error={list.moreError} onClick={() => void list.loadMore()} />
+          </>
+        )}
       </Card>
     </>
   );

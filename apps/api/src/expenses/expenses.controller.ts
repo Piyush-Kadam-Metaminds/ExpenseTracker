@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, P
 import { Role } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
+import { FILERS } from '../common/roles';
 import { ReceiptsService } from '../receipts/receipts.service';
 import { CommentDto, CreateExpenseDto, ListExpensesQuery, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
 import { ExpensesService } from './expenses.service';
@@ -24,16 +25,19 @@ export class ExpensesController {
   }
 
   @Post()
+  @Roles(...FILERS)
   create(@CurrentUser() u: AuthUser, @Body() dto: CreateExpenseDto) {
     return this.expenses.create(u, dto);
   }
 
   @Patch(':id')
+  @Roles(...FILERS)
   update(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateExpenseDto) {
     return this.expenses.update(u, id, dto);
   }
 
   @Delete(':id')
+  @Roles(...FILERS)
   @HttpCode(204)
   async remove(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
     const keys = await this.expenses.remove(u, id);
@@ -42,6 +46,7 @@ export class ExpensesController {
 
   @Post(':id/submit')
   @HttpCode(200)
+  @Roles(...FILERS)
   submit(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.expenses.submit(u, id);
   }

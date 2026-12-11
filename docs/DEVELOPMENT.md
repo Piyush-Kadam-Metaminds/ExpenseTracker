@@ -62,6 +62,15 @@ npm run build
 - The browser-supplied file name and type are never trusted for receipts.
 - Changing the schema: edit `prisma/schema.prisma`, then `npx prisma migrate dev --name <change>`, and commit the migration.
 
+## Decisions recorded for the product owner
+
+These were settled by the working session and can be overruled.
+
+| Date | Decision | Reason |
+| --- | --- | --- |
+| 2026-12-11 | A user whose only role is Auditor cannot file or submit expenses | The BRD defines Auditor as read-only; anyone who also files claims gets the Employee role too |
+| 2026-12-11 | Lists load 50 at a time with a Show more button | Keeps pages fast for finance and auditors with long histories |
+
 ## Known gaps, in planned order
 
 1. Database row-level security as a second tenant wall (today isolation is enforced in the API layer and covered by tests).

@@ -74,3 +74,16 @@ One round: a correctness reviewer (who also ran 200 interleaved cross-tenant req
 | 8 | Harm | nit | The upgrade section did not say how you know you need it | Fixed: it opens with the error message |
 | 9 | Harm | nit | Healthcheck could pass while init scripts ran | Fixed: checks over TCP |
 | 10 | Correctness | nit | Sign-in, invite and reset stay in system mode for their later updates, not only the first lookup | Recorded: those updates are by primary key from that lookup; narrowing them is a follow-up |
+
+# Review record: multi-level approval routing, API (PR #6)
+
+One round, one fresh reviewer (correctness plus a harm check on the migration), on commit 2bfd2dd. Fixes land in the commit that adds this section.
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Deactivating finance users or removing their Finance role could leave a claim at a finance step with nobody able to decide it | Fixed: both changes are refused while a waiting claim would have no eligible finance approver; test covers it |
+| 2 | should-fix | A decision could race a deactivation and copy a stale next approver onto the claim | Fixed: decisions run in serializable transactions |
+| 3 | should-fix | Moving a deactivated person's steps to their manager could give the manager two steps of one chain | Fixed: refused with a 409 asking for a different manager; test covers it |
+| 4 | nit | "Hardware over 50,000" is implemented as "at least 50,000" | Recorded as a decision in DEVELOPMENT.md |
+| 5 | harm | Claims submitted by the old API after the migration would have no chain | Recorded: deploy migration and code together; the backfill statements can be rerun (DEVELOPMENT.md) |
+| 6 | self-found | Someone who approved an earlier step and holds Finance could also approve the finance step | Fixed: refused, hidden from their Approvals list, and finance steps need someone other than the filer or earlier approvers; test covers it |

@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsNotEmpty, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsBoolean, IsNotEmpty, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf } from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const upperTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() : value);
@@ -20,6 +20,10 @@ export class UpdateDepartmentDto {
 
   @IsOptional() @Transform(upperTrim) @Matches(CODE, { message: CODE_MSG })
   code?: string;
+
+  /** Approves the department-head step; null clears it. */
+  @ValidateIf((_o, v) => v !== null && v !== undefined) @IsUUID()
+  headId?: string | null;
 }
 
 export class CreateProjectDto {
@@ -51,4 +55,8 @@ export class UpdateProjectDto {
 
   @IsOptional() @IsBoolean()
   active?: boolean;
+
+  /** Approves the project-manager step; null clears it. */
+  @ValidateIf((_o, v) => v !== null && v !== undefined) @IsUUID()
+  managerId?: string | null;
 }

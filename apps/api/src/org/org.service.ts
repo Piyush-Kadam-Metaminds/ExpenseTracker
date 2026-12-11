@@ -1,5 +1,5 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, UserStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateDepartmentDto, CreateProjectDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 
@@ -8,7 +8,11 @@ export class OrgService {
   constructor(private readonly prisma: PrismaService) {}
 
   listDepartments(tenantId: string) {
-    return this.prisma.department.findMany({ where: { tenantId }, orderBy: { name: 'asc' } });
+    return this.prisma.department.findMany({
+      where: { tenantId },
+      orderBy: { name: 'asc' },
+      include: { head: { select: { id: true, name: true } } },
+    });
   }
 
   createDepartment(tenantId: string, dto: CreateDepartmentDto) {
@@ -17,6 +21,7 @@ export class OrgService {
 
   async updateDepartment(tenantId: string, id: string, dto: UpdateDepartmentDto) {
     await this.exists(this.prisma.department.findFirst({ where: { id, tenantId } }), 'Department');
+    if (dto.headId) await this.assertActivePerson(tenantId, dto.headId);
     return this.unique(() => this.prisma.department.update({ where: { id }, data: dto }));
   }
 
@@ -24,6 +29,7 @@ export class OrgService {
     return this.prisma.project.findMany({
       where: { tenantId, ...(includeInactive ? {} : { active: true }) },
       orderBy: { code: 'asc' },
+      include: { manager: { select: { id: true, name: true } } },
     });
   }
 
@@ -33,6 +39,7 @@ export class OrgService {
 
   async updateProject(tenantId: string, id: string, dto: UpdateProjectDto) {
     await this.exists(this.prisma.project.findFirst({ where: { id, tenantId } }), 'Project');
+    if (dto.managerId) await this.assertActivePerson(tenantId, dto.managerId);
     return this.unique(() => this.prisma.project.update({ where: { id }, data: dto }));
   }
 
@@ -42,6 +49,11 @@ export class OrgService {
       orderBy: { name: 'asc' },
       select: { id: true, code: true, name: true, receiptRequiredAbove: true },
     });
+  }
+
+  private async assertActivePerson(tenantId: string, userId: string) {
+    const user = await this.prisma.user.findFirst({ where: { id: userId, tenantId } });
+    if (!user || user.status !== UserStatus.ACTIVE) throw new BadRequestException('Choose an active person from your company');
   }
 
   private async exists<T>(query: Promise<T | null>, label: string): Promise<T> {

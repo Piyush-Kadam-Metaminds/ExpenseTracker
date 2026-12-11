@@ -7,7 +7,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider  = "postgresql"
   // The API's restricted role, subject to row-level security.
   url       = env("DATABASE_URL")
   // The owner, for migrations only.
@@ -79,6 +79,9 @@ model Tenant {
   receipts      Receipt[]
   events        ExpenseEvent[]
   notifications Notification[]
+  approvalRules ApprovalRule[]
+  ruleSteps     ApprovalRuleStep[]
+  approvalSteps ExpenseApproval[]
 }
 
 model User {
@@ -111,10 +114,15 @@ model User {
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
 
-  expenses      Expense[]      @relation("ExpenseOwner")
-  approvals     Expense[]      @relation("ExpenseApprover")
+  expenses      Expense[]          @relation("ExpenseOwner")
+  approvals     Expense[]          @relation("ExpenseApprover")
   events        ExpenseEvent[]
   notifications Notification[]
+  headOf        Department[]       @relation("DepartmentHead")
+  manages       Project[]          @relation("ProjectManager")
+  ruleSteps     ApprovalRuleStep[]
+  approvalSteps ExpenseApproval[]  @relation("StepApprover")
+  stepDecisions ExpenseApproval[]  @relation("StepDecider")
 
   @@unique([tenantId, employeeCode])
   @@index([tenantId])
@@ -127,11 +135,15 @@ model Department {
   tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   name      String
   code      String
+  // Approves the DEPARTMENT_HEAD step of approval chains.
+  headId    String?  @db.Uuid
+  head      User?    @relation("DepartmentHead", fields: [headId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  users    User[]
-  expenses Expense[]
+  users         User[]
+  expenses      Expense[]
+  approvalRules ApprovalRule[]
 
   @@unique([tenantId, code])
 }
@@ -145,10 +157,14 @@ model Project {
   client    String?
   billable  Boolean  @default(false)
   active    Boolean  @default(true)
+  // Approves the PROJECT_MANAGER step of approval chains.
+  managerId String?  @db.Uuid
+  manager   User?    @relation("ProjectManager", fields: [managerId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  expenses Expense[]
+  expenses      Expense[]
+  approvalRules ApprovalRule[]
 
   @@unique([tenantId, code])
 }
@@ -165,7 +181,8 @@ model ExpenseCategory {
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
-  expenses Expense[]
+  expenses      Expense[]
+  approvalRules ApprovalRule[]
 
   @@unique([tenantId, code])
 }
@@ -190,8 +207,12 @@ model Expense {
   billable         Boolean         @default(false)
   paymentMode      PaymentMode
   status           ExpenseStatus   @default(DRAFT)
+  // Who must act now: one person, or anyone holding awaitingRole (a finance step).
   approverId       String?         @db.Uuid
   approver         User?           @relation("ExpenseApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  awaitingRole     Role?
+  // Position in approvalSteps of the step waiting for a decision.
+  currentStep      Int?
   submittedAt      DateTime?
   decidedAt        DateTime?
   paidAt           DateTime?
@@ -199,8 +220,9 @@ model Expense {
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
 
-  receipts Receipt[]
-  events   ExpenseEvent[]
+  receipts      Receipt[]
+  events        ExpenseEvent[]
+  approvalSteps ExpenseApproval[]
 
   @@index([tenantId, userId, status])
   @@index([tenantId, approverId, status])
@@ -265,4 +287,86 @@ model Notification {
   createdAt DateTime         @default(now())
 
   @@index([tenantId, userId, readAt, createdAt])
+}
+
+enum ApprovalStepKind {
+  REPORTING_MANAGER
+  PROJECT_MANAGER
+  DEPARTMENT_HEAD
+  FINANCE
+  SPECIFIC_USER
+}
+
+enum ApprovalStepStatus {
+  WAITING
+  PENDING
+  APPROVED
+  REJECTED
+  SENT_BACK
+  SKIPPED
+}
+
+// Routes a claim through a chain of approvers. The first active rule, by priority, whose
+// conditions all match decides the chain; with none, the reporting manager approves.
+model ApprovalRule {
+  id           String             @id @default(uuid()) @db.Uuid
+  tenantId     String             @db.Uuid
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name         String
+  priority     Int
+  active       Boolean            @default(true)
+  // Conditions; a null one matches everything.
+  minAmount    Decimal?           @db.Decimal(14, 2)
+  categoryId   String?            @db.Uuid
+  category     ExpenseCategory?   @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  departmentId String?            @db.Uuid
+  department   Department?        @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  projectId    String?            @db.Uuid
+  project      Project?           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  grade        String?
+  steps        ApprovalRuleStep[]
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  @@index([tenantId, active, priority])
+}
+
+model ApprovalRuleStep {
+  id       String           @id @default(uuid()) @db.Uuid
+  tenantId String           @db.Uuid
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  ruleId   String           @db.Uuid
+  rule     ApprovalRule     @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  position Int
+  kind     ApprovalStepKind
+  // For SPECIFIC_USER.
+  userId   String?          @db.Uuid
+  user     User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([ruleId, position])
+}
+
+// The chain fixed onto a claim when it is submitted. Resubmitting builds a new chain;
+// the history of earlier rounds stays in ExpenseEvent.
+model ExpenseApproval {
+  id           String             @id @default(uuid()) @db.Uuid
+  tenantId     String             @db.Uuid
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  expenseId    String             @db.Uuid
+  expense      Expense            @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  position     Int
+  kind         ApprovalStepKind
+  label        String
+  approverId   String?            @db.Uuid
+  approver     User?              @relation("StepApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  awaitingRole Role?
+  status       ApprovalStepStatus
+  // Why a step was skipped, or the decision comment.
+  note         String?
+  decidedById  String?            @db.Uuid
+  decidedBy    User?              @relation("StepDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decidedAt    DateTime?
+
+  @@unique([expenseId, position])
+  @@index([tenantId, approverId, status])
 }

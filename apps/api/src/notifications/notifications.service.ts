@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ExpenseAction, NotificationType, UserStatus } from '@prisma/client';
+import { ExpenseAction, ExpenseStatus, NotificationType, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { APP_ENV, AppEnv } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
@@ -51,22 +51,35 @@ export class NotificationsService {
         actionLabel: 'Open the expense',
       });
 
+      // Everyone who can decide the step the claim is waiting on: one person, or a role.
+      const toApprovers = async (title: string, lines: string[]) => {
+        const ids = e.approverId
+          ? [e.approverId]
+          : e.awaitingRole
+            ? (
+                await this.prisma.user.findMany({
+                  where: { tenantId: e.tenantId, status: UserStatus.ACTIVE, roles: { has: e.awaitingRole }, id: { not: e.userId } },
+                  select: { id: true },
+                })
+              ).map((u) => u.id)
+            : [];
+        for (const userId of ids) {
+          if (userId === actor.id) continue;
+          await this.deliver({ tenantId: e.tenantId, userId, type: NotificationType.EXPENSE_SUBMITTED, title, body: [what, ...lines].join('\n'), link, actionLabel: 'Review it' });
+        }
+      };
+
       let notice: Notice | undefined;
       switch (action) {
         case ExpenseAction.SUBMITTED:
-          if (e.approverId) {
-            notice = {
-              tenantId: e.tenantId,
-              userId: e.approverId,
-              type: NotificationType.EXPENSE_SUBMITTED,
-              title: `${e.user.name} sent you an expense to approve`,
-              body: what,
-              link,
-              actionLabel: 'Review it',
-            };
-          }
-          break;
+          await toApprovers(`${e.user.name} sent you an expense to approve`, []);
+          return;
         case ExpenseAction.APPROVED:
+          if (e.status === ExpenseStatus.SUBMITTED) {
+            // Approved at one step and moved on to the next.
+            await toApprovers(`${e.user.name}'s expense needs your approval`, [`Already approved by ${actor.name}.`]);
+            return;
+          }
           notice = toOwner(NotificationType.EXPENSE_APPROVED, 'Your expense was approved', [`Approved by ${actor.name}.`, ...note]);
           break;
         case ExpenseAction.REJECTED:

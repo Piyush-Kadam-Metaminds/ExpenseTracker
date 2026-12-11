@@ -131,6 +131,22 @@ describe('Expense loop: draft → submit → approve → pay', () => {
     await dev.agent.get(`/receipts/${r.body.id}/file`).expect(404);
   });
 
+  it('an auditor-only user can read every expense but cannot file one', async () => {
+    const auditor = await invite(app, admin, { name: 'Auditor', roles: ['AUDITOR'], managerId: lead.id });
+    await newExpense(auditor, { amount: 10, categoryId: food }).expect(403);
+    const all = await auditor.agent.get('/expenses?view=finance&status=PAID').expect(200);
+    expect(all.body.total).toBeGreaterThan(0);
+  });
+
+  it('pages long lists with limit and offset and reports the total', async () => {
+    for (const amount of [11, 12, 13]) await newExpense(peer, { amount, categoryId: food }).expect(201);
+    const first = await peer.agent.get('/expenses?view=mine&limit=2&offset=0').expect(200);
+    const second = await peer.agent.get('/expenses?view=mine&limit=2&offset=2').expect(200);
+    expect(first.body.items).toHaveLength(2);
+    expect(first.body.total).toBeGreaterThanOrEqual(3);
+    expect(second.body.items[0].id).not.toBe(first.body.items[0].id);
+  });
+
   it('employees cannot open the finance queue', async () => {
     await dev.agent.get('/expenses?view=finance').expect(403);
   });

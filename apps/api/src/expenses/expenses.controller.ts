@@ -6,6 +6,8 @@ import { ReceiptsService } from '../receipts/receipts.service';
 import { CommentDto, CreateExpenseDto, ListExpensesQuery, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
 import { ExpensesService } from './expenses.service';
 
+const FILERS = [Role.EMPLOYEE, Role.MANAGER, Role.FINANCE, Role.ADMIN];
+
 @Controller('expenses')
 export class ExpensesController {
   constructor(
@@ -23,7 +25,9 @@ export class ExpensesController {
     return this.expenses.get(u, id);
   }
 
+  // Auditors are read-only: filing a claim needs one of the working roles.
   @Post()
+  @Roles(...FILERS)
   create(@CurrentUser() u: AuthUser, @Body() dto: CreateExpenseDto) {
     return this.expenses.create(u, dto);
   }
@@ -42,6 +46,7 @@ export class ExpensesController {
 
   @Post(':id/submit')
   @HttpCode(200)
+  @Roles(...FILERS)
   submit(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.expenses.submit(u, id);
   }

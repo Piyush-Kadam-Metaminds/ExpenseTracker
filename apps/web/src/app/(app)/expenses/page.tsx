@@ -1,31 +1,20 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { LoadMore } from '@/components/load-more';
 import { ExpenseTable } from '@/components/expense-table';
 import { Card, EmptyState, ErrorBanner, LinkButton, PageHeader, Spinner } from '@/components/ui';
-import { api, errorMessage } from '@/lib/api';
 import { STATUS_LABEL } from '@/lib/format';
-import type { ExpenseListItem, ExpenseStatus } from '@/lib/types';
+import type { ExpenseStatus } from '@/lib/types';
+import { useExpenseList } from '@/lib/use-expense-list';
 
 const FILTERS: (ExpenseStatus | 'ALL')[] = ['ALL', 'DRAFT', 'SENT_BACK', 'SUBMITTED', 'APPROVED', 'PAID', 'REJECTED'];
 
 export default function MyExpensesPage() {
   const [filter, setFilter] = useState<ExpenseStatus | 'ALL'>('ALL');
-  const [items, setItems] = useState<ExpenseListItem[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const list = useExpenseList(filter === 'ALL' ? 'view=mine' : `view=mine&status=${filter}`);
+  const { items, error } = list;
 
-  useEffect(() => {
-    let current = true;
-    setItems(null);
-    setError(null);
-    const qs = filter === 'ALL' ? '' : `&status=${filter}`;
-    api<{ items: ExpenseListItem[] }>(`/expenses?view=mine${qs}`)
-      .then((r) => current && setItems(r.items))
-      .catch((e: unknown) => current && setError(errorMessage(e)));
-    return () => {
-      current = false;
-    };
-  }, [filter]);
 
   return (
     <>
@@ -52,7 +41,10 @@ export default function MyExpensesPage() {
         ) : items.length === 0 ? (
           <EmptyState title="No expenses here yet">Use New expense to file your first claim.</EmptyState>
         ) : (
-          <ExpenseTable items={items} />
+          <>
+            <ExpenseTable items={items} />
+            <LoadMore shown={items.length} total={list.total} busy={list.loadingMore} onClick={() => void list.loadMore()} />
+          </>
         )}
       </Card>
     </>

@@ -1,6 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { currentDbContext, dbContext, DbContext } from './tenant-context';
+import { currentDbContext, DbContext } from './tenant-context';
 
 /** The SQL that tells row-level security who is asking, for the current transaction only. */
 function settings(client: PrismaClient | Prisma.TransactionClient, ctx: DbContext) {
@@ -11,10 +11,9 @@ function withTenantSettings(base: PrismaClient) {
   return base.$extends({
     query: {
       $allModels: {
-        // Each standalone query runs in a short transaction that first applies the settings.
+        // Each standalone model query runs in a short transaction that first applies the settings.
         async $allOperations({ args, query }) {
           const ctx = currentDbContext();
-          if (ctx.inTransaction) return query(args);
           const [, result] = await base.$transaction([settings(base, ctx), query(args)]);
           return result;
         },
@@ -35,9 +34,10 @@ export interface PrismaService extends Omit<PrismaClient, '$transaction' | '$ext
 }
 
 /**
- * Database client for the API. Every query and every interactive transaction first sets
+ * Database client for the API. Every model query and every interactive transaction first sets
  * app.tenant_id (and app.system for the few pre-sign-in flows), which the row-level security
- * policies check. Without them the database returns no rows.
+ * policies check. Without them the database returns no rows. Raw $queryRaw/$executeRaw calls
+ * carry no settings, so on tenant tables they return nothing: use model queries.
  */
 @Injectable()
 // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
@@ -45,18 +45,18 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   constructor() {
     const base = new PrismaClient();
     const extended = withTenantSettings(base);
-    const interactive = extended.$transaction.bind(extended) as (...a: unknown[]) => Promise<unknown>;
 
     const transaction = (arg: unknown, options?: unknown) => {
       if (typeof arg !== 'function') {
         throw new Error('Use an interactive transaction: batched $transaction([...]) would skip the tenant settings');
       }
       const fn = arg as (tx: Prisma.TransactionClient) => Promise<unknown>;
-      return interactive(async (tx: Prisma.TransactionClient) => {
-        const ctx = currentDbContext();
-        await settings(tx, ctx);
-        return dbContext.run({ ...ctx, inTransaction: true }, () => fn(tx));
-      }, options);
+      // Interactive transactions run on the plain client: the settings are applied once at the
+      // start, and every query on tx stays inside the transaction, however the callback is written.
+      return base.$transaction(async (tx) => {
+        await settings(tx, currentDbContext());
+        return fn(tx);
+      }, options as TxOptions);
     };
 
     const lifecycle = {

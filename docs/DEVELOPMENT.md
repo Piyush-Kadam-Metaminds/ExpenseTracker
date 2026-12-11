@@ -47,7 +47,7 @@ Every email the app sends in development lands in Mailpit at http://localhost:80
 
 ### Upgrading a checkout from before row-level security
 
-Your database volume predates the restricted role, so create it once, then update `.env`:
+If the API or `npm test` fails with `password authentication failed for user "expense_app"`, your database volume predates the restricted role. Create it once, then update `.env`:
 
 ```bash
 for db in expense_tracker expense_tracker_test; do
@@ -56,6 +56,30 @@ done
 # In apps/api/.env, copy the DATABASE_URL and DIRECT_URL lines from .env.example.
 cd apps/api && npx dotenv -e .env -- npx prisma migrate deploy
 ```
+
+### Production database setup
+
+- Create a restricted login role for the API (like `expense_app`, with its own password, `NOSUPERUSER NOBYPASSRLS`) and point `DATABASE_URL` at it. Point `DIRECT_URL` at the role that owns the tables and runs migrations.
+- Run `infra/db/app-role.sql` once with the role name and password changed, before the first `prisma migrate deploy`.
+- Managed Postgres owners are usually not superusers, so forced row-level security applies to migrations too. A data migration that reads or updates rows (a backfill, for example) must start with `SET LOCAL app.system = 'on';`, or the migration owner needs `BYPASSRLS`.
+
+### Rolling back row-level security
+
+Reverting the code alone leaves the policies in place. To remove them from a database:
+
+```sql
+DO $$ DECLARE t text; BEGIN
+  FOREACH t IN ARRAY ARRAY['Tenant','User','Department','Project','ExpenseCategory','Expense','Receipt','ExpenseEvent','Notification'] LOOP
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', t);
+    EXECUTE format('ALTER TABLE %I NO FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE %I DISABLE ROW LEVEL SECURITY', t);
+  END LOOP;
+END $$;
+DROP FUNCTION IF EXISTS app_rls_allows(uuid);
+DELETE FROM _prisma_migrations WHERE migration_name = '20261211140000_row_level_security';
+```
+
+Then point `DATABASE_URL` back at the owner.
 
 ## Checks
 
@@ -73,7 +97,7 @@ npm run build
 ## Rules the code follows
 
 - Every query is scoped by the caller's `tenantId`. A record from another company returns 404, never 403, so IDs do not leak.
-- Postgres row-level security enforces the same rule underneath. The API connects as `expense_app`, a role that is not a superuser and cannot bypass the policies. Before each query, and at the start of each transaction, it sets the tenant from the verified session. With no tenant set, every table returns no rows.
+- Postgres row-level security enforces the same rule underneath. The API connects as `expense_app`, a role that is not a superuser and cannot bypass the policies. Before each model query, and at the start of each transaction, it sets the tenant from the verified session. With no tenant set, every table returns no rows. Raw `$queryRaw` calls carry no tenant, so on tenant tables they return nothing.
 - Only four flows run before a tenant is known: register, sign-in, invite acceptance and password reset. They use `asSystem()`; nothing else should.
 - Use `$transaction(async (tx) => …)` only. The batched `$transaction([...])` form would skip the tenant settings, and the type system rejects it.
 - A new table with a `tenantId` needs its own policy migration. The tenancy test fails until it has one.

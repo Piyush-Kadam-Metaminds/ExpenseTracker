@@ -8,8 +8,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 export interface DbContext {
   tenantId?: string;
   system?: boolean;
-  /** Set inside an interactive transaction, which already carries the settings. */
-  inTransaction?: boolean;
 }
 
 export const dbContext = new AsyncLocalStorage<DbContext>();
@@ -37,10 +35,10 @@ export function setRequestTenant(tenantId: string): void {
 export function asSystem<T>(fn: () => Promise<T>): Promise<T> {
   // Awaited inside the context: Prisma queries are lazy and run when awaited, so returning an
   // unawaited query would run it outside system mode.
-  return dbContext.run({ ...currentDbContext(), system: true, inTransaction: false }, async () => await fn());
+  return dbContext.run({ ...currentDbContext(), system: true }, async () => await fn());
 }
 
 /** Runs fn as one tenant, outside a request (jobs, scripts, tests). */
 export function asTenant<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
-  return dbContext.run({ tenantId, inTransaction: false }, async () => await fn());
+  return dbContext.run({ tenantId }, async () => await fn());
 }

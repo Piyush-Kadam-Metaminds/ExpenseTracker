@@ -1,6 +1,7 @@
 -- The API connects as expense_app: not a superuser, not the table owner, cannot bypass
 -- row-level security. Migrations and the seed connect as the owner (DIRECT_URL).
--- Idempotent: run it against every database the API uses (dev and _test).
+-- Idempotent: run it against every database the API uses (dev and _test). The row_level_security
+-- migration repeats the grants, so a database reset does not lose them.
 -- The password here is for local development only; production sets its own.
 DO $$
 BEGIN
@@ -16,7 +17,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO expense_app;
 -- Tables created by later migrations (run as the owner) are granted automatically.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO expense_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO expense_app;
--- Prisma's own bookkeeping table is for migrations only.
+-- Prisma's bookkeeping table is for migrations only (also revoked by the migration, for fresh databases).
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = '_prisma_migrations') THEN

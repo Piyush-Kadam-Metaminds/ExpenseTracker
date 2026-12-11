@@ -57,3 +57,20 @@ One round, two fresh reviewers in parallel (API with a harm check on the migrati
 | 10 | Web | nit | "Ask for a new link" shown for password-rule errors | Fixed |
 | 11 | Web | nit | Badge did not refresh on window focus | Fixed |
 | 12 | Web | nit | Notifications list does not refresh while open; no paging past 100 | Recorded: the badge does refresh; paging comes with notification preferences |
+
+# Review record: row-level security (PR #5)
+
+One round: a correctness reviewer (who also ran 200 interleaved cross-tenant requests through the shared pool: 0 leaks) and a harm reviewer, in parallel, on commit 07e9d5c. No must-fix findings. Fixes land in the commit that adds this section.
+
+| # | Kind | Severity | Finding | Outcome |
+| --- | --- | --- | --- | --- |
+| 1 | Correctness | should-fix | "Inside a transaction" was read from the request context, so a non-async callback or asSystem inside a transaction could run a query outside it | Fixed: interactive transactions run on the plain client; every query on tx stays in the transaction with the tenant; test covers both callback styles and asSystem inside a transaction |
+| 2 | Correctness | should-fix | The interactive-transaction test did not exercise the transaction path | Fixed: rewritten with an async callback, plus a test that sees the tenant's own rows only when the start-of-transaction settings apply |
+| 3 | Both | should-fix | On a fresh database the API role got rights on `_prisma_migrations` | Fixed: the migration revokes them; verified on a recreated test database |
+| 4 | Harm | should-fix | A schema reset dropped the role's grants | Fixed: the migration repeats the grants and default privileges |
+| 5 | Harm | should-fix | Production setup and data migrations under forced RLS were undocumented | Fixed: DEVELOPMENT.md "Production database setup" |
+| 6 | Harm | should-fix | No rollback path | Fixed: rollback SQL in DEVELOPMENT.md |
+| 7 | Correctness | nit | Docs said "every query"; raw queries carry no settings | Fixed: wording, and the fail-closed behaviour documented |
+| 8 | Harm | nit | The upgrade section did not say how you know you need it | Fixed: it opens with the error message |
+| 9 | Harm | nit | Healthcheck could pass while init scripts ran | Fixed: checks over TCP |
+| 10 | Correctness | nit | Sign-in, invite and reset stay in system mode for their later updates, not only the first lookup | Recorded: those updates are by primary key from that lookup; narrowing them is a follow-up |

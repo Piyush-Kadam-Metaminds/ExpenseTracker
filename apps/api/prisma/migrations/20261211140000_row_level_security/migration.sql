@@ -51,3 +51,19 @@ CREATE POLICY tenant_isolation ON "Notification" USING (app_rls_allows("tenantId
 
 -- Lets the restricted role call the function; it is created by the owner.
 GRANT EXECUTE ON FUNCTION app_rls_allows(uuid) TO PUBLIC;
+
+-- Grants for the API's restricted role, kept here so a reset or a fresh database gets them.
+-- Skipped where the role does not exist (it is created by infra/db/app-role.sql).
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'expense_app') THEN
+    GRANT USAGE ON SCHEMA public TO expense_app;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO expense_app;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO expense_app;
+    -- Tables created by later migrations, which run as this same owner.
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO expense_app;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO expense_app;
+    -- Migration bookkeeping is not the API's business.
+    REVOKE ALL ON "_prisma_migrations" FROM expense_app;
+  END IF;
+END $$;

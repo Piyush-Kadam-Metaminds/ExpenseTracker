@@ -121,9 +121,26 @@ describe('Tenant isolation', () => {
       ).rejects.toThrow(/row-level security/);
       // The same applies inside interactive transactions.
       await expect(
-        as(tenantB, () => db().$transaction((tx) => tx.department.create({ data: { tenantId: tenantA, name: 'Planted', code: 'PLANT' } }))),
+        as(tenantB, () =>
+          db().$transaction(async (tx) => {
+            await tx.department.create({ data: { tenantId: tenantA, name: 'Planted', code: 'PLANT' } });
+          }),
+        ),
       ).rejects.toThrow(/row-level security/);
       expect(await owner.department.count({ where: { name: 'Planted' } })).toBe(0);
+    });
+
+    it('applies the tenant at the start of every interactive transaction, whatever the callback style', async () => {
+      const tenantB = await tenantOf(adminB.id);
+      // Inside the transaction the tenant's own rows are visible (they would not be without the settings)
+      // and company A's are not.
+      const [mine, theirs] = await as(tenantB, () =>
+        db().$transaction(async (tx) => Promise.all([tx.user.count(), tx.expense.count({ where: { id: expenseA } })])),
+      );
+      expect([mine, theirs]).toEqual([1, 0]);
+      expect(await as(tenantB, () => db().$transaction((tx) => tx.user.count()))).toBe(1);
+      // A transaction stays within the tenant even if system mode is requested inside it.
+      expect(await as(tenantB, () => db().$transaction((tx) => asSystem(() => tx.tenant.count())))).toBe(1);
     });
 
     it('system mode, used only before sign-in, can see across tenants', async () => {

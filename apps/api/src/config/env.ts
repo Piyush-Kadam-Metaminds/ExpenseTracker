@@ -42,6 +42,8 @@ function mailTransport(source: NodeJS.ProcessEnv): AppEnv['mailTransport'] {
     throw new Error('MAIL_TRANSPORT must be smtp, log or memory');
   }
   if (value === 'smtp' && !source.SMTP_URL) throw new Error('MAIL_TRANSPORT=smtp needs SMTP_URL');
+  // The log transport prints reset and invite links, so it is for development only.
+  if (source.NODE_ENV === 'production' && value !== 'smtp') throw new Error('Production needs SMTP_URL to send email');
   return value;
 }
 

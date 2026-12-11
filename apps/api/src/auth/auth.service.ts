@@ -177,11 +177,18 @@ export class AuthService {
   }
 
   /**
-   * Emails a reset link when the address belongs to an active account. The answer is the same
-   * either way, and the email goes out in the background, so the form does not reveal who has
-   * an account. One email per account per minute.
+   * Emails a reset link when the address belongs to an active account. The caller is answered
+   * before any lookup runs, so neither the reply nor its timing reveals who has an account.
+   * One email per account per minute.
    */
-  async forgotPassword(dto: ForgotPasswordDto): Promise<void> {
+  forgotPassword(dto: ForgotPasswordDto): void {
+    this.lastReset = this.sendResetLink(dto).catch((e: unknown) => this.logger.error(`Password reset failed: ${String(e)}`));
+  }
+
+  /** The most recent background reset, so tests can wait for it. */
+  lastReset: Promise<void> = Promise.resolve();
+
+  private async sendResetLink(dto: ForgotPasswordDto): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (!user || user.status !== UserStatus.ACTIVE || !user.passwordHash) return;
     const reset = newToken();
@@ -204,9 +211,7 @@ export class AuthService {
       ],
       action: { label: 'Choose a new password', url: `${this.env.webAppUrl}/reset-password?token=${encodeURIComponent(reset.token)}` },
     });
-    this.mail
-      .send({ to: user.email, subject: 'Reset your IT Expense Tracker password', text, html })
-      .catch((e: unknown) => this.logger.error(`Reset email failed: ${String(e)}`));
+    await this.mail.send({ to: user.email, subject: 'Reset your IT Expense Tracker password', text, html });
   }
 
   /** Sets a new password from a reset link. The link works once; every older session ends. */
@@ -236,7 +241,22 @@ export class AuthService {
   /** Changes the signed-in user's password. Other sessions end; the caller gets a fresh one. */
   async changePassword(userId: string, tenantId: string, dto: ChangePasswordDto): Promise<SessionResult> {
     const user = await this.prisma.user.findFirstOrThrow({ where: { id: userId, tenantId } });
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      throw new BadRequestException(`Too many wrong attempts. Try again in ${LOCKOUT_MINUTES} minutes.`);
+    }
     if (!user.passwordHash || !(await verifyPassword(dto.currentPassword, user.passwordHash))) {
+      // Same counter as sign-in, so a stolen session cannot guess the password without limit.
+      const updated = await this.prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginCount: { increment: 1 } },
+        select: { failedLoginCount: true },
+      });
+      if (updated.failedLoginCount >= MAX_FAILED_LOGINS) {
+        await this.prisma.user.update({
+          where: { id: user.id },
+          data: { lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60_000), failedLoginCount: 0 },
+        });
+      }
       throw new BadRequestException('Your current password is incorrect');
     }
     assertPasswordPolicy(dto.newPassword);
@@ -245,7 +265,13 @@ export class AuthService {
     }
     await this.prisma.user.update({
       where: { id: user.id },
-      data: { passwordHash: await hashPassword(dto.newPassword), passwordChangedAt: new Date(), resetTokenHash: null, resetExpiresAt: null },
+      data: {
+        passwordHash: await hashPassword(dto.newPassword),
+        passwordChangedAt: new Date(),
+        resetTokenHash: null,
+        resetExpiresAt: null,
+        failedLoginCount: 0,
+      },
     });
     return { token: await this.sign(user.id, user.tenantId), userId: user.id };
   }

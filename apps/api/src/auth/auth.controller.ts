@@ -44,8 +44,8 @@ export class AuthController {
   @Public()
   @Post('forgot-password')
   @HttpCode(202)
-  async forgotPassword(@Body() dto: ForgotPasswordDto) {
-    await this.auth.forgotPassword(dto);
+  forgotPassword(@Body() dto: ForgotPasswordDto) {
+    this.auth.forgotPassword(dto);
     return { message: 'If that email has an account, a reset link is on its way.' };
   }
 

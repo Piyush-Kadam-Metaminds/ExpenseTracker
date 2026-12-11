@@ -140,7 +140,7 @@ export class UsersService {
         select: USER_SELECT,
       });
     });
-    if (moved) await this.notifications.approvalsReassigned(actor.tenantId, moved.to, moved.count, user.name);
+    if (moved && moved.to !== actor.id) await this.notifications.approvalsReassigned(actor.tenantId, moved.to, moved.count, user.name);
     return result;
   }
 

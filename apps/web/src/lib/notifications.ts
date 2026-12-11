@@ -35,10 +35,12 @@ export function useUnreadCount(pathname: string) {
     const timer = window.setInterval(refresh, 60_000);
     const onFocus = () => document.visibilityState === 'visible' && refresh();
     window.addEventListener(CHANGED, refresh);
+    window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', onFocus);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener(CHANGED, refresh);
+      window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', onFocus);
     };
   }, [refresh]);

@@ -151,7 +151,7 @@ export default function PeoplePage() {
         {inviteLink && (
           <Notice>
             <p className="font-medium">Invite link for {inviteLink.name} (valid 7 days, works once)</p>
-            <p className="mt-1">Email is not connected yet, so send this link to them yourself:</p>
+            <p className="mt-1">We have emailed it to them. If it does not arrive, send them this link yourself:</p>
             <div className="mt-2 flex gap-2">
               <Input readOnly value={inviteLink.url} onFocus={(e) => e.currentTarget.select()} />
               <Button variant="secondary" type="button" onClick={() => void navigator.clipboard.writeText(inviteLink.url)}>

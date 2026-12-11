@@ -10,12 +10,14 @@ import { notificationsChanged, type AppNotification } from '@/lib/notifications'
 export default function NotificationsPage() {
   const router = useRouter();
   const [items, setItems] = useState<AppNotification[] | null>(null);
+  const [unread, setUnread] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
     try {
-      const r = await api<{ items: AppNotification[] }>('/notifications?limit=100');
+      const r = await api<{ items: AppNotification[]; unread: number }>('/notifications?limit=100');
       setItems(r.items);
+      setUnread(r.unread);
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -43,12 +45,11 @@ export default function NotificationsPage() {
     }
   }
 
-  const unread = items?.filter((n) => !n.readAt).length ?? 0;
   return (
     <>
       <PageHeader
         title="Notifications"
-        description="Claims waiting for you and decisions on your own claims. The same updates are emailed to you."
+        description={`Claims waiting for you and decisions on your own claims, newest 100 shown. The same updates are emailed to you.${unread ? ` ${unread} unread.` : ''}`}
         action={unread > 0 ? <Button variant="secondary" onClick={() => void readAll()}>Mark all as read</Button> : undefined}
       />
       <ErrorBanner message={error} />

@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { AuthService } from '../src/auth/auth.service';
 import { Mail, MailService } from '../src/notifications/mail.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { categoryId, createApp, invite, PASSWORD, registerCompany, Session, today, uniqueEmail } from './helpers';
@@ -16,6 +17,7 @@ describe('Notifications, invite emails and password reset', () => {
   let food: string;
 
   const mailTo = (email: string) => mail.sent.filter((m) => m.to === email);
+  const resetDone = () => app.get(AuthService).lastReset;
   const tokenIn = (m: Mail) => /token=([^\s"&]+)/.exec(m.text)![1];
 
   beforeAll(async () => {
@@ -89,6 +91,16 @@ describe('Notifications, invite emails and password reset', () => {
     expect((await dev.agent.get('/notifications/unread-count').expect(200)).body.unread).toBe(0);
   });
 
+  it('does not notify the admin about approvals they moved to themselves', async () => {
+    const mid = await invite(app, admin, { name: 'Mid2', managerId: admin.id });
+    const junior = await invite(app, admin, { name: 'Junior2', managerId: mid.id });
+    const exp = await newExpense(junior);
+    await junior.agent.post(`/expenses/${exp.body.id}/submit`).expect(200);
+    await admin.agent.post(`/users/${mid.id}/deactivate`).expect(200);
+    const mine = await admin.agent.get('/notifications').expect(200);
+    expect(mine.body.items.some((n: { type: string }) => n.type === 'APPROVALS_REASSIGNED')).toBe(false);
+  });
+
   it('tells the new approver when approvals move to them', async () => {
     const mid = await invite(app, admin, { name: 'Mid', managerId: lead.id });
     const junior = await invite(app, admin, { name: 'Junior', managerId: mid.id });
@@ -103,10 +115,12 @@ describe('Notifications, invite emails and password reset', () => {
     const server = app.getHttpServer();
     mail.sent.length = 0;
     const unknown = await request(server).post('/auth/forgot-password').send({ email: uniqueEmail('ghost') }).expect(202);
+    await resetDone();
     const known = await request(server).post('/auth/forgot-password').send({ email: dev.email }).expect(202);
     expect(known.body).toEqual(unknown.body);
+    await resetDone();
     await request(server).post('/auth/forgot-password').send({ email: dev.email }).expect(202);
-    await new Promise((r) => setImmediate(r));
+    await resetDone();
     expect(mail.sent).toHaveLength(1);
     expect(mail.sent[0].to).toBe(dev.email);
   });
@@ -132,7 +146,7 @@ describe('Notifications, invite emails and password reset', () => {
     const server = app.getHttpServer();
     await prisma.user.update({ where: { email: lead.email }, data: { resetRequestedAt: null } });
     await request(server).post('/auth/forgot-password').send({ email: lead.email }).expect(202);
-    await new Promise((r) => setImmediate(r));
+    await resetDone();
     const token = decodeURIComponent(tokenIn(mailTo(lead.email).at(-1)!));
     await prisma.user.update({ where: { email: lead.email }, data: { resetExpiresAt: new Date(Date.now() - 1000) } });
     await request(server).post('/auth/reset-password').send({ token, password: NEW_PASSWORD }).expect(400);
@@ -150,5 +164,15 @@ describe('Notifications, invite emails and password reset', () => {
 
     await lead.agent.get('/auth/me').expect(200);
     await other.get('/auth/me').expect(401);
+  });
+
+  it('locks the account after five wrong current passwords on change', async () => {
+    const victim = await invite(app, admin, { name: 'Victim', managerId: admin.id });
+    for (let i = 0; i < 5; i++) {
+      await victim.agent.post('/auth/change-password').send({ currentPassword: `guess-number-${i}x`, newPassword: NEW_PASSWORD }).expect(400);
+    }
+    const locked = await victim.agent.post('/auth/change-password').send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD }).expect(400);
+    expect(locked.body.message).toMatch(/Too many wrong attempts/);
+    await request(app.getHttpServer()).post('/auth/login').send({ email: victim.email, password: PASSWORD }).expect(401);
   });
 });

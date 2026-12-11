@@ -10,7 +10,7 @@ export interface Mail {
 }
 
 /**
- * Sends mail without ever failing the request that triggered it: a delivery error is logged.
+ * Sends mail without ever failing or delaying the request that triggered it: a delivery error is logged.
  * In tests (MAIL_TRANSPORT=memory) messages are kept in `sent` for assertions.
  */
 @Injectable()
@@ -20,22 +20,24 @@ export class MailService {
   readonly sent: Mail[] = [];
 
   constructor(@Inject(APP_ENV) private readonly env: AppEnv) {
-    if (env.mailTransport === 'smtp') this.transporter = createTransport(env.smtpUrl);
+    if (env.mailTransport === 'smtp') {
+      this.transporter = createTransport(env.smtpUrl, { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 30_000 });
+    }
   }
 
-  async send(mail: Mail): Promise<void> {
+  send(mail: Mail): Promise<void> {
     if (this.env.mailTransport === 'memory') {
       this.sent.push(mail);
-      return;
+      return Promise.resolve();
     }
     if (this.env.mailTransport === 'log') {
       this.logger.log(`Mail to ${mail.to}: ${mail.subject}\n${mail.text}`);
-      return;
+      return Promise.resolve();
     }
-    try {
-      await this.transporter!.sendMail({ from: this.env.mailFrom, ...mail });
-    } catch (e) {
+    // Sent in the background: a slow or unreachable mail server never holds up the request.
+    this.transporter!.sendMail({ from: this.env.mailFrom, ...mail }).catch((e: unknown) => {
       this.logger.error(`Could not send "${mail.subject}" to ${mail.to}: ${String(e)}`);
-    }
+    });
+    return Promise.resolve();
   }
 }

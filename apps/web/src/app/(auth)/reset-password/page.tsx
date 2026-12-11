@@ -11,6 +11,8 @@ function ResetForm() {
   const [error, setError] = useState<string | null>(token ? null : 'This reset link is missing its token.');
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Only a bad or expired link needs a new one; password-rule errors are fixed on this page.
+  const [linkBad, setLinkBad] = useState(!token);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -25,7 +27,9 @@ function ResetForm() {
       await api('/auth/reset-password', { body: { token, password: f.get('password') } });
       setDone(true);
     } catch (err) {
-      setError(errorMessage(err));
+      const message = errorMessage(err);
+      setError(message);
+      setLinkBad(/link/i.test(message));
     } finally {
       setBusy(false);
     }
@@ -53,7 +57,7 @@ function ResetForm() {
           <Button type="submit" disabled={busy || !token} className="w-full">
             {busy ? 'Saving…' : 'Change password'}
           </Button>
-          {error && (
+          {linkBad && (
             <p className="text-center text-sm">
               <Link href="/forgot-password" className="font-medium text-brand-700 hover:underline">
                 Ask for a new link

@@ -1,0 +1,53 @@
+import { Transform } from 'class-transformer';
+import { IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+
+const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+const lowerTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() : value);
+
+export class RegisterCompanyDto {
+  @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
+  companyName: string;
+
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(200)
+  legalName?: string;
+
+  @IsOptional() @Transform(trim) @Matches(/^[0-9A-Z]{15}$/, { message: 'GSTIN must be 15 letters or digits' })
+  gstin?: string;
+
+  @IsOptional() @Matches(/^[A-Z]{3}$/, { message: 'baseCurrency must be a 3-letter ISO code' })
+  baseCurrency?: string;
+
+  @IsOptional() @IsInt() @Min(1) @Max(12)
+  fiscalYearStartMonth?: number;
+
+  @IsOptional() @IsString() @MaxLength(64)
+  timezone?: string;
+
+  @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
+  adminName: string;
+
+  @Transform(lowerTrim) @IsEmail() @MaxLength(254)
+  email: string;
+
+  @IsString()
+  password: string;
+}
+
+export class LoginDto {
+  @Transform(lowerTrim) @IsEmail() @MaxLength(254)
+  email: string;
+
+  @IsString() @IsNotEmpty() @MaxLength(200)
+  password: string;
+}
+
+export class AcceptInviteDto {
+  @IsString() @IsNotEmpty() @MaxLength(100)
+  token: string;
+
+  @IsString()
+  password: string;
+}
+
+export const SUPPORTED_TIMEZONES = Intl.supportedValuesOf('timeZone');
+export const isSupportedTimezone = (tz: string) => tz === 'UTC' || SUPPORTED_TIMEZONES.includes(tz);

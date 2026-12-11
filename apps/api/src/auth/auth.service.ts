@@ -1,0 +1,160 @@
+import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { Prisma, Role, UserStatus } from '@prisma/client';
+import { JwtPayload } from '../common/auth-user';
+import {
+  assertPasswordPolicy,
+  hashPassword,
+  LOCKOUT_MINUTES,
+  MAX_FAILED_LOGINS,
+  sha256Hex,
+  verifyPassword,
+} from '../common/security';
+import { PrismaService } from '../prisma/prisma.service';
+import { AcceptInviteDto, isSupportedTimezone, LoginDto, RegisterCompanyDto } from './auth.dto';
+import { DEFAULT_CATEGORIES } from './default-categories';
+
+// Compared against when the email is unknown, so a miss costs the same time as a wrong password.
+let dummyHash: Promise<string> | undefined;
+const getDummyHash = () => (dummyHash ??= hashPassword('not-a-real-password-for-timing'));
+
+export interface SessionResult {
+  token: string;
+  userId: string;
+}
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jwt: JwtService,
+  ) {}
+
+  /** Creates a company, its first admin and the default categories in one transaction. */
+  async registerCompany(dto: RegisterCompanyDto): Promise<SessionResult> {
+    assertPasswordPolicy(dto.password);
+    if (dto.timezone && !isSupportedTimezone(dto.timezone)) {
+      throw new BadRequestException('Unknown timezone');
+    }
+    const passwordHash = await hashPassword(dto.password);
+
+    try {
+      const user = await this.prisma.$transaction(async (tx) => {
+        const tenant = await tx.tenant.create({
+          data: {
+            name: dto.companyName,
+            legalName: dto.legalName,
+            gstin: dto.gstin,
+            baseCurrency: dto.baseCurrency ?? 'INR',
+            fiscalYearStartMonth: dto.fiscalYearStartMonth ?? 4,
+            timezone: dto.timezone ?? 'Asia/Kolkata',
+          },
+        });
+        await tx.expenseCategory.createMany({
+          data: DEFAULT_CATEGORIES.map((c) => ({ ...c, tenantId: tenant.id })),
+        });
+        return tx.user.create({
+          data: {
+            tenantId: tenant.id,
+            name: dto.adminName,
+            email: dto.email,
+            passwordHash,
+            roles: [Role.ADMIN, Role.FINANCE, Role.EMPLOYEE],
+            status: UserStatus.ACTIVE,
+          },
+        });
+      });
+      return { token: await this.sign(user.id, user.tenantId), userId: user.id };
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException('An account with this email already exists');
+      }
+      throw e;
+    }
+  }
+
+  async login(dto: LoginDto): Promise<SessionResult> {
+    const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const invalid = new UnauthorizedException('Email or password is incorrect');
+
+    if (!user || !user.passwordHash) {
+      await verifyPassword(dto.password, await getDummyHash());
+      throw invalid;
+    }
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      throw new UnauthorizedException(
+        `Too many failed attempts. Try again after ${user.lockedUntil.toISOString()}`,
+      );
+    }
+
+    const ok = await verifyPassword(dto.password, user.passwordHash);
+    if (!ok) {
+      const failed = user.failedLoginCount + 1;
+      const lock = failed >= MAX_FAILED_LOGINS;
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          failedLoginCount: lock ? 0 : failed,
+          lockedUntil: lock ? new Date(Date.now() + LOCKOUT_MINUTES * 60_000) : null,
+        },
+      });
+      throw invalid;
+    }
+    if (user.status !== UserStatus.ACTIVE) {
+      throw new UnauthorizedException('This account is not active');
+    }
+
+    if (user.failedLoginCount > 0 || user.lockedUntil) {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginCount: 0, lockedUntil: null },
+      });
+    }
+    return { token: await this.sign(user.id, user.tenantId), userId: user.id };
+  }
+
+  /** Sets the password for an invited employee and activates the account. The token works once. */
+  async acceptInvite(dto: AcceptInviteDto): Promise<SessionResult> {
+    assertPasswordPolicy(dto.password);
+    const user = await this.prisma.user.findUnique({ where: { inviteTokenHash: sha256Hex(dto.token) } });
+    if (
+      !user ||
+      user.status !== UserStatus.INVITED ||
+      !user.inviteExpiresAt ||
+      user.inviteExpiresAt < new Date()
+    ) {
+      throw new BadRequestException('This invite link is invalid or has expired. Ask your admin for a new one.');
+    }
+    const passwordHash = await hashPassword(dto.password);
+    const updated = await this.prisma.user.updateMany({
+      where: { id: user.id, status: UserStatus.INVITED, inviteTokenHash: user.inviteTokenHash },
+      data: { passwordHash, status: UserStatus.ACTIVE, inviteTokenHash: null, inviteExpiresAt: null },
+    });
+    if (updated.count !== 1) {
+      throw new BadRequestException('This invite link has already been used');
+    }
+    return { token: await this.sign(user.id, user.tenantId), userId: user.id };
+  }
+
+  async me(userId: string, tenantId: string) {
+    const user = await this.prisma.user.findFirstOrThrow({
+      where: { id: userId, tenantId },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        roles: true,
+        designation: true,
+        department: { select: { id: true, name: true } },
+        manager: { select: { id: true, name: true } },
+        tenant: { select: { id: true, name: true, baseCurrency: true, timezone: true } },
+      },
+    });
+    return user;
+  }
+
+  private sign(userId: string, tenantId: string): Promise<string> {
+    const payload: JwtPayload = { sub: userId, tid: tenantId };
+    return this.jwt.signAsync(payload);
+  }
+}

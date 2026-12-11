@@ -1,0 +1,54 @@
+import { Transform } from 'class-transformer';
+import { IsBoolean, IsNotEmpty, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+
+const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+const upperTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() : value);
+const CODE = /^[A-Z0-9][A-Z0-9_-]{0,29}$/;
+const CODE_MSG = 'Code must be 1–30 letters, digits, - or _';
+
+export class CreateDepartmentDto {
+  @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
+  name: string;
+
+  @Transform(upperTrim) @Matches(CODE, { message: CODE_MSG })
+  code: string;
+}
+
+export class UpdateDepartmentDto {
+  @IsOptional() @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
+  name?: string;
+
+  @IsOptional() @Transform(upperTrim) @Matches(CODE, { message: CODE_MSG })
+  code?: string;
+}
+
+export class CreateProjectDto {
+  @Transform(upperTrim) @Matches(CODE, { message: CODE_MSG })
+  code: string;
+
+  @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
+  name: string;
+
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(120)
+  client?: string;
+
+  @IsOptional() @IsBoolean()
+  billable?: boolean;
+}
+
+export class UpdateProjectDto {
+  @IsOptional() @Transform(upperTrim) @Matches(CODE, { message: CODE_MSG })
+  code?: string;
+
+  @IsOptional() @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
+  name?: string;
+
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(120)
+  client?: string;
+
+  @IsOptional() @IsBoolean()
+  billable?: boolean;
+
+  @IsOptional() @IsBoolean()
+  active?: boolean;
+}

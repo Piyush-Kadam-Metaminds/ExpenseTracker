@@ -1,0 +1,199 @@
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
+import { AuthUser } from '../common/auth-user';
+import { INVITE_TTL_DAYS, newToken } from '../common/security';
+import { APP_ENV, AppEnv } from '../config/env';
+import { PrismaService } from '../prisma/prisma.service';
+import { CreateUserDto, UpdateUserDto } from './users.dto';
+
+const USER_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  employeeCode: true,
+  designation: true,
+  grade: true,
+  roles: true,
+  status: true,
+  department: { select: { id: true, name: true } },
+  manager: { select: { id: true, name: true } },
+  createdAt: true,
+} satisfies Prisma.UserSelect;
+
+@Injectable()
+export class UsersService {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(APP_ENV) private readonly env: AppEnv,
+  ) {}
+
+  list(actor: AuthUser) {
+    return this.prisma.user.findMany({
+      where: { tenantId: actor.tenantId },
+      select: USER_SELECT,
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  /** Creates an invited employee and returns a one-time link for them to set a password. */
+  async create(actor: AuthUser, dto: CreateUserDto) {
+    await this.assertRefs(actor.tenantId, null, dto.departmentId, dto.managerId);
+    const invite = newToken();
+    try {
+      const user = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.user.create({
+          data: {
+            tenantId: actor.tenantId,
+            name: dto.name,
+            email: dto.email,
+            roles: dto.roles ?? [Role.EMPLOYEE],
+            employeeCode: dto.employeeCode || null,
+            designation: dto.designation,
+            grade: dto.grade,
+            departmentId: dto.departmentId,
+            managerId: dto.managerId,
+            status: UserStatus.INVITED,
+            inviteTokenHash: invite.hash,
+            inviteExpiresAt: this.inviteExpiry(),
+          },
+          select: USER_SELECT,
+        });
+        if (dto.managerId) await this.ensureManagerRole(tx, actor.tenantId, dto.managerId);
+        return created;
+      });
+      return { user, inviteUrl: this.inviteUrl(invite.token) };
+    } catch (e) {
+      throw this.mapUniqueError(e);
+    }
+  }
+
+  async update(actor: AuthUser, id: string, dto: UpdateUserDto) {
+    const existing = await this.findInTenant(actor.tenantId, id);
+    if (id === actor.id && dto.roles && !dto.roles.includes(Role.ADMIN)) {
+      throw new BadRequestException('You cannot remove your own admin role');
+    }
+    await this.assertRefs(actor.tenantId, id, dto.departmentId, dto.managerId);
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.user.update({
+          where: { id: existing.id },
+          data: {
+            name: dto.name,
+            roles: dto.roles,
+            employeeCode: dto.employeeCode === undefined ? undefined : dto.employeeCode || null,
+            designation: dto.designation,
+            grade: dto.grade,
+            departmentId: dto.departmentId,
+            managerId: dto.managerId,
+          },
+          select: USER_SELECT,
+        });
+        if (dto.managerId) await this.ensureManagerRole(tx, actor.tenantId, dto.managerId);
+        return updated;
+      });
+    } catch (e) {
+      throw this.mapUniqueError(e);
+    }
+  }
+
+  /**
+   * Blocks sign-in and new claims. Expenses waiting on this person's approval move to their
+   * own manager; with no manager to take them, deactivation is refused until they are handled.
+   */
+  async deactivate(actor: AuthUser, id: string) {
+    if (id === actor.id) throw new BadRequestException('You cannot deactivate your own account');
+    const user = await this.findInTenant(actor.tenantId, id);
+    if (user.status === UserStatus.DEACTIVATED) return this.get(actor.tenantId, id);
+
+    return this.prisma.$transaction(async (tx) => {
+      const pending = await tx.expense.count({
+        where: { tenantId: actor.tenantId, approverId: id, status: ExpenseStatus.SUBMITTED },
+      });
+      if (pending > 0) {
+        if (!user.managerId) {
+          throw new ConflictException(
+            `${pending} expense(s) are waiting for this person's approval. Set their manager first so the approvals can move to them.`,
+          );
+        }
+        await tx.expense.updateMany({
+          where: { tenantId: actor.tenantId, approverId: id, status: ExpenseStatus.SUBMITTED },
+          data: { approverId: user.managerId },
+        });
+      }
+      return tx.user.update({
+        where: { id },
+        data: { status: UserStatus.DEACTIVATED, inviteTokenHash: null, inviteExpiresAt: null },
+        select: USER_SELECT,
+      });
+    });
+  }
+
+  async reinvite(actor: AuthUser, id: string) {
+    const user = await this.findInTenant(actor.tenantId, id);
+    if (user.status !== UserStatus.INVITED) {
+      throw new BadRequestException('Only people who have not yet accepted their invite can be re-invited');
+    }
+    const invite = newToken();
+    await this.prisma.user.update({
+      where: { id },
+      data: { inviteTokenHash: invite.hash, inviteExpiresAt: this.inviteExpiry() },
+    });
+    return { inviteUrl: this.inviteUrl(invite.token) };
+  }
+
+  private get(tenantId: string, id: string) {
+    return this.prisma.user.findFirstOrThrow({ where: { id, tenantId }, select: USER_SELECT });
+  }
+
+  private async findInTenant(tenantId: string, id: string) {
+    const user = await this.prisma.user.findFirst({ where: { id, tenantId } });
+    if (!user) throw new NotFoundException('Employee not found');
+    return user;
+  }
+
+  private async assertRefs(
+    tenantId: string,
+    selfId: string | null,
+    departmentId?: string | null,
+    managerId?: string | null,
+  ) {
+    if (departmentId) {
+      const dept = await this.prisma.department.findFirst({ where: { id: departmentId, tenantId } });
+      if (!dept) throw new BadRequestException('Department not found');
+    }
+    if (managerId) {
+      if (managerId === selfId) throw new BadRequestException('A person cannot be their own manager');
+      const manager = await this.prisma.user.findFirst({ where: { id: managerId, tenantId } });
+      if (!manager || manager.status === UserStatus.DEACTIVATED) {
+        throw new BadRequestException('Manager not found or deactivated');
+      }
+    }
+  }
+
+  private async ensureManagerRole(tx: Prisma.TransactionClient, tenantId: string, managerId: string) {
+    const manager = await tx.user.findFirstOrThrow({ where: { id: managerId, tenantId } });
+    if (!manager.roles.includes(Role.MANAGER)) {
+      await tx.user.update({ where: { id: managerId }, data: { roles: { push: Role.MANAGER } } });
+    }
+  }
+
+  private mapUniqueError(e: unknown): unknown {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+      const target = String((e.meta?.target as string[] | string | undefined) ?? '');
+      return new ConflictException(
+        target.includes('employeeCode')
+          ? 'Another employee already has this employee code'
+          : 'An account with this email already exists',
+      );
+    }
+    return e;
+  }
+
+  private inviteExpiry() {
+    return new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60_000);
+  }
+
+  private inviteUrl(token: string) {
+    return `${this.env.webAppUrl}/accept-invite?token=${encodeURIComponent(token)}`;
+  }
+}

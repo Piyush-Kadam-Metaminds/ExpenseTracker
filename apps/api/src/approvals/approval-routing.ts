@@ -86,10 +86,16 @@ export async function buildChain(tx: Prisma.TransactionClient, claim: ClaimForRo
     };
 
     if (spec.kind === ApprovalStepKind.FINANCE) {
+      // Someone in finance who neither filed it nor approves an earlier step.
       const others = await tx.user.count({
-        where: { tenantId: claim.tenantId, status: UserStatus.ACTIVE, roles: { has: Role.FINANCE }, id: { not: owner.id } },
+        where: {
+          tenantId: claim.tenantId,
+          status: UserStatus.ACTIVE,
+          roles: { has: Role.FINANCE },
+          id: { notIn: [owner.id, ...chosen] },
+        },
       });
-      if (others === 0) skip('No one in finance other than the person who filed it');
+      if (others === 0) skip('No one in finance other than the filer or earlier approvers');
       else step.awaitingRole = Role.FINANCE;
     } else {
       let person: Person;

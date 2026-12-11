@@ -81,6 +81,10 @@ DELETE FROM _prisma_migrations WHERE migration_name = '20261211140000_row_level_
 
 Then point `DATABASE_URL` back at the owner.
 
+### Deploying the approval-routing migration
+
+Run `prisma migrate deploy` and switch to the new API together. A claim submitted by the old API after the migration has no approval path, so the new API would refuse to act on it. If there was a gap, run the `INSERT … ExpenseApproval` and `UPDATE "Expense"` statements at the end of `20261211160000_approval_routing/migration.sql` again; they only touch claims that are waiting.
+
 ## Checks
 
 Run these before opening a pull request; CI runs the same.
@@ -121,6 +125,7 @@ These were settled by the working session and can be overruled.
 | 2026-12-11 | A claim's chain is fixed when it is submitted; editing a rule later does not change claims already in flight | Approvers and filers see a stable path; resubmitting a sent-back claim picks up the current rules |
 | 2026-12-11 | A step that nobody can fill is skipped and recorded, not a blocker; submission fails only if every step is skipped | A missing project manager should not freeze spending; the skip reason is visible on the claim |
 | 2026-12-11 | A finance step can be approved by anyone with the Finance role except the filer | Finance works as a team queue; naming one person would create a bottleneck |
+| 2026-12-11 | A rule's amount condition means "at least" this amount | Clearer for admins than a strict "over"; set 50,000.01 for a strict threshold |
 | 2026-12-11 | Approvers further down the chain cannot see the claim until it reaches them | Keeps the 404-for-what-you-cannot-see rule simple; they are notified when it is their turn |
 
 ## Known gaps, in planned order

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
+import { assertFinanceCoverage } from '../approvals/finance-coverage';
 import { serializable } from '../common/serializable';
 import { INVITE_TTL_DAYS, newToken } from '../common/security';
 import { APP_ENV, AppEnv } from '../config/env';
@@ -80,8 +81,10 @@ export class UsersService {
       throw new BadRequestException('You cannot remove your own admin role');
     }
     await this.assertRefs(actor.tenantId, id, dto.departmentId, dto.managerId);
+    const losesFinance = existing.roles.includes(Role.FINANCE) && dto.roles !== undefined && !dto.roles.includes(Role.FINANCE);
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await serializable(this.prisma, async (tx) => {
+        if (losesFinance) await assertFinanceCoverage(tx, actor.tenantId, existing.id);
         const updated = await tx.user.update({
           where: { id: existing.id },
           data: {
@@ -125,6 +128,7 @@ export class UsersService {
         expense: { status: ExpenseStatus.SUBMITTED },
       };
       const later = await tx.expenseApproval.findMany({ where: laterWhere, select: { expense: { select: { userId: true } } } });
+      if (user.roles.includes(Role.FINANCE)) await assertFinanceCoverage(tx, actor.tenantId, id);
       const owners = [...pending.map((e) => e.userId), ...later.map((step) => step.expense.userId)];
       if (owners.length > 0) {
         const target = user.managerId
@@ -138,6 +142,27 @@ export class UsersService {
         if (owners.includes(target.id)) {
           throw new ConflictException(
             `One of the expenses waiting for this person's approval was filed by ${target.name}, who cannot approve their own claim. Give this person a different manager first.`,
+          );
+        }
+        // Moving a step to someone already in the same chain would skip a level of review.
+        const stepsWhere = {
+          tenantId: actor.tenantId,
+          approverId: id,
+          status: { in: [ApprovalStepStatus.PENDING, ApprovalStepStatus.WAITING] },
+          expense: { status: ExpenseStatus.SUBMITTED },
+        };
+        const affected = await tx.expenseApproval.findMany({ where: stepsWhere, select: { expenseId: true } });
+        const clashes = await tx.expenseApproval.count({
+          where: {
+            tenantId: actor.tenantId,
+            expenseId: { in: affected.map((step) => step.expenseId) },
+            approverId: target.id,
+            status: { in: [ApprovalStepStatus.PENDING, ApprovalStepStatus.WAITING, ApprovalStepStatus.APPROVED] },
+          },
+        });
+        if (clashes > 0) {
+          throw new ConflictException(
+            `${target.name} already approves another step of ${clashes} of the claims waiting on this person, so moving them would skip a level of review. Give this person a different manager first.`,
           );
         }
         await tx.expense.updateMany({ where: pendingWhere, data: { approverId: target.id } });

@@ -87,7 +87,14 @@ export class ExpensesService {
       if (q.status) where.status = q.status;
     } else if (view === 'approvals') {
       // Waiting on me by name, or on a role I hold (a finance step), never my own claims.
-      where.OR = [{ approverId: actor.id }, { awaitingRole: { in: actor.roles }, userId: { not: actor.id } }];
+      where.OR = [
+        { approverId: actor.id },
+        {
+          awaitingRole: { in: actor.roles },
+          userId: { not: actor.id },
+          approvalSteps: { none: { decidedById: actor.id, status: ApprovalStepStatus.APPROVED } },
+        },
+      ];
       where.status = q.status ?? ExpenseStatus.SUBMITTED;
     } else {
       if (!this.isOrgWide(actor)) throw new ForbiddenException('Only finance, admins and auditors can see this list');
@@ -123,7 +130,11 @@ export class ExpensesService {
       permissions: {
         canEdit:
           expense.userId === actor.id && EDITABLE.includes(expense.status) && actor.roles.some((r) => FILERS.includes(r)),
-        canDecide: expense.status === ExpenseStatus.SUBMITTED && this.isCurrentApprover(actor, expense) && expense.userId !== actor.id,
+        canDecide:
+          expense.status === ExpenseStatus.SUBMITTED &&
+          this.isCurrentApprover(actor, expense) &&
+          expense.userId !== actor.id &&
+          !this.approvedEarlierRoleStep(actor, expense.awaitingRole, expense.approvalSteps.map((s) => ({ status: s.status, decidedById: s.decidedBy?.id ?? null }))),
         canSchedule: this.canPay(actor, expense) && expense.status === ExpenseStatus.APPROVED,
         canPay:
           this.canPay(actor, expense) &&
@@ -353,10 +364,14 @@ export class ExpensesService {
     }
     const at = expense.currentStep;
 
-    await this.prisma.$transaction(async (tx) => {
+    // Serializable, so a deactivation moving the next step cannot interleave with this decision.
+    await serializable(this.prisma, async (tx) => {
       const steps = await tx.expenseApproval.findMany({ where: { expenseId: id, tenantId: actor.tenantId }, orderBy: { position: 'asc' } });
       const current = steps.find((step) => step.position === at);
       if (!current) throw new ConflictException('This expense was changed by someone else. Reload and try again.');
+      if (this.approvedEarlierRoleStep(actor, expense.awaitingRole, steps)) {
+        throw new ForbiddenException('You already approved an earlier step of this claim, so someone else in finance must decide this one');
+      }
       const next = to === ExpenseStatus.APPROVED ? steps.find((step) => step.position > at && step.status === ApprovalStepStatus.WAITING) : undefined;
       const finalStatus = next ? ExpenseStatus.SUBMITTED : to;
 
@@ -396,6 +411,11 @@ export class ExpensesService {
     });
     await this.notifications.expenseChanged(actor, id, action, comment);
     return this.get(actor, id);
+  }
+
+  /** A role step (finance) needs someone who did not already approve this claim at an earlier step. */
+  private approvedEarlierRoleStep(actor: AuthUser, awaitingRole: Role | null, steps: { status: ApprovalStepStatus; decidedById: string | null }[]) {
+    return awaitingRole !== null && steps.some((s) => s.status === ApprovalStepStatus.APPROVED && s.decidedById === actor.id);
   }
 
   private isCurrentApprover(actor: AuthUser, expense: { approverId: string | null; awaitingRole: Role | null }) {

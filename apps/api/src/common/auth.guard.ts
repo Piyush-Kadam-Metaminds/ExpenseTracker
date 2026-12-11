@@ -40,10 +40,14 @@ export class AuthGuard implements CanActivate {
 
     const user = await this.prisma.user.findFirst({
       where: { id: payload.sub, tenantId: payload.tid },
-      select: { id: true, tenantId: true, roles: true, name: true, email: true, status: true },
+      select: { id: true, tenantId: true, roles: true, name: true, email: true, status: true, passwordChangedAt: true },
     });
     if (!user || user.status !== UserStatus.ACTIVE) {
       throw new UnauthorizedException('Account is not active');
+    }
+    // A password change or reset ends every session issued before it.
+    if (user.passwordChangedAt && (payload.iat ?? 0) < Math.floor(user.passwordChangedAt.getTime() / 1000)) {
+      throw new UnauthorizedException('Your password was changed. Sign in again.');
     }
     req.user = { id: user.id, tenantId: user.tenantId, roles: user.roles, name: user.name, email: user.email };
 

@@ -4,6 +4,9 @@ import { AuthUser } from '../common/auth-user';
 import { serializable } from '../common/serializable';
 import { INVITE_TTL_DAYS, newToken } from '../common/security';
 import { APP_ENV, AppEnv } from '../config/env';
+import { MailService } from '../notifications/mail.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { renderEmail } from '../notifications/templates';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto, UpdateUserDto } from './users.dto';
 
@@ -26,6 +29,8 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(APP_ENV) private readonly env: AppEnv,
+    private readonly mail: MailService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   list(actor: AuthUser) {
@@ -62,6 +67,7 @@ export class UsersService {
         if (dto.managerId) await this.ensureManagerRole(tx, actor.tenantId, dto.managerId);
         return created;
       });
+      await this.sendInvite(actor, user.email, user.name, invite.token);
       return { user, inviteUrl: this.inviteUrl(invite.token) };
     } catch (e) {
       throw this.mapUniqueError(e);
@@ -107,7 +113,8 @@ export class UsersService {
     const user = await this.findInTenant(actor.tenantId, id);
     if (user.status === UserStatus.DEACTIVATED) return this.get(actor.tenantId, id);
 
-    return serializable(this.prisma, async (tx) => {
+    let moved: { to: string; count: number } | undefined;
+    const result = await serializable(this.prisma, async (tx) => {
       const pendingWhere = { tenantId: actor.tenantId, approverId: id, status: ExpenseStatus.SUBMITTED };
       const pending = await tx.expense.findMany({ where: pendingWhere, select: { userId: true } });
       if (pending.length > 0) {
@@ -125,6 +132,7 @@ export class UsersService {
           );
         }
         await tx.expense.updateMany({ where: pendingWhere, data: { approverId: target.id } });
+        moved = { to: target.id, count: pending.length };
       }
       return tx.user.update({
         where: { id },
@@ -132,6 +140,8 @@ export class UsersService {
         select: USER_SELECT,
       });
     });
+    if (moved && moved.to !== actor.id) await this.notifications.approvalsReassigned(actor.tenantId, moved.to, moved.count, user.name);
+    return result;
   }
 
   async reinvite(actor: AuthUser, id: string) {
@@ -144,6 +154,7 @@ export class UsersService {
       where: { id },
       data: { inviteTokenHash: invite.hash, inviteExpiresAt: this.inviteExpiry() },
     });
+    await this.sendInvite(actor, user.email, user.name, invite.token);
     return { inviteUrl: this.inviteUrl(invite.token) };
   }
 
@@ -197,6 +208,17 @@ export class UsersService {
 
   private inviteExpiry() {
     return new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60_000);
+  }
+
+  /** The admin also gets the link back, to share another way if the email does not arrive. */
+  private async sendInvite(actor: AuthUser, email: string, name: string, token: string) {
+    const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { name: true } });
+    const { text, html } = renderEmail({
+      heading: `${actor.name} invited you to ${tenant.name} on IT Expense Tracker`,
+      lines: [`Hi ${name},`, `Set a password to start filing expenses. The link works once and expires in ${INVITE_TTL_DAYS} days.`],
+      action: { label: 'Set your password', url: this.inviteUrl(token) },
+    });
+    await this.mail.send({ to: email, subject: `You're invited to ${tenant.name} on IT Expense Tracker`, text, html });
   }
 
   private inviteUrl(token: string) {

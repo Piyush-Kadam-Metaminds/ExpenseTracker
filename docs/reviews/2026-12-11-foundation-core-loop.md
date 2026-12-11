@@ -38,3 +38,22 @@ One review round, one fresh reviewer, on commit ece7a00. Fixes land in the commi
 | 5 | should-fix | Auditor-only users could still edit, delete or add receipts to an old draft | Fixed: every filer action needs a working role, and canEdit says so; test covers each |
 | 6 | nit | Paging test compared only first rows | Fixed |
 | 7 | nit | Auditor read test depended on an earlier test paying an expense | Fixed: test makes its own data |
+
+# Review record: notifications, invite emails, password reset (PR #4)
+
+One round, two fresh reviewers in parallel (API with a harm check on the migration; web and docs), on commit 12ef452. No must-fix findings. Fixes land in the commit that adds this section.
+
+| # | Area | Severity | Finding | Outcome |
+| --- | --- | --- | --- | --- |
+| 1 | API | should-fix | An admin who deactivated someone was notified about approvals they moved to themselves | Fixed; test covers it |
+| 2 | API | should-fix | Forgot-password timing differed for real accounts | Fixed: the reply goes out before any lookup; all work runs in the background |
+| 3 | API | should-fix | A slow mail server held requests open for minutes | Fixed: SMTP sends run in the background with 10–30 s timeouts |
+| 4 | API | should-fix | Production without SMTP_URL silently logged reset links | Fixed: production refuses to start without SMTP |
+| 5 | API | should-fix | Change password allowed unlimited guesses of the current password | Fixed: wrong attempts share the sign-in lockout; test covers it |
+| 6 | API | nit | A session issued earlier in the same second as a reset survives | Recorded: sub-second window; tokens carry whole-second timestamps |
+| 7 | Harm | note | Mailpit ports 1025/8025 can clash with another local mail catcher; image pinned by tag | Recorded: dev-only, bound to 127.0.0.1; the migration is additive and safe to roll back |
+| 8 | Web | should-fix | Mark all as read was hidden when the only unread item was older than the newest 100 | Fixed: driven by the API's unread total |
+| 9 | Web | should-fix | People page still told admins email was not connected | Fixed |
+| 10 | Web | nit | "Ask for a new link" shown for password-rule errors | Fixed |
+| 11 | Web | nit | Badge did not refresh on window focus | Fixed |
+| 12 | Web | nit | Notifications list does not refresh while open; no paging past 100 | Recorded: the badge does refresh; paging comes with notification preferences |

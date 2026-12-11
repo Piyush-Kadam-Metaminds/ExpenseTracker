@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { useUnreadCount } from '@/lib/notifications';
 import type { Role } from '@/lib/types';
 import { useSession } from './session';
 
@@ -18,6 +19,7 @@ const NAV: { href: string; label: string; roles?: Role[] }[] = [
 export function AppShell({ children }: { children: ReactNode }) {
   const { me, has } = useSession();
   const pathname = usePathname();
+  const unread = useUnreadCount(pathname);
 
   async function signOut() {
     await api('/auth/logout', { method: 'POST' });
@@ -53,7 +55,23 @@ export function AppShell({ children }: { children: ReactNode }) {
             })}
           </nav>
           <div className="flex items-center gap-3 text-sm">
-            <span className="hidden text-slate-600 md:inline">{me.name}</span>
+            <Link
+              href="/notifications"
+              aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
+              className="relative rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <svg aria-hidden viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5">
+                <path d="M10 2a5 5 0 0 0-5 5v2.6l-1.4 2.8A1 1 0 0 0 4.5 14h11a1 1 0 0 0 .9-1.6L15 9.6V7a5 5 0 0 0-5-5Zm0 16a2.5 2.5 0 0 1-2.45-2h4.9A2.5 2.5 0 0 1 10 18Z" />
+              </svg>
+              {unread > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white">
+                  {unread > 99 ? '99+' : unread}
+                </span>
+              )}
+            </Link>
+            <Link href="/account" className="hidden rounded-md px-2 py-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 md:inline">
+              {me.name}
+            </Link>
             <button onClick={() => void signOut()} className="rounded-md px-2 py-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900">
               Sign out
             </button>

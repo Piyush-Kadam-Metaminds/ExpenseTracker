@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { AuthUser, SESSION_COOKIE } from '../common/auth-user';
 import { CurrentUser, Public } from '../common/decorators';
 import { APP_ENV, AppEnv } from '../config/env';
-import { AcceptInviteDto, LoginDto, RegisterCompanyDto } from './auth.dto';
+import { AcceptInviteDto, ChangePasswordDto, ForgotPasswordDto, LoginDto, RegisterCompanyDto, ResetPasswordDto } from './auth.dto';
 import { AuthService, SessionResult } from './auth.service';
 
 @Controller('auth')
@@ -38,6 +38,28 @@ export class AuthController {
   @HttpCode(204)
   logout(@Res({ passthrough: true }) res: Response): void {
     res.clearCookie(SESSION_COOKIE, this.cookieOptions());
+  }
+
+  /** Always 202 with the same answer, whether or not the email has an account. */
+  @Public()
+  @Post('forgot-password')
+  @HttpCode(202)
+  forgotPassword(@Body() dto: ForgotPasswordDto) {
+    this.auth.forgotPassword(dto);
+    return { message: 'If that email has an account, a reset link is on its way.' };
+  }
+
+  @Public()
+  @Post('reset-password')
+  @HttpCode(204)
+  async resetPassword(@Body() dto: ResetPasswordDto): Promise<void> {
+    await this.auth.resetPassword(dto);
+  }
+
+  @Post('change-password')
+  @HttpCode(200)
+  async changePassword(@CurrentUser() user: AuthUser, @Body() dto: ChangePasswordDto, @Res({ passthrough: true }) res: Response) {
+    return this.startSession(await this.auth.changePassword(user.id, user.tenantId, dto), res);
   }
 
   @Get('me')

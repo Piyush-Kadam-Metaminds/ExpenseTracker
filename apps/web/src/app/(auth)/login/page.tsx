@@ -37,6 +37,11 @@ function LoginForm() {
         <Field label="Password">
           <Input name="password" type="password" autoComplete="current-password" required />
         </Field>
+        <p className="-mt-2 text-right text-sm">
+          <Link href="/forgot-password" className="text-brand-700 hover:underline">
+            Forgot password?
+          </Link>
+        </p>
         <Button type="submit" disabled={busy} className="w-full">
           {busy ? 'Signing in…' : 'Sign in'}
         </Button>

@@ -1,0 +1,161 @@
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ExpenseAction, NotificationType, UserStatus } from '@prisma/client';
+import { AuthUser } from '../common/auth-user';
+import { APP_ENV, AppEnv } from '../config/env';
+import { PrismaService } from '../prisma/prisma.service';
+import { MailService } from './mail.service';
+import { renderEmail } from './templates';
+
+interface Notice {
+  tenantId: string;
+  userId: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  link: string;
+  actionLabel: string;
+}
+
+/**
+ * Tells people when something needs them or has happened to their claim: an in-app entry and
+ * an email. It runs after the change has been saved, and never fails the request that caused it.
+ */
+@Injectable()
+export class NotificationsService {
+  private readonly logger = new Logger(NotificationsService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly mail: MailService,
+    @Inject(APP_ENV) private readonly env: AppEnv,
+  ) {}
+
+  /** Called after an expense changes status. The person who acted is never notified. */
+  async expenseChanged(actor: AuthUser, expenseId: string, action: ExpenseAction, comment?: string): Promise<void> {
+    try {
+      const e = await this.prisma.expense.findFirst({
+        where: { id: expenseId, tenantId: actor.tenantId },
+        include: { user: { select: { id: true, name: true } }, category: { select: { name: true } } },
+      });
+      if (!e) return;
+      const what = `${e.currency} ${e.amount.toFixed(2)} at ${e.merchant} (${e.category.name})`;
+      const link = `/expenses/${e.id}`;
+      const note = comment ? [`Comment from ${actor.name}: ${comment}`] : [];
+      const toOwner = (type: NotificationType, title: string, lines: string[]): Notice => ({
+        tenantId: e.tenantId,
+        userId: e.userId,
+        type,
+        title,
+        body: [what, ...lines].join('\n'),
+        link,
+        actionLabel: 'Open the expense',
+      });
+
+      let notice: Notice | undefined;
+      switch (action) {
+        case ExpenseAction.SUBMITTED:
+          if (e.approverId) {
+            notice = {
+              tenantId: e.tenantId,
+              userId: e.approverId,
+              type: NotificationType.EXPENSE_SUBMITTED,
+              title: `${e.user.name} sent you an expense to approve`,
+              body: what,
+              link,
+              actionLabel: 'Review it',
+            };
+          }
+          break;
+        case ExpenseAction.APPROVED:
+          notice = toOwner(NotificationType.EXPENSE_APPROVED, 'Your expense was approved', [`Approved by ${actor.name}.`, ...note]);
+          break;
+        case ExpenseAction.REJECTED:
+          notice = toOwner(NotificationType.EXPENSE_REJECTED, 'Your expense was rejected', [`Rejected by ${actor.name}.`, ...note]);
+          break;
+        case ExpenseAction.SENT_BACK:
+          notice = toOwner(NotificationType.EXPENSE_SENT_BACK, 'Your expense was sent back for changes', [
+            `${actor.name} asked for changes. Edit it and submit again.`,
+            ...note,
+          ]);
+          break;
+        case ExpenseAction.PAID:
+          notice = toOwner(NotificationType.EXPENSE_PAID, 'Your expense has been paid', [
+            e.paymentReference ? `Payment reference: ${e.paymentReference}` : 'Payment recorded.',
+          ]);
+          break;
+        default:
+          return;
+      }
+      if (notice && notice.userId !== actor.id) await this.deliver(notice);
+    } catch (err) {
+      this.logger.error(`Notification for expense ${expenseId} failed: ${String(err)}`);
+    }
+  }
+
+  /** Tells a manager that approvals moved to them when someone on their team was deactivated. */
+  async approvalsReassigned(tenantId: string, toUserId: string, count: number, fromName: string): Promise<void> {
+    try {
+      await this.deliver({
+        tenantId,
+        userId: toUserId,
+        type: NotificationType.APPROVALS_REASSIGNED,
+        title: `${count} approval${count === 1 ? '' : 's'} moved to you`,
+        body: `${fromName} was deactivated, so the expenses waiting for their approval now wait for yours.`,
+        link: '/approvals',
+        actionLabel: 'Open approvals',
+      });
+    } catch (err) {
+      this.logger.error(`Reassignment notification failed: ${String(err)}`);
+    }
+  }
+
+  async list(actor: AuthUser, limit: number, unreadOnly: boolean) {
+    const where = { tenantId: actor.tenantId, userId: actor.id, ...(unreadOnly ? { readAt: null } : {}) };
+    const [items, unread] = await Promise.all([
+      this.prisma.notification.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit,
+        select: { id: true, type: true, title: true, body: true, link: true, readAt: true, createdAt: true },
+      }),
+      this.unreadCount(actor),
+    ]);
+    return { items, unread };
+  }
+
+  unreadCount(actor: AuthUser) {
+    return this.prisma.notification.count({ where: { tenantId: actor.tenantId, userId: actor.id, readAt: null } });
+  }
+
+  async markRead(actor: AuthUser, id: string) {
+    const res = await this.prisma.notification.updateMany({
+      where: { id, tenantId: actor.tenantId, userId: actor.id, readAt: null },
+      data: { readAt: new Date() },
+    });
+    if (res.count === 0) {
+      const exists = await this.prisma.notification.count({ where: { id, tenantId: actor.tenantId, userId: actor.id } });
+      if (!exists) throw new NotFoundException('Notification not found');
+    }
+  }
+
+  async markAllRead(actor: AuthUser) {
+    await this.prisma.notification.updateMany({
+      where: { tenantId: actor.tenantId, userId: actor.id, readAt: null },
+      data: { readAt: new Date() },
+    });
+  }
+
+  private async deliver(n: Notice) {
+    const user = await this.prisma.user.findFirst({ where: { id: n.userId, tenantId: n.tenantId } });
+    if (!user || user.status !== UserStatus.ACTIVE) return;
+    await this.prisma.notification.create({
+      data: { tenantId: n.tenantId, userId: n.userId, type: n.type, title: n.title, body: n.body, link: n.link },
+    });
+    const { text, html } = renderEmail({
+      heading: n.title,
+      lines: n.body.split('\n'),
+      action: { label: n.actionLabel, url: `${this.env.webAppUrl}${n.link}` },
+    });
+    await this.mail.send({ to: user.email, subject: n.title, text, html });
+  }
+}

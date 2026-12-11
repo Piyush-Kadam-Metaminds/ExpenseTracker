@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-const PUBLIC = ['/login', '/register', '/accept-invite'];
+const PUBLIC = ['/login', '/register', '/accept-invite', '/forgot-password', '/reset-password'];
 
 /** Sends visitors without a session cookie to sign-in. The API still checks every request. */
 export function middleware(req: NextRequest) {

@@ -3,6 +3,7 @@ import { ExpenseAction, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/
 import { AuthUser } from '../common/auth-user';
 import { FILERS } from '../common/roles';
 import { serializable } from '../common/serializable';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateExpenseDto, ExpenseView, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
 
@@ -56,7 +57,10 @@ type Tx = Prisma.TransactionClient;
 
 @Injectable()
 export class ExpensesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async list(actor: AuthUser, q: ListExpensesQuery) {
     const view: ExpenseView = q.view ?? 'mine';
@@ -227,6 +231,7 @@ export class ExpensesService {
       });
       await this.log(tx, actor, id, ExpenseAction.SUBMITTED, expense.status, ExpenseStatus.SUBMITTED);
     });
+    await this.notifications.expenseChanged(actor, id, ExpenseAction.SUBMITTED);
     return this.get(actor, id);
   }
 
@@ -346,6 +351,7 @@ export class ExpensesService {
       if (res.count !== 1) throw new ConflictException('This expense was changed by someone else. Reload and try again.');
       await this.log(tx, actor, id, opts.action, current.status, opts.to, opts.comment);
     });
+    await this.notifications.expenseChanged(actor, id, opts.action, opts.comment);
   }
 
   private async assertNotOwnPayout(actor: AuthUser, id: string) {

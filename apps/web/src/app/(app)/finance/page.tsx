@@ -43,7 +43,7 @@ export default function FinancePage() {
         {error ? null : !items ? <Spinner /> : items.length === 0 ? <EmptyState title="Nothing in this list" /> : (
           <>
             <ExpenseTable items={items} showOwner />
-            <LoadMore shown={items.length} total={list.total} busy={list.loadingMore} onClick={() => void list.loadMore()} />
+            <LoadMore shown={items.length} total={list.total} busy={list.loadingMore} error={list.moreError} onClick={() => void list.loadMore()} />
           </>
         )}
       </Card>

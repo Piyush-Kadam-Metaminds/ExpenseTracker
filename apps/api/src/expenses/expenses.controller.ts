@@ -2,11 +2,10 @@ import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, P
 import { Role } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
+import { FILERS } from '../common/roles';
 import { ReceiptsService } from '../receipts/receipts.service';
 import { CommentDto, CreateExpenseDto, ListExpensesQuery, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
 import { ExpensesService } from './expenses.service';
-
-const FILERS = [Role.EMPLOYEE, Role.MANAGER, Role.FINANCE, Role.ADMIN];
 
 @Controller('expenses')
 export class ExpensesController {
@@ -25,7 +24,6 @@ export class ExpensesController {
     return this.expenses.get(u, id);
   }
 
-  // Auditors are read-only: filing a claim needs one of the working roles.
   @Post()
   @Roles(...FILERS)
   create(@CurrentUser() u: AuthUser, @Body() dto: CreateExpenseDto) {
@@ -33,11 +31,13 @@ export class ExpensesController {
   }
 
   @Patch(':id')
+  @Roles(...FILERS)
   update(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateExpenseDto) {
     return this.expenses.update(u, id, dto);
   }
 
   @Delete(':id')
+  @Roles(...FILERS)
   @HttpCode(204)
   async remove(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
     const keys = await this.expenses.remove(u, id);

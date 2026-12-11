@@ -15,7 +15,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { AuthUser } from '../common/auth-user';
-import { CurrentUser } from '../common/decorators';
+import { CurrentUser, Roles } from '../common/decorators';
+import { FILERS } from '../common/roles';
 import { MAX_RECEIPT_BYTES, ReceiptsService } from './receipts.service';
 
 @Controller()
@@ -23,6 +24,7 @@ export class ReceiptsController {
   constructor(private readonly receipts: ReceiptsService) {}
 
   @Post('expenses/:id/receipts')
+  @Roles(...FILERS)
   @UseInterceptors(
     FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: MAX_RECEIPT_BYTES, files: 1, fields: 5 } }),
   )
@@ -53,6 +55,7 @@ export class ReceiptsController {
   }
 
   @Delete('receipts/:id')
+  @Roles(...FILERS)
   @HttpCode(204)
   async remove(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
     await this.receipts.remove(actor, id);

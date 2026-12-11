@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from './api';
 import type { ExpenseListItem } from './types';
 
@@ -15,11 +15,17 @@ export function useExpenseList(query: string) {
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  // The query the screen shows now; answers for any other query are ignored.
+  const live = useRef(query);
+  live.current = query;
 
   useEffect(() => {
     let current = true;
     setItems(null);
     setError(null);
+    setMoreError(null);
+    setLoadingMore(false);
     api<{ items: ExpenseListItem[]; total: number }>(`/expenses?${query}&limit=${PAGE}&offset=0`)
       .then((r) => {
         if (!current) return;
@@ -34,18 +40,24 @@ export function useExpenseList(query: string) {
 
   const loadMore = useCallback(async () => {
     if (!items) return;
+    const asked = query;
     setLoadingMore(true);
+    setMoreError(null);
     try {
-      const r = await api<{ items: ExpenseListItem[]; total: number }>(`/expenses?${query}&limit=${PAGE}&offset=${items.length}`);
-      const seen = new Set(items.map((i) => i.id));
-      setItems([...items, ...r.items.filter((i) => !seen.has(i.id))]);
+      const r = await api<{ items: ExpenseListItem[]; total: number }>(`/expenses?${asked}&limit=${PAGE}&offset=${items.length}`);
+      if (live.current !== asked) return;
+      setItems((prev) => {
+        if (!prev) return prev;
+        const seen = new Set(prev.map((i) => i.id));
+        return [...prev, ...r.items.filter((i) => !seen.has(i.id))];
+      });
       setTotal(r.total);
     } catch (e) {
-      setError(errorMessage(e));
+      if (live.current === asked) setMoreError(errorMessage(e));
     } finally {
-      setLoadingMore(false);
+      if (live.current === asked) setLoadingMore(false);
     }
   }, [items, query]);
 
-  return { items, total, error, loadMore, loadingMore, hasMore: !!items && items.length < total };
+  return { items, total, error, moreError, loadMore, loadingMore, hasMore: !!items && items.length < total };
 }

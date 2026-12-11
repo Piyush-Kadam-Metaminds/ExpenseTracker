@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { LoadMore } from '@/components/load-more';
+import { useSession } from '@/components/session';
 import { ExpenseTable } from '@/components/expense-table';
 import { Card, EmptyState, ErrorBanner, LinkButton, PageHeader, Spinner } from '@/components/ui';
 import { STATUS_LABEL } from '@/lib/format';
@@ -12,13 +13,15 @@ const FILTERS: (ExpenseStatus | 'ALL')[] = ['ALL', 'DRAFT', 'SENT_BACK', 'SUBMIT
 
 export default function MyExpensesPage() {
   const [filter, setFilter] = useState<ExpenseStatus | 'ALL'>('ALL');
+  const { has } = useSession();
+  const canFile = has('EMPLOYEE', 'MANAGER', 'FINANCE', 'ADMIN');
   const list = useExpenseList(filter === 'ALL' ? 'view=mine' : `view=mine&status=${filter}`);
   const { items, error } = list;
 
 
   return (
     <>
-      <PageHeader title="My expenses" description="Claims you have filed, newest first." action={<LinkButton href="/expenses/new">New expense</LinkButton>} />
+      <PageHeader title="My expenses" description="Claims you have filed, newest first." action={canFile ? <LinkButton href="/expenses/new">New expense</LinkButton> : undefined} />
       <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Filter by status">
         {FILTERS.map((f) => (
           <button
@@ -39,11 +42,11 @@ export default function MyExpensesPage() {
         {error ? null : !items ? (
           <Spinner />
         ) : items.length === 0 ? (
-          <EmptyState title="No expenses here yet">Use New expense to file your first claim.</EmptyState>
+          <EmptyState title="No expenses here yet">{canFile ? 'Use New expense to file your first claim.' : 'Your Auditor role can read every claim but not file one.'}</EmptyState>
         ) : (
           <>
             <ExpenseTable items={items} />
-            <LoadMore shown={items.length} total={list.total} busy={list.loadingMore} onClick={() => void list.loadMore()} />
+            <LoadMore shown={items.length} total={list.total} busy={list.loadingMore} error={list.moreError} onClick={() => void list.loadMore()} />
           </>
         )}
       </Card>

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ExpenseAction, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
+import { FILERS } from '../common/roles';
 import { serializable } from '../common/serializable';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateExpenseDto, ExpenseView, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
@@ -76,7 +77,7 @@ export class ExpensesService {
       this.prisma.expense.findMany({
         where,
         select: LIST_SELECT,
-        orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
+        orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
         take: q.limit ?? 50,
         skip: q.offset ?? 0,
       }),
@@ -96,7 +97,8 @@ export class ExpensesService {
       ...expense,
       expenseDate: toDateString(expense.expenseDate),
       permissions: {
-        canEdit: expense.userId === actor.id && EDITABLE.includes(expense.status),
+        canEdit:
+          expense.userId === actor.id && EDITABLE.includes(expense.status) && actor.roles.some((r) => FILERS.includes(r)),
         canDecide:
           expense.status === ExpenseStatus.SUBMITTED &&
           expense.approverId === actor.id &&

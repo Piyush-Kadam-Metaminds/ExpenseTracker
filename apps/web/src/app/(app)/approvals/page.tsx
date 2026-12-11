@@ -27,7 +27,7 @@ export default function ApprovalsPage() {
         {!items ? <Spinner /> : items.length === 0 ? <EmptyState title="You are all caught up" /> : (
           <>
             <ExpenseTable items={items} showOwner />
-            <LoadMore shown={items.length} total={total} busy={list.loadingMore} onClick={() => void list.loadMore()} />
+            <LoadMore shown={items.length} total={total} busy={list.loadingMore} error={list.moreError} onClick={() => void list.loadMore()} />
           </>
         )}
       </Card>

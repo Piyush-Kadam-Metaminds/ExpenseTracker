@@ -131,20 +131,38 @@ describe('Expense loop: draft → submit → approve → pay', () => {
     await dev.agent.get(`/receipts/${r.body.id}/file`).expect(404);
   });
 
-  it('an auditor-only user can read every expense but cannot file one', async () => {
-    const auditor = await invite(app, admin, { name: 'Auditor', roles: ['AUDITOR'], managerId: lead.id });
+  it('an auditor-only user can read every expense but cannot file or change one', async () => {
+    // Starts as an employee with a draft, then is moved to Auditor only.
+    const auditor = await invite(app, admin, { name: 'Auditor', roles: ['EMPLOYEE'], managerId: lead.id });
+    const own = await newExpense(auditor, { amount: 10, categoryId: food }).expect(201);
+    const receipt = await auditor.agent.post(`/expenses/${own.body.id}/receipts`).attach('file', PNG, 'r.png').expect(201);
+    await admin.agent.patch(`/users/${auditor.id}`).send({ roles: ['AUDITOR'] }).expect(200);
+
     await newExpense(auditor, { amount: 10, categoryId: food }).expect(403);
-    const all = await auditor.agent.get('/expenses?view=finance&status=PAID').expect(200);
-    expect(all.body.total).toBeGreaterThan(0);
+    await auditor.agent.patch(`/expenses/${own.body.id}`).send({ merchant: 'x' }).expect(403);
+    await auditor.agent.post(`/expenses/${own.body.id}/receipts`).attach('file', PNG, 'r.png').expect(403);
+    await auditor.agent.delete(`/receipts/${receipt.body.id}`).expect(403);
+    await auditor.agent.post(`/expenses/${own.body.id}/submit`).expect(403);
+    await auditor.agent.delete(`/expenses/${own.body.id}`).expect(403);
+    const mine = await auditor.agent.get(`/expenses/${own.body.id}`).expect(200);
+    expect(mine.body.permissions.canEdit).toBe(false);
+
+    // Reads someone else's expense in any status.
+    const other = await newExpense(peer, { amount: 15, categoryId: food }).expect(201);
+    await auditor.agent.get(`/expenses/${other.body.id}`).expect(200);
   });
 
   it('pages long lists with limit and offset and reports the total', async () => {
     for (const amount of [11, 12, 13]) await newExpense(peer, { amount, categoryId: food }).expect(201);
     const first = await peer.agent.get('/expenses?view=mine&limit=2&offset=0').expect(200);
     const second = await peer.agent.get('/expenses?view=mine&limit=2&offset=2').expect(200);
+    const all = await peer.agent.get('/expenses?view=mine&limit=100&offset=0').expect(200);
     expect(first.body.items).toHaveLength(2);
-    expect(first.body.total).toBeGreaterThanOrEqual(3);
-    expect(second.body.items[0].id).not.toBe(first.body.items[0].id);
+    expect(first.body.total).toBe(all.body.items.length);
+    // Pages are disjoint and line up with the full list in order.
+    const paged = [...first.body.items, ...second.body.items].map((e: { id: string }) => e.id);
+    expect(new Set(paged).size).toBe(paged.length);
+    expect(paged).toEqual(all.body.items.slice(0, paged.length).map((e: { id: string }) => e.id));
   });
 
   it('employees cannot open the finance queue', async () => {

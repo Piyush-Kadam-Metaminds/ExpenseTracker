@@ -21,6 +21,8 @@ interface Draft {
   projectId: string;
   grade: string;
   steps: { kind: ApprovalStepKind; userId: string }[];
+  /** The rule's saved references, shown even if they have since been closed or deactivated. */
+  saved?: Pick<ApprovalRule, 'category' | 'department' | 'project'> & { people: { id: string; name: string }[] };
 }
 
 const EMPTY: Draft = {
@@ -47,6 +49,12 @@ function toDraft(r: ApprovalRule): Draft {
     projectId: r.projectId ?? '',
     grade: r.grade ?? '',
     steps: r.steps.map((s) => ({ kind: s.kind, userId: s.user?.id ?? '' })),
+    saved: {
+      category: r.category,
+      department: r.department,
+      project: r.project,
+      people: r.steps.flatMap((s) => (s.user ? [s.user] : [])),
+    },
   };
 }
 
@@ -69,7 +77,7 @@ export default function ApprovalRulesPage() {
       api<ApprovalRule[]>('/approval-rules'),
       api<Category[]>('/categories'),
       api<Department[]>('/departments'),
-      api<Project[]>('/projects'),
+      api<Project[]>('/projects?includeInactive=true'),
       api<Person[]>('/users'),
     ]);
     setRules(r);
@@ -226,6 +234,7 @@ function RuleEditor({
             <Field label="Category">
               <Select value={draft.categoryId} onChange={(e) => set({ categoryId: e.target.value })}>
                 <option value="">Any category</option>
+                {missing(refs.categories, draft.saved?.category) && <option value={draft.saved!.category!.id}>{draft.saved!.category!.name} (inactive)</option>}
                 {refs.categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -236,6 +245,7 @@ function RuleEditor({
             <Field label="Department">
               <Select value={draft.departmentId} onChange={(e) => set({ departmentId: e.target.value })}>
                 <option value="">Any department</option>
+                {missing(refs.departments, draft.saved?.department) && <option value={draft.saved!.department!.id}>{draft.saved!.department!.name} (removed)</option>}
                 {refs.departments.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
@@ -249,6 +259,7 @@ function RuleEditor({
                 {refs.projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.code} · {p.name}
+                    {p.active ? '' : ' (closed)'}
                   </option>
                 ))}
               </Select>
@@ -283,6 +294,13 @@ function RuleEditor({
                 {s.kind === 'SPECIFIC_USER' && (
                   <Select aria-label={`Person for step ${i + 1}`} className="w-56" value={s.userId} onChange={(e) => setStep(i, { userId: e.target.value })} required>
                     <option value="">Choose a person</option>
+                    {draft.saved?.people
+                      .filter((p, j, all) => p.id === s.userId && !refs.people.some((r) => r.id === p.id) && all.findIndex((x) => x.id === p.id) === j)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} (inactive)
+                        </option>
+                      ))}
                     {refs.people.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -343,4 +361,9 @@ function RuleEditor({
       </form>
     </Card>
   );
+}
+
+/** True when a rule's saved reference is no longer among the selectable options. */
+function missing(options: { id: string }[], saved: { id: string } | null | undefined): boolean {
+  return !!saved && !options.some((o) => o.id === saved.id);
 }

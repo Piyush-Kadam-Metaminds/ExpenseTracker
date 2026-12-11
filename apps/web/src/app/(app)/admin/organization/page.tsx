@@ -92,6 +92,7 @@ export default function OrganizationPage() {
                     label={`Head of ${d.name}`}
                     empty="No head"
                     value={d.head?.id ?? ''}
+                    current={d.head}
                     people={people}
                     disabled={busy}
                     onChange={(id) => void run(() => api(`/departments/${d.id}`, { method: 'PATCH', body: { headId: id || null } }))}
@@ -128,6 +129,7 @@ export default function OrganizationPage() {
                     label={`Manager of ${p.code}`}
                     empty="No manager"
                     value={p.manager?.id ?? ''}
+                    current={p.manager}
                     people={people}
                     disabled={busy}
                     onChange={(id) => void run(() => api(`/projects/${p.id}`, { method: 'PATCH', body: { managerId: id || null } }))}
@@ -196,6 +198,7 @@ function PersonPicker({
   label,
   empty,
   value,
+  current,
   people,
   disabled,
   onChange,
@@ -203,6 +206,7 @@ function PersonPicker({
   label: string;
   empty: string;
   value: string;
+  current?: { id: string; name: string } | null;
   people: Person[];
   disabled: boolean;
   onChange: (id: string) => void;
@@ -216,6 +220,7 @@ function PersonPicker({
       className="max-w-44 rounded-md border-0 py-1 pl-2 pr-7 text-xs text-slate-700 ring-1 ring-inset ring-slate-300 focus:ring-2 focus:ring-brand-600"
     >
       <option value="">{empty}</option>
+      {current && !people.some((p) => p.id === current.id) && <option value={current.id}>{current.name} (inactive)</option>}
       {people.map((p) => (
         <option key={p.id} value={p.id}>
           {p.name}

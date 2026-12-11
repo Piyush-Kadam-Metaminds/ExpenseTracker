@@ -18,7 +18,7 @@ const eslintConfig = [
       "no-restricted-syntax": [
         "error",
         {
-          selector: "JSXOpeningElement[name.name='form']:not(:has(JSXAttribute[name.name='method']))",
+          selector: "JSXOpeningElement[name.name='form']:not(:has(JSXAttribute[name.name='method'][value.value='post']))",
           message: 'Give every <form> method="post" so a submit before hydration never puts its fields in the URL.',
         },
       ],

@@ -10,6 +10,7 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
       - ./infra/db/init:/docker-entrypoint-initdb.d:ro
+      - ./infra/db/app-role.sql:/app-role.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U expense -d expense_tracker"]
       interval: 5s

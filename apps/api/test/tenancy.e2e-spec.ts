@@ -1,6 +1,9 @@
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { asSystem, asTenant } from '../src/prisma/tenant-context';
 import { createApp, categoryId, invite, PNG, registerCompany, Session, today } from './helpers';
 
 describe('Tenant isolation', () => {
@@ -11,9 +14,10 @@ describe('Tenant isolation', () => {
   let expenseA: string;
   let receiptA: string;
   let travelA: string;
+  let owner: PrismaClient;
 
   beforeAll(async () => {
-    ({ app } = await createApp());
+    ({ app, prisma: owner } = await createApp());
     adminA = await registerCompany(app, 'Company A');
     devA = await invite(app, adminA, { name: 'Dev A', managerId: adminA.id });
     adminB = await registerCompany(app, 'Company B');
@@ -64,5 +68,66 @@ describe('Tenant isolation', () => {
       JSON.stringify({ sub: devA.id, tid: tenantB }),
     ).toString('base64url')}.`;
     await request(server).get('/auth/me').set('Authorization', `Bearer ${algNone}`).expect(401);
+  });
+
+  describe('row-level security in the database', () => {
+    const db = () => app.get(PrismaService);
+    const as = asTenant;
+    const tenantOf = async (userId: string) => (await owner.user.findUniqueOrThrow({ where: { id: userId } })).tenantId;
+
+    it('the API connects as a role that cannot bypass row-level security', async () => {
+      const [row] = await db().$queryRaw<{ user: string; superuser: boolean; bypass: boolean }[]>`
+        SELECT current_user AS "user", rolsuper AS superuser, rolbypassrls AS bypass FROM pg_roles WHERE rolname = current_user`;
+      expect(row).toEqual({ user: 'expense_app', superuser: false, bypass: false });
+    });
+
+    it('every table with a tenantId has forced row-level security and a policy', async () => {
+      const rows = await owner.$queryRaw<{ table: string; rls: boolean; forced: boolean; policies: bigint }[]>`
+        SELECT c.relname AS "table", c.relrowsecurity AS rls, c.relforcerowsecurity AS forced,
+               (SELECT count(*) FROM pg_policies p WHERE p.tablename = c.relname) AS policies
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind = 'r'
+          AND (c.relname = 'Tenant' OR EXISTS (
+            SELECT 1 FROM information_schema.columns col
+            WHERE col.table_schema = 'public' AND col.table_name = c.relname AND col.column_name = 'tenantId'))`;
+      expect(rows.length).toBeGreaterThanOrEqual(9);
+      for (const r of rows) expect({ table: r.table, rls: r.rls, forced: r.forced, hasPolicy: r.policies > 0n }).toEqual({ table: r.table, rls: true, forced: true, hasPolicy: true });
+    });
+
+    it('returns no rows when no tenant is set: the database fails closed', async () => {
+      expect(await db().user.count()).toBe(0);
+      expect(await db().expense.findUnique({ where: { id: expenseA } })).toBeNull();
+    });
+
+    it("another tenant cannot read, change or delete company A's rows, even by id", async () => {
+      const tenantB = await tenantOf(adminB.id);
+      await as(tenantB, async () => {
+        expect(await db().expense.findUnique({ where: { id: expenseA } })).toBeNull();
+        expect(await db().receipt.count({ where: { id: receiptA } })).toBe(0);
+        expect((await db().expense.updateMany({ where: { id: expenseA }, data: { merchant: 'hacked' } })).count).toBe(0);
+        expect((await db().expenseEvent.deleteMany({ where: { expenseId: expenseA } })).count).toBe(0);
+        expect(await db().user.count()).toBe(1);
+      });
+      const still = await owner.expense.findUniqueOrThrow({ where: { id: expenseA } });
+      expect(still.merchant).toBe('A Cab');
+      expect(await owner.expenseEvent.count({ where: { expenseId: expenseA } })).toBeGreaterThan(0);
+    });
+
+    it("refuses to write a row into another tenant", async () => {
+      const tenantA = await tenantOf(adminA.id);
+      const tenantB = await tenantOf(adminB.id);
+      await expect(
+        as(tenantB, () => db().department.create({ data: { tenantId: tenantA, name: 'Planted', code: 'PLANT' } })),
+      ).rejects.toThrow(/row-level security/);
+      // The same applies inside interactive transactions.
+      await expect(
+        as(tenantB, () => db().$transaction((tx) => tx.department.create({ data: { tenantId: tenantA, name: 'Planted', code: 'PLANT' } }))),
+      ).rejects.toThrow(/row-level security/);
+      expect(await owner.department.count({ where: { name: 'Planted' } })).toBe(0);
+    });
+
+    it('system mode, used only before sign-in, can see across tenants', async () => {
+      expect(await asSystem(() => db().tenant.count())).toBe(2);
+    });
   });
 });

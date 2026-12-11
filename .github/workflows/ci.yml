@@ -26,6 +26,9 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # The API connects as a restricted role so row-level security applies; create it before migrating.
+      - name: Create the API's database role
+        run: psql "postgresql://expense:expense@localhost:5433/expense_tracker_test" -v ON_ERROR_STOP=1 -f infra/db/app-role.sql
       - run: npx prisma generate
         working-directory: apps/api
       - run: npm run lint

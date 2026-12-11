@@ -14,6 +14,7 @@ import {
   verifyPassword,
 } from '../common/security';
 import { PrismaService } from '../prisma/prisma.service';
+import { asSystem } from '../prisma/tenant-context';
 import {
   AcceptInviteDto,
   ChangePasswordDto,
@@ -51,7 +52,12 @@ export class AuthService {
   ) {}
 
   /** Creates a company, its first admin and the default categories in one transaction. */
-  async registerCompany(dto: RegisterCompanyDto): Promise<SessionResult> {
+  // Runs before anyone is signed in, so it looks across tenants.
+  registerCompany(dto: RegisterCompanyDto): Promise<SessionResult> {
+    return asSystem(() => this.registerCompanyUnscoped(dto));
+  }
+
+  private async registerCompanyUnscoped(dto: RegisterCompanyDto): Promise<SessionResult> {
     assertPasswordPolicy(dto.password);
     if (dto.timezone && !isSupportedTimezone(dto.timezone)) {
       throw new BadRequestException('Unknown timezone');
@@ -98,7 +104,12 @@ export class AuthService {
    * requests cannot run more than MAX_FAILED_LOGINS password checks before the account locks.
    * Every failure, including a locked account or unknown email, gets the same message.
    */
-  async login(dto: LoginDto): Promise<SessionResult> {
+  // Runs before anyone is signed in, so it looks across tenants.
+  login(dto: LoginDto): Promise<SessionResult> {
+    return asSystem(() => this.loginUnscoped(dto));
+  }
+
+  private async loginUnscoped(dto: LoginDto): Promise<SessionResult> {
     const invalid = new UnauthorizedException(LOGIN_FAILED);
     const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (!user || !user.passwordHash) {
@@ -137,7 +148,12 @@ export class AuthService {
   }
 
   /** Sets the password for an invited employee and activates the account. The token works once. */
-  async acceptInvite(dto: AcceptInviteDto): Promise<SessionResult> {
+  // Runs before anyone is signed in, so it looks across tenants.
+  acceptInvite(dto: AcceptInviteDto): Promise<SessionResult> {
+    return asSystem(() => this.acceptInviteUnscoped(dto));
+  }
+
+  private async acceptInviteUnscoped(dto: AcceptInviteDto): Promise<SessionResult> {
     assertPasswordPolicy(dto.password);
     const user = await this.prisma.user.findUnique({ where: { inviteTokenHash: sha256Hex(dto.token) } });
     if (
@@ -182,7 +198,7 @@ export class AuthService {
    * One email per account per minute.
    */
   forgotPassword(dto: ForgotPasswordDto): void {
-    this.lastReset = this.sendResetLink(dto).catch((e: unknown) => this.logger.error(`Password reset failed: ${String(e)}`));
+    this.lastReset = asSystem(() => this.sendResetLink(dto)).catch((e: unknown) => this.logger.error(`Password reset failed: ${String(e)}`));
   }
 
   /** The most recent background reset, so tests can wait for it. */
@@ -215,7 +231,12 @@ export class AuthService {
   }
 
   /** Sets a new password from a reset link. The link works once; every older session ends. */
-  async resetPassword(dto: ResetPasswordDto): Promise<void> {
+  // Runs before anyone is signed in, so it looks across tenants.
+  resetPassword(dto: ResetPasswordDto): Promise<void> {
+    return asSystem(() => this.resetPasswordUnscoped(dto));
+  }
+
+  private async resetPasswordUnscoped(dto: ResetPasswordDto): Promise<void> {
     assertPasswordPolicy(dto.password);
     const invalid = new BadRequestException('This reset link is invalid or has expired. Ask for a new one.');
     const tokenHash = sha256Hex(dto.token);

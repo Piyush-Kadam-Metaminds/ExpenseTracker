@@ -1,5 +1,6 @@
 // IT Expense Tracker: data model for the foundation + core expense loop.
-// Every business table carries tenantId; the API scopes every query by the caller's tenant.
+// Every business table carries tenantId. The API scopes every query by the caller's tenant, and
+// Postgres row-level security enforces the same rule (see the row_level_security migration).
 
 generator client {
   provider = "prisma-client-js"
@@ -7,7 +8,10 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  // The API's restricted role, subject to row-level security.
+  url       = env("DATABASE_URL")
+  // The owner, for migrations only.
+  directUrl = env("DIRECT_URL")
 }
 
 enum Role {

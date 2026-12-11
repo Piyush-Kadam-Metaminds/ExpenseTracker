@@ -45,6 +45,18 @@ The seed creates "Demo IT Services" with three users: `admin@demo.test` (admin a
 
 Every email the app sends in development lands in Mailpit at http://localhost:8025. Without `SMTP_URL` the API prints emails to its log instead; tests keep them in memory.
 
+### Upgrading a checkout from before row-level security
+
+Your database volume predates the restricted role, so create it once, then update `.env`:
+
+```bash
+for db in expense_tracker expense_tracker_test; do
+  docker compose exec -T db psql -U expense -d $db < infra/db/app-role.sql
+done
+# In apps/api/.env, copy the DATABASE_URL and DIRECT_URL lines from .env.example.
+cd apps/api && npx dotenv -e .env -- npx prisma migrate deploy
+```
+
 ## Checks
 
 Run these before opening a pull request; CI runs the same.
@@ -61,6 +73,10 @@ npm run build
 ## Rules the code follows
 
 - Every query is scoped by the caller's `tenantId`. A record from another company returns 404, never 403, so IDs do not leak.
+- Postgres row-level security enforces the same rule underneath. The API connects as `expense_app`, a role that is not a superuser and cannot bypass the policies. Before each query, and at the start of each transaction, it sets the tenant from the verified session. With no tenant set, every table returns no rows.
+- Only four flows run before a tenant is known: register, sign-in, invite acceptance and password reset. They use `asSystem()`; nothing else should.
+- Use `$transaction(async (tx) => …)` only. The batched `$transaction([...])` form would skip the tenant settings, and the type system rejects it.
+- A new table with a `tenantId` needs its own policy migration. The tenancy test fails until it has one.
 - Status changes are compare-and-set updates inside a transaction that also writes the history event, so two people acting at once cannot both succeed.
 - The browser-supplied file name and type are never trusted for receipts.
 - Changing the schema: edit `prisma/schema.prisma`, then `npx prisma migrate dev --name <change>`, and commit the migration.
@@ -76,13 +92,14 @@ These were settled by the working session and can be overruled.
 | 2026-12-11 | Every notification is also emailed; no per-user opt-out yet | Approvers act on email first; preferences come with the digest |
 | 2026-12-11 | Reset links last 60 minutes, one email per account per minute; the form answers the same for unknown emails | Short-lived, cannot flood an inbox or reveal who has an account |
 | 2026-12-11 | Invite emails go out automatically and the admin still sees the link | The admin can share it another way if mail is blocked |
+| 2026-12-11 | Row-level security uses transaction-local settings on a shared pool, not a database per tenant | Works with one pool and one schema; a dedicated database for enterprise tenants (BRD) can come later |
+| 2026-12-11 | Each standalone query runs in a short transaction that sets the tenant first | Correct with pooled connections; costs one extra round trip per query, fine at pilot scale |
 
 ## Known gaps, in planned order
 
-1. Database row-level security as a second tenant wall (today isolation is enforced in the API layer and covered by tests).
-2. Multi-level and rule-based approval routing (APR-01, APR-02), delegation and escalation (APR-05, APR-06).
-3. Budgets (module 7), analytics (module 9), payment batches and bank files (REI-02, REI-03).
-4. Object storage with write-once retention for receipts.
-5. AI layer, starting with receipt extraction (AI-01).
-6. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
-7. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.
+1. Multi-level and rule-based approval routing (APR-01, APR-02), delegation and escalation (APR-05, APR-06).
+2. Budgets (module 7), analytics (module 9), payment batches and bank files (REI-02, REI-03).
+3. Object storage with write-once retention for receipts.
+4. AI layer, starting with receipt extraction (AI-01).
+5. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
+6. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.

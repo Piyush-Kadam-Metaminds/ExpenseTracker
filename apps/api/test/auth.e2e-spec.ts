@@ -1,11 +1,11 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { PrismaService } from '../src/prisma/prisma.service';
+import { PrismaClient } from '@prisma/client';
 import { createApp, invite, PASSWORD, registerCompany, uniqueEmail } from './helpers';
 
 describe('Auth and employees', () => {
   let app: INestApplication;
-  let prisma: PrismaService;
+  let prisma: PrismaClient;
 
   beforeAll(async () => ({ app, prisma } = await createApp()));
   afterAll(() => app.close());

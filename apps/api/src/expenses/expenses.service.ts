@@ -77,16 +77,19 @@ export class ExpensesService {
       where.status = q.status ?? { in: [ExpenseStatus.APPROVED, ExpenseStatus.SCHEDULED] };
     }
 
-    const [items, total] = await this.prisma.$transaction([
-      this.prisma.expense.findMany({
-        where,
-        select: LIST_SELECT,
-        orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
-        take: q.limit ?? 50,
-        skip: q.offset ?? 0,
-      }),
-      this.prisma.expense.count({ where }),
-    ]);
+    // One transaction, so the page and the total come from the same snapshot.
+    const [items, total] = await this.prisma.$transaction((tx) =>
+      Promise.all([
+        tx.expense.findMany({
+          where,
+          select: LIST_SELECT,
+          orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+          take: q.limit ?? 50,
+          skip: q.offset ?? 0,
+        }),
+        tx.expense.count({ where }),
+      ]),
+    );
     return { items: items.map((e) => ({ ...e, expenseDate: toDateString(e.expenseDate) })), total };
   }
 

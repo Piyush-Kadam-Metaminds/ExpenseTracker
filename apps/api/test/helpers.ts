@@ -1,9 +1,9 @@
 import { INestApplication } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import TestAgent from 'supertest/lib/agent';
 import { AppModule } from '../src/app.module';
-import { PrismaService } from '../src/prisma/prisma.service';
 import { setupApp } from '../src/setup-app';
 
 export const PASSWORD = 'correct-horse-battery';
@@ -12,7 +12,11 @@ export const PNG = Buffer.concat([
   Buffer.from('fake-png-body-for-tests'),
 ]);
 
-export async function createApp(): Promise<{ app: INestApplication; prisma: PrismaService }> {
+/**
+ * Starts the API against the test database. `prisma` is an owner connection for arranging and
+ * checking data directly; it bypasses row-level security, unlike the API itself.
+ */
+export async function createApp(): Promise<{ app: INestApplication; prisma: PrismaClient }> {
   // The tests wipe their database, so refuse anything that is not clearly a test database.
   const dbName = new URL(process.env.DATABASE_URL ?? '').pathname.slice(1);
   if (!dbName.endsWith('_test')) {
@@ -22,8 +26,13 @@ export async function createApp(): Promise<{ app: INestApplication; prisma: Pris
   const app = moduleRef.createNestApplication();
   setupApp(app);
   await app.init();
-  const prisma = app.get(PrismaService);
+  const prisma = new PrismaClient({ datasourceUrl: process.env.DIRECT_URL });
   await prisma.$executeRawUnsafe('TRUNCATE "Tenant" CASCADE');
+  const close = app.close.bind(app);
+  app.close = async () => {
+    await prisma.$disconnect();
+    await close();
+  };
   return { app, prisma };
 }
 

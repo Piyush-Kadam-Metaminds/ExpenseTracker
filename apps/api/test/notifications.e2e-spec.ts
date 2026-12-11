@@ -2,14 +2,14 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { AuthService } from '../src/auth/auth.service';
 import { Mail, MailService } from '../src/notifications/mail.service';
-import { PrismaService } from '../src/prisma/prisma.service';
+import { PrismaClient } from '@prisma/client';
 import { categoryId, createApp, invite, PASSWORD, registerCompany, Session, today, uniqueEmail } from './helpers';
 
 const NEW_PASSWORD = 'a-brand-new-passphrase';
 
 describe('Notifications, invite emails and password reset', () => {
   let app: INestApplication;
-  let prisma: PrismaService;
+  let prisma: PrismaClient;
   let mail: MailService;
   let admin: Session;
   let lead: Session & { email: string };

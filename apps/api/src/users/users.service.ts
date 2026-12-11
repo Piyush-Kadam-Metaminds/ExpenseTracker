@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
+import { ApprovalStepStatus, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { serializable } from '../common/serializable';
 import { INVITE_TTL_DAYS, newToken } from '../common/security';
@@ -117,22 +117,40 @@ export class UsersService {
     const result = await serializable(this.prisma, async (tx) => {
       const pendingWhere = { tenantId: actor.tenantId, approverId: id, status: ExpenseStatus.SUBMITTED };
       const pending = await tx.expense.findMany({ where: pendingWhere, select: { userId: true } });
-      if (pending.length > 0) {
+      // Steps later in a chain that this person would have approved.
+      const laterWhere = {
+        tenantId: actor.tenantId,
+        approverId: id,
+        status: ApprovalStepStatus.WAITING,
+        expense: { status: ExpenseStatus.SUBMITTED },
+      };
+      const later = await tx.expenseApproval.findMany({ where: laterWhere, select: { expense: { select: { userId: true } } } });
+      const owners = [...pending.map((e) => e.userId), ...later.map((step) => step.expense.userId)];
+      if (owners.length > 0) {
         const target = user.managerId
           ? await tx.user.findFirst({ where: { id: user.managerId, tenantId: actor.tenantId } })
           : null;
         if (!target || target.status !== UserStatus.ACTIVE) {
           throw new ConflictException(
-            `${pending.length} expense(s) are waiting for this person's approval. Give them an active manager first so the approvals can move there.`,
+            `${owners.length} expense(s) are waiting for this person's approval. Give them an active manager first so the approvals can move there.`,
           );
         }
-        if (pending.some((e) => e.userId === target.id)) {
+        if (owners.includes(target.id)) {
           throw new ConflictException(
             `One of the expenses waiting for this person's approval was filed by ${target.name}, who cannot approve their own claim. Give this person a different manager first.`,
           );
         }
         await tx.expense.updateMany({ where: pendingWhere, data: { approverId: target.id } });
-        moved = { to: target.id, count: pending.length };
+        await tx.expenseApproval.updateMany({
+          where: {
+            tenantId: actor.tenantId,
+            approverId: id,
+            status: { in: [ApprovalStepStatus.PENDING, ApprovalStepStatus.WAITING] },
+            expense: { status: ExpenseStatus.SUBMITTED },
+          },
+          data: { approverId: target.id, note: `Moved from ${user.name}, who was deactivated` },
+        });
+        if (pending.length > 0) moved = { to: target.id, count: pending.length };
       }
       return tx.user.update({
         where: { id },

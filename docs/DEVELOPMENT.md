@@ -13,7 +13,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Employees | Invite, edit, roles, reporting manager, deactivate (pending approvals move to the person's own manager) | EMP-01 (no CSV yet), EMP-02, EMP-03, EMP-04, EMP-06 |
 | Expenses | Create and delete drafts, edit drafts and sent-back claims, submit, status tracking, full history (a submitted claim can no longer be deleted) | EXP-01, EXP-03, EXP-11, EXP-12 |
 | Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default 500 in the company's base currency) | RCP-01, RCP-07 (local disk, not write-once yet) |
-| Approvals | Single level: the reporting manager approves, sends back or rejects (comment required for the last two); nobody approves their own claim | APR-01 (one level), APR-03, APR-09 |
+| Approvals | Multi-level chains from admin rules matched on amount, category, department, project and grade; steps are reporting manager, project manager, department head, finance or a named person. Steps nobody fills, the filer, or a repeat approver are skipped with the reason shown. Without a matching rule the reporting manager approves. Approve, send back or reject (comment required for the last two); nobody approves their own claim. Admin screens for rules come next (API only for now) | APR-01, APR-02, APR-03, APR-09 |
 | Reimbursement | Finance schedules and marks claims paid with a reference; finance cannot pay their own claim | REI-01, REI-02 (per claim, no batches yet) |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
@@ -118,12 +118,17 @@ These were settled by the working session and can be overruled.
 | 2026-12-11 | Invite emails go out automatically and the admin still sees the link | The admin can share it another way if mail is blocked |
 | 2026-12-11 | Row-level security uses transaction-local settings on a shared pool, not a database per tenant | Works with one pool and one schema; a dedicated database for enterprise tenants (BRD) can come later |
 | 2026-12-11 | Each standalone query runs in a short transaction that sets the tenant first | Correct with pooled connections; costs one extra round trip per query, fine at pilot scale |
+| 2026-12-11 | A claim's chain is fixed when it is submitted; editing a rule later does not change claims already in flight | Approvers and filers see a stable path; resubmitting a sent-back claim picks up the current rules |
+| 2026-12-11 | A step that nobody can fill is skipped and recorded, not a blocker; submission fails only if every step is skipped | A missing project manager should not freeze spending; the skip reason is visible on the claim |
+| 2026-12-11 | A finance step can be approved by anyone with the Finance role except the filer | Finance works as a team queue; naming one person would create a bottleneck |
+| 2026-12-11 | Approvers further down the chain cannot see the claim until it reaches them | Keeps the 404-for-what-you-cannot-see rule simple; they are notified when it is their turn |
 
 ## Known gaps, in planned order
 
-1. Multi-level and rule-based approval routing (APR-01, APR-02), delegation and escalation (APR-05, APR-06).
-2. Budgets (module 7), analytics (module 9), payment batches and bank files (REI-02, REI-03).
-3. Object storage with write-once retention for receipts.
-4. AI layer, starting with receipt extraction (AI-01).
-5. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
-6. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.
+1. Web screens for approval rules, department heads and project managers, and the approval chain on each claim.
+2. Delegation and escalation (APR-05, APR-06), bulk approval (APR-04).
+3. Budgets (module 7), analytics (module 9), payment batches and bank files (REI-02, REI-03).
+4. Object storage with write-once retention for receipts.
+5. AI layer, starting with receipt extraction (AI-01).
+6. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
+7. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.

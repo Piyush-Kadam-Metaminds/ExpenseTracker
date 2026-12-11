@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { ExpenseAction, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
+import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, Prisma, Role } from '@prisma/client';
+import { buildChain } from '../approvals/approval-routing';
 import { AuthUser } from '../common/auth-user';
 import { FILERS } from '../common/roles';
 import { serializable } from '../common/serializable';
@@ -35,6 +36,21 @@ const DETAIL_INCLUDE = {
   project: { select: { id: true, code: true, name: true } },
   user: { select: { id: true, name: true, email: true } },
   approver: { select: { id: true, name: true } },
+  approvalSteps: {
+    select: {
+      id: true,
+      position: true,
+      kind: true,
+      label: true,
+      status: true,
+      note: true,
+      awaitingRole: true,
+      decidedAt: true,
+      approver: { select: { id: true, name: true } },
+      decidedBy: { select: { id: true, name: true } },
+    },
+    orderBy: { position: 'asc' },
+  },
   receipts: {
     select: { id: true, fileName: true, mimeType: true, sizeBytes: true, sha256: true, createdAt: true },
     orderBy: { createdAt: 'asc' },
@@ -70,7 +86,8 @@ export class ExpensesService {
       where.userId = actor.id;
       if (q.status) where.status = q.status;
     } else if (view === 'approvals') {
-      where.approverId = actor.id;
+      // Waiting on me by name, or on a role I hold (a finance step), never my own claims.
+      where.OR = [{ approverId: actor.id }, { awaitingRole: { in: actor.roles }, userId: { not: actor.id } }];
       where.status = q.status ?? ExpenseStatus.SUBMITTED;
     } else {
       if (!this.isOrgWide(actor)) throw new ForbiddenException('Only finance, admins and auditors can see this list');
@@ -106,10 +123,7 @@ export class ExpensesService {
       permissions: {
         canEdit:
           expense.userId === actor.id && EDITABLE.includes(expense.status) && actor.roles.some((r) => FILERS.includes(r)),
-        canDecide:
-          expense.status === ExpenseStatus.SUBMITTED &&
-          expense.approverId === actor.id &&
-          expense.userId !== actor.id,
+        canDecide: expense.status === ExpenseStatus.SUBMITTED && this.isCurrentApprover(actor, expense) && expense.userId !== actor.id,
         canSchedule: this.canPay(actor, expense) && expense.status === ExpenseStatus.APPROVED,
         canPay:
           this.canPay(actor, expense) &&
@@ -223,16 +237,30 @@ export class ExpensesService {
           `A receipt is required for ${category.name} expenses above ${category.receiptRequiredAbove.toFixed(2)}`,
         );
       }
-      const owner = await tx.user.findUniqueOrThrow({ where: { id: actor.id }, include: { manager: true } });
-      const manager = owner.manager;
-      if (!manager || manager.status !== UserStatus.ACTIVE || manager.id === actor.id) {
-        throw new BadRequestException('You have no active reporting manager to approve this. Ask your admin to set one.');
-      }
+      const chain = await buildChain(tx, expense);
+      // A resubmitted claim gets a fresh chain; earlier rounds stay in the history.
+      await tx.expenseApproval.deleteMany({ where: { expenseId: id, tenantId: actor.tenantId } });
+      await tx.expenseApproval.createMany({
+        data: chain.steps.map((step) => ({ ...step, tenantId: actor.tenantId, expenseId: id })),
+      });
       await tx.expense.update({
         where: { id },
-        data: { status: ExpenseStatus.SUBMITTED, approverId: manager.id, submittedAt: new Date(), decidedAt: null },
+        data: {
+          status: ExpenseStatus.SUBMITTED,
+          approverId: chain.first.approverId,
+          awaitingRole: chain.first.awaitingRole,
+          currentStep: chain.first.position,
+          submittedAt: new Date(),
+          decidedAt: null,
+        },
       });
-      await this.log(tx, actor, id, ExpenseAction.SUBMITTED, expense.status, ExpenseStatus.SUBMITTED);
+      const routed = chain.ruleName
+        ? `Routed by the "${chain.ruleName}" rule: ${chain.steps
+            .filter((step) => step.status !== ApprovalStepStatus.SKIPPED)
+            .map((step) => step.label)
+            .join(' → ')}`
+        : undefined;
+      await this.log(tx, actor, id, ExpenseAction.SUBMITTED, expense.status, ExpenseStatus.SUBMITTED, routed);
     });
     await this.notifications.expenseChanged(actor, id, ExpenseAction.SUBMITTED);
     return this.get(actor, id);
@@ -308,21 +336,70 @@ export class ExpensesService {
     });
   }
 
+  /**
+   * Records the current approver's decision. Approving moves the claim to the next step, or
+   * approves it when no step is left. Rejecting or sending back at any step ends the chain.
+   * The update is compare-and-set on the step and approver, so two decisions cannot both land.
+   */
   private async decide(actor: AuthUser, id: string, to: ExpenseStatus, action: ExpenseAction, comment?: string) {
     const expense = await this.prisma.expense.findFirst({ where: { id, tenantId: actor.tenantId } });
     if (!expense || !this.canView(actor, expense)) throw new NotFoundException('Expense not found');
     if (expense.userId === actor.id) throw new ForbiddenException('You cannot approve or reject your own expense');
-    if (expense.approverId !== actor.id) throw new ForbiddenException('This expense is not waiting for your approval');
+    if (expense.status !== ExpenseStatus.SUBMITTED) {
+      throw new ConflictException(`This expense is ${humanStatus(expense.status)} and cannot be changed this way`);
+    }
+    if (!this.isCurrentApprover(actor, expense) || expense.currentStep === null) {
+      throw new ForbiddenException('This expense is not waiting for your approval');
+    }
+    const at = expense.currentStep;
 
-    await this.transition(actor, id, {
-      from: [ExpenseStatus.SUBMITTED],
-      to,
-      action,
-      comment,
-      guard: { approverId: actor.id, userId: { not: actor.id } },
-      data: { decidedAt: new Date() },
+    await this.prisma.$transaction(async (tx) => {
+      const steps = await tx.expenseApproval.findMany({ where: { expenseId: id, tenantId: actor.tenantId }, orderBy: { position: 'asc' } });
+      const current = steps.find((step) => step.position === at);
+      if (!current) throw new ConflictException('This expense was changed by someone else. Reload and try again.');
+      const next = to === ExpenseStatus.APPROVED ? steps.find((step) => step.position > at && step.status === ApprovalStepStatus.WAITING) : undefined;
+      const finalStatus = next ? ExpenseStatus.SUBMITTED : to;
+
+      const res = await tx.expense.updateMany({
+        where: {
+          id,
+          tenantId: actor.tenantId,
+          status: ExpenseStatus.SUBMITTED,
+          currentStep: at,
+          approverId: expense.approverId,
+          awaitingRole: expense.awaitingRole,
+          userId: { not: actor.id },
+        },
+        data: next
+          ? { approverId: next.approverId, awaitingRole: next.awaitingRole, currentStep: next.position }
+          : { status: to, approverId: expense.approverId ?? actor.id, awaitingRole: null, currentStep: null, decidedAt: new Date() },
+      });
+      if (res.count !== 1) throw new ConflictException('This expense was changed by someone else. Reload and try again.');
+
+      const stepStatus =
+        to === ExpenseStatus.APPROVED
+          ? ApprovalStepStatus.APPROVED
+          : to === ExpenseStatus.REJECTED
+            ? ApprovalStepStatus.REJECTED
+            : ApprovalStepStatus.SENT_BACK;
+      await tx.expenseApproval.update({
+        where: { id: current.id },
+        data: { status: stepStatus, decidedById: actor.id, decidedAt: new Date(), note: comment ?? null },
+      });
+      if (next) await tx.expenseApproval.update({ where: { id: next.id }, data: { status: ApprovalStepStatus.PENDING } });
+
+      const counted = steps.filter((step) => step.status !== ApprovalStepStatus.SKIPPED);
+      const stepNo = counted.findIndex((step) => step.id === current.id) + 1;
+      const where = counted.length > 1 ? `${current.label}, step ${stepNo} of ${counted.length}` : undefined;
+      const text = [where, comment].filter(Boolean).join(': ') || undefined;
+      await this.log(tx, actor, id, action, ExpenseStatus.SUBMITTED, finalStatus, text);
     });
+    await this.notifications.expenseChanged(actor, id, action, comment);
     return this.get(actor, id);
+  }
+
+  private isCurrentApprover(actor: AuthUser, expense: { approverId: string | null; awaitingRole: Role | null }) {
+    return expense.approverId === actor.id || (expense.awaitingRole !== null && actor.roles.includes(expense.awaitingRole));
   }
 
   /**

@@ -18,6 +18,8 @@ import { DEFAULT_CATEGORIES } from './default-categories';
 let dummyHash: Promise<string> | undefined;
 const getDummyHash = () => (dummyHash ??= hashPassword('not-a-real-password-for-timing'));
 
+export const LOGIN_FAILED = `Email or password is incorrect. After ${MAX_FAILED_LOGINS} failed attempts the account is locked for ${LOCKOUT_MINUTES} minutes.`;
+
 export interface SessionResult {
   token: string;
   userId: string;
@@ -73,42 +75,45 @@ export class AuthService {
     }
   }
 
+  /**
+   * Each attempt first reserves one of the allowed tries with an atomic update, so parallel
+   * requests cannot run more than MAX_FAILED_LOGINS password checks before the account locks.
+   * Every failure, including a locked account or unknown email, gets the same message.
+   */
   async login(dto: LoginDto): Promise<SessionResult> {
+    const invalid = new UnauthorizedException(LOGIN_FAILED);
     const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
-    const invalid = new UnauthorizedException('Email or password is incorrect');
-
     if (!user || !user.passwordHash) {
       await verifyPassword(dto.password, await getDummyHash());
       throw invalid;
     }
-    if (user.lockedUntil && user.lockedUntil > new Date()) {
-      throw new UnauthorizedException(
-        `Too many failed attempts. Try again after ${user.lockedUntil.toISOString()}`,
-      );
+
+    const now = new Date();
+    // A lock that has run out starts a fresh set of tries.
+    await this.prisma.user.updateMany({
+      where: { id: user.id, lockedUntil: { lte: now } },
+      data: { failedLoginCount: 0, lockedUntil: null },
+    });
+    const reserved = await this.prisma.user.updateMany({
+      where: { id: user.id, lockedUntil: null, failedLoginCount: { lt: MAX_FAILED_LOGINS } },
+      data: { failedLoginCount: { increment: 1 } },
+    });
+    if (reserved.count === 0) {
+      await verifyPassword(dto.password, await getDummyHash());
+      throw invalid;
     }
 
-    const ok = await verifyPassword(dto.password, user.passwordHash);
-    if (!ok) {
-      const failed = user.failedLoginCount + 1;
-      const lock = failed >= MAX_FAILED_LOGINS;
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: {
-          failedLoginCount: lock ? 0 : failed,
-          lockedUntil: lock ? new Date(Date.now() + LOCKOUT_MINUTES * 60_000) : null,
-        },
+    if (!(await verifyPassword(dto.password, user.passwordHash))) {
+      await this.prisma.user.updateMany({
+        where: { id: user.id, lockedUntil: null, failedLoginCount: { gte: MAX_FAILED_LOGINS } },
+        data: { lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60_000) },
       });
       throw invalid;
     }
+
+    await this.prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 0, lockedUntil: null } });
     if (user.status !== UserStatus.ACTIVE) {
       throw new UnauthorizedException('This account is not active');
-    }
-
-    if (user.failedLoginCount > 0 || user.lockedUntil) {
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: { failedLoginCount: 0, lockedUntil: null },
-      });
     }
     return { token: await this.sign(user.id, user.tenantId), userId: user.id };
   }

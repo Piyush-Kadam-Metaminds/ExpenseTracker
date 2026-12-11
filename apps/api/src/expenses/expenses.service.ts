@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ExpenseAction, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
+import { serializable } from '../common/serializable';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateExpenseDto, ExpenseView, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
 
@@ -143,7 +144,13 @@ export class ExpensesService {
       const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
       assertExpenseDate(dto.expenseDate, tenant.timezone);
     }
-    await this.assertRefs(actor.tenantId, dto.categoryId, dto.departmentId, dto.projectId);
+    // A project closed after the expense was filed stays valid on that expense.
+    await this.assertRefs(
+      actor.tenantId,
+      dto.categoryId === expense.categoryId ? undefined : dto.categoryId,
+      dto.departmentId,
+      dto.projectId === expense.projectId ? undefined : dto.projectId,
+    );
 
     await this.prisma.$transaction(async (tx) => {
       const res = await tx.expense.updateMany({
@@ -166,43 +173,57 @@ export class ExpensesService {
     return this.get(actor, id);
   }
 
+  /**
+   * Only a draft can be deleted. Once a claim has been submitted its history is an audit
+   * record, so a sent-back claim can be edited and resubmitted but not removed.
+   */
   async remove(actor: AuthUser, id: string): Promise<string[]> {
-    await this.ownedEditable(actor, id);
+    const expense = await this.ownedEditable(actor, id);
+    if (expense.status !== ExpenseStatus.DRAFT) {
+      throw new ConflictException('Only drafts can be deleted. Edit and resubmit a sent-back expense instead.');
+    }
     return this.prisma.$transaction(async (tx) => {
       const receipts = await tx.receipt.findMany({ where: { expenseId: id, tenantId: actor.tenantId } });
       const res = await tx.expense.deleteMany({
-        where: { id, tenantId: actor.tenantId, userId: actor.id, status: { in: EDITABLE } },
+        where: { id, tenantId: actor.tenantId, userId: actor.id, status: ExpenseStatus.DRAFT },
       });
       if (res.count !== 1) throw new ConflictException('This expense can no longer be deleted');
       return receipts.map((r) => r.storageKey);
     });
   }
 
-  /** Sends the expense to the owner's reporting manager. */
+  /**
+   * Sends the expense to the owner's reporting manager. The receipt rule, the manager's status
+   * and the write share one serializable transaction, so a receipt removed or a manager
+   * deactivated at the same moment cannot slip past the checks.
+   */
   async submit(actor: AuthUser, id: string) {
-    const expense = await this.ownedEditable(actor, id);
-    const [owner, category, receiptCount] = await Promise.all([
-      this.prisma.user.findUniqueOrThrow({ where: { id: actor.id }, include: { manager: true } }),
-      this.prisma.expenseCategory.findUniqueOrThrow({ where: { id: expense.categoryId } }),
-      this.prisma.receipt.count({ where: { expenseId: id, tenantId: actor.tenantId } }),
-    ]);
-
-    if (expense.amount.gt(category.receiptRequiredAbove) && receiptCount === 0) {
-      throw new BadRequestException(
-        `A receipt is required for ${category.name} expenses above ${category.receiptRequiredAbove.toFixed(2)}`,
-      );
-    }
-    const manager = owner.manager;
-    if (!manager || manager.status !== UserStatus.ACTIVE || manager.id === actor.id) {
-      throw new BadRequestException('You have no active reporting manager to approve this. Ask your admin to set one.');
-    }
-
-    await this.transition(actor, id, {
-      from: EDITABLE,
-      to: ExpenseStatus.SUBMITTED,
-      action: ExpenseAction.SUBMITTED,
-      guard: { userId: actor.id },
-      data: { approverId: manager.id, submittedAt: new Date(), decidedAt: null },
+    await this.ownedEditable(actor, id);
+    await serializable(this.prisma, async (tx) => {
+      const expense = await tx.expense.findFirst({
+        where: { id, tenantId: actor.tenantId, userId: actor.id },
+        include: { category: true, _count: { select: { receipts: true } } },
+      });
+      if (!expense) throw new NotFoundException('Expense not found');
+      if (!EDITABLE.includes(expense.status)) {
+        throw new ConflictException('This expense is locked because it has been submitted');
+      }
+      const { category } = expense;
+      if (expense.amount.gt(category.receiptRequiredAbove) && expense._count.receipts === 0) {
+        throw new BadRequestException(
+          `A receipt is required for ${category.name} expenses above ${category.receiptRequiredAbove.toFixed(2)}`,
+        );
+      }
+      const owner = await tx.user.findUniqueOrThrow({ where: { id: actor.id }, include: { manager: true } });
+      const manager = owner.manager;
+      if (!manager || manager.status !== UserStatus.ACTIVE || manager.id === actor.id) {
+        throw new BadRequestException('You have no active reporting manager to approve this. Ask your admin to set one.');
+      }
+      await tx.expense.update({
+        where: { id },
+        data: { status: ExpenseStatus.SUBMITTED, approverId: manager.id, submittedAt: new Date(), decidedAt: null },
+      });
+      await this.log(tx, actor, id, ExpenseAction.SUBMITTED, expense.status, ExpenseStatus.SUBMITTED);
     });
     return this.get(actor, id);
   }

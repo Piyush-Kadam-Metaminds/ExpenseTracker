@@ -15,11 +15,16 @@ export default function MyExpensesPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let current = true;
     setItems(null);
+    setError(null);
     const qs = filter === 'ALL' ? '' : `&status=${filter}`;
     api<{ items: ExpenseListItem[] }>(`/expenses?view=mine${qs}`)
-      .then((r) => setItems(r.items))
-      .catch((e: unknown) => setError(errorMessage(e)));
+      .then((r) => current && setItems(r.items))
+      .catch((e: unknown) => current && setError(errorMessage(e)));
+    return () => {
+      current = false;
+    };
   }, [filter]);
 
   return (
@@ -42,7 +47,7 @@ export default function MyExpensesPage() {
       </div>
       <ErrorBanner message={error} />
       <Card>
-        {!items ? (
+        {error ? null : !items ? (
           <Spinner />
         ) : items.length === 0 ? (
           <EmptyState title="No expenses here yet">Use New expense to file your first claim.</EmptyState>

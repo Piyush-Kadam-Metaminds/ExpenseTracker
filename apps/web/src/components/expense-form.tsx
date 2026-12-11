@@ -41,7 +41,7 @@ export function ExpenseForm({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    Promise.all([api<Category[]>('/categories'), api<Project[]>('/projects'), api<Department[]>('/departments')])
+    Promise.all([api<Category[]>('/categories'), api<Project[]>('/projects?includeInactive=true'), api<Department[]>('/departments')])
       .then(([c, p, d]) => {
         setCategories(c);
         setProjects(p);
@@ -109,9 +109,10 @@ export function ExpenseForm({
         <Field label="Project" hint="Needed for project and client costs.">
           <Select name="projectId" defaultValue={initial?.projectId ?? ''}>
             <option value="">No project</option>
-            {projects.map((p) => (
+            {projects.filter((p) => p.active || p.id === initial?.projectId).map((p) => (
               <option key={p.id} value={p.id}>
                 {p.code} · {p.name}
+                {p.active ? '' : ' (closed)'}
               </option>
             ))}
           </Select>

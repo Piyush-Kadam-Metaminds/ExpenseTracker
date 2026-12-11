@@ -49,23 +49,41 @@ describe('Auth and employees', () => {
     await request(server).post('/auth/register-company').send({ companyName: 'Y', adminName: 'Y', email, password: PASSWORD }).expect(409);
   });
 
-  it('locks an account for 15 minutes after five wrong passwords', async () => {
+  it('locks an account after five wrong passwords, even when they arrive in parallel', async () => {
     const server = app.getHttpServer();
     const email = uniqueEmail('lock');
     await request(server).post('/auth/register-company').send({ companyName: 'L', adminName: 'L', email, password: PASSWORD }).expect(201);
-    for (let i = 0; i < 5; i++) {
-      await request(server).post('/auth/login').send({ email, password: 'wrong-password-123' }).expect(401);
-    }
-    const locked = await request(server).post('/auth/login').send({ email, password: PASSWORD }).expect(401);
-    expect(locked.body.message).toMatch(/Too many failed attempts/);
+    const attempts = await Promise.all(
+      Array.from({ length: 12 }, () => request(server).post('/auth/login').send({ email, password: 'wrong-password-123' })),
+    );
+    expect(attempts.every((r) => r.status === 401)).toBe(true);
+    const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+    expect(user.lockedUntil).not.toBeNull();
+    // The correct password is refused while locked.
+    await request(server).post('/auth/login').send({ email, password: PASSWORD }).expect(401);
   });
 
-  it('gives the same answer for an unknown email as for a wrong password', async () => {
-    const res = await request(app.getHttpServer())
-      .post('/auth/login')
-      .send({ email: uniqueEmail('nobody'), password: PASSWORD })
-      .expect(401);
-    expect(res.body.message).toBe('Email or password is incorrect');
+  it('gives one message for wrong password, locked account and unknown email', async () => {
+    const server = app.getHttpServer();
+    const email = uniqueEmail('same');
+    await request(server).post('/auth/register-company').send({ companyName: 'S', adminName: 'S', email, password: PASSWORD }).expect(201);
+    const wrong = await request(server).post('/auth/login').send({ email, password: 'wrong-password-123' }).expect(401);
+    const unknown = await request(server).post('/auth/login').send({ email: uniqueEmail('nobody'), password: PASSWORD }).expect(401);
+    expect(unknown.body.message).toBe(wrong.body.message);
+    await prisma.user.update({ where: { email }, data: { lockedUntil: new Date(Date.now() + 60_000) } });
+    const locked = await request(server).post('/auth/login').send({ email, password: PASSWORD }).expect(401);
+    expect(locked.body.message).toBe(wrong.body.message);
+  });
+
+  it('accepts time zone aliases such as Asia/Kolkata', async () => {
+    await request(app.getHttpServer())
+      .post('/auth/register-company')
+      .send({ companyName: 'TZ', adminName: 'T', email: uniqueEmail('tz'), password: PASSWORD, timezone: 'Asia/Kolkata' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/auth/register-company')
+      .send({ companyName: 'TZ', adminName: 'T', email: uniqueEmail('tz'), password: PASSWORD, timezone: 'Mars/Base' })
+      .expect(400);
   });
 
   it('invites an employee; the invite link works once', async () => {

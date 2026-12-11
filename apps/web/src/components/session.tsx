@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import type { Me, Role } from '@/lib/types';
 
 interface SessionValue {
@@ -20,8 +20,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => {
-      window.location.href = '/login';
+    refresh().catch((e: unknown) => {
+      // On a 401, api() has already sent the browser to /login with the page to return to.
+      if (!(e instanceof ApiError && e.status === 401)) window.location.href = '/login';
     });
   }, [refresh]);
 

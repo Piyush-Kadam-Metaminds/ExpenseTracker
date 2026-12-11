@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ExpenseAction } from '@prisma/client';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ExpenseAction, ExpenseStatus, Prisma } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
+import { serializable } from '../common/serializable';
 import { sha256Hex } from '../common/security';
 import { ExpensesService } from '../expenses/expenses.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -25,15 +26,15 @@ export class ReceiptsService {
     const mime = sniffReceiptType(file.buffer);
     if (!mime) throw new BadRequestException('Receipts must be JPG, PNG, HEIC or PDF files');
 
-    const expense = await this.expenses.ownedEditable(actor, expenseId);
-    const count = await this.prisma.receipt.count({ where: { expenseId, tenantId: actor.tenantId } });
-    if (count >= MAX_RECEIPTS_PER_EXPENSE) {
-      throw new BadRequestException(`An expense can have at most ${MAX_RECEIPTS_PER_EXPENSE} receipts`);
-    }
-
+    await this.expenses.ownedEditable(actor, expenseId);
     const key = await this.storage.save(actor.tenantId, file.buffer);
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await serializable(this.prisma, async (tx) => {
+        const expense = await this.lockedCheck(tx, actor, expenseId);
+        const count = await tx.receipt.count({ where: { expenseId, tenantId: actor.tenantId } });
+        if (count >= MAX_RECEIPTS_PER_EXPENSE) {
+          throw new BadRequestException(`An expense can have at most ${MAX_RECEIPTS_PER_EXPENSE} receipts`);
+        }
         const receipt = await tx.receipt.create({
           data: {
             tenantId: actor.tenantId,
@@ -65,12 +66,23 @@ export class ReceiptsService {
   async remove(actor: AuthUser, receiptId: string) {
     const receipt = await this.prisma.receipt.findFirst({ where: { id: receiptId, tenantId: actor.tenantId } });
     if (!receipt) throw new NotFoundException('Receipt not found');
-    const expense = await this.expenses.ownedEditable(actor, receipt.expenseId);
-    await this.prisma.$transaction(async (tx) => {
+    await this.expenses.ownedEditable(actor, receipt.expenseId);
+    await serializable(this.prisma, async (tx) => {
+      const expense = await this.lockedCheck(tx, actor, receipt.expenseId);
       await tx.receipt.delete({ where: { id: receipt.id } });
       await this.expenses.log(tx, actor, expense.id, ExpenseAction.RECEIPT_REMOVED, expense.status, expense.status, receipt.fileName);
     });
     await this.removeFiles([receipt.storageKey]);
+  }
+
+  /** Re-reads the expense inside the transaction: it must still be the caller's and editable. */
+  private async lockedCheck(tx: Prisma.TransactionClient, actor: AuthUser, expenseId: string) {
+    const expense = await tx.expense.findFirst({ where: { id: expenseId, tenantId: actor.tenantId, userId: actor.id } });
+    if (!expense) throw new NotFoundException('Expense not found');
+    if (expense.status !== ExpenseStatus.DRAFT && expense.status !== ExpenseStatus.SENT_BACK) {
+      throw new ConflictException('This expense is locked because it has been submitted');
+    }
+    return expense;
   }
 
   async removeFiles(keys: string[]) {

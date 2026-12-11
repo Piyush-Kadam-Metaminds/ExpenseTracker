@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
+import { serializable } from '../common/serializable';
 import { INVITE_TTL_DAYS, newToken } from '../common/security';
 import { APP_ENV, AppEnv } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
@@ -98,27 +99,32 @@ export class UsersService {
 
   /**
    * Blocks sign-in and new claims. Expenses waiting on this person's approval move to their
-   * own manager; with no manager to take them, deactivation is refused until they are handled.
+   * own manager. Deactivation is refused rather than leaving any expense with no one able to
+   * approve it: when that manager is missing or inactive, or filed one of the waiting expenses.
    */
   async deactivate(actor: AuthUser, id: string) {
     if (id === actor.id) throw new BadRequestException('You cannot deactivate your own account');
     const user = await this.findInTenant(actor.tenantId, id);
     if (user.status === UserStatus.DEACTIVATED) return this.get(actor.tenantId, id);
 
-    return this.prisma.$transaction(async (tx) => {
-      const pending = await tx.expense.count({
-        where: { tenantId: actor.tenantId, approverId: id, status: ExpenseStatus.SUBMITTED },
-      });
-      if (pending > 0) {
-        if (!user.managerId) {
+    return serializable(this.prisma, async (tx) => {
+      const pendingWhere = { tenantId: actor.tenantId, approverId: id, status: ExpenseStatus.SUBMITTED };
+      const pending = await tx.expense.findMany({ where: pendingWhere, select: { userId: true } });
+      if (pending.length > 0) {
+        const target = user.managerId
+          ? await tx.user.findFirst({ where: { id: user.managerId, tenantId: actor.tenantId } })
+          : null;
+        if (!target || target.status !== UserStatus.ACTIVE) {
           throw new ConflictException(
-            `${pending} expense(s) are waiting for this person's approval. Set their manager first so the approvals can move to them.`,
+            `${pending.length} expense(s) are waiting for this person's approval. Give them an active manager first so the approvals can move there.`,
           );
         }
-        await tx.expense.updateMany({
-          where: { tenantId: actor.tenantId, approverId: id, status: ExpenseStatus.SUBMITTED },
-          data: { approverId: user.managerId },
-        });
+        if (pending.some((e) => e.userId === target.id)) {
+          throw new ConflictException(
+            `One of the expenses waiting for this person's approval was filed by ${target.name}, who cannot approve their own claim. Give this person a different manager first.`,
+          );
+        }
+        await tx.expense.updateMany({ where: pendingWhere, data: { approverId: target.id } });
       }
       return tx.user.update({
         where: { id },

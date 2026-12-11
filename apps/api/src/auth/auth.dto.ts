@@ -49,5 +49,12 @@ export class AcceptInviteDto {
   password: string;
 }
 
-export const SUPPORTED_TIMEZONES = Intl.supportedValuesOf('timeZone');
-export const isSupportedTimezone = (tz: string) => tz === 'UTC' || SUPPORTED_TIMEZONES.includes(tz);
+/** Accepts any IANA name the runtime can format, including aliases such as Asia/Kolkata and Asia/Calcutta. */
+export function isSupportedTimezone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}

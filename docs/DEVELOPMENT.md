@@ -11,8 +11,8 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Login and registration | Company self-registration, email + password login, 12-character minimum, 15-minute lockout after 5 failed attempts, invite links for employees | AUTH-01 (no email verification yet), AUTH-04 (no breach check yet), AUTH-05 not yet, AUTH-06 |
 | Organization | Company profile, departments, projects with client and billable flag | ORG-01, ORG-04 |
 | Employees | Invite, edit, roles, reporting manager, deactivate (pending approvals move to the person's own manager) | EMP-01 (no CSV yet), EMP-02, EMP-03, EMP-04, EMP-06 |
-| Expenses | Create, edit and delete drafts, submit, status tracking, full history | EXP-01, EXP-03, EXP-11, EXP-12 |
-| Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default ₹500) | RCP-01, RCP-07 (local disk, not write-once yet) |
+| Expenses | Create and delete drafts, edit drafts and sent-back claims, submit, status tracking, full history (a submitted claim can no longer be deleted) | EXP-01, EXP-03, EXP-11, EXP-12 |
+| Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default 500 in the company's base currency) | RCP-01, RCP-07 (local disk, not write-once yet) |
 | Approvals | Single level: the reporting manager approves, sends back or rejects (comment required for the last two); nobody approves their own claim | APR-01 (one level), APR-03, APR-09 |
 | Reimbursement | Finance schedules and marks claims paid with a reference; finance cannot pay their own claim | REI-01, REI-02 (per claim, no batches yet) |
 | Categories | The ten IT categories are created for every new company | IT expense categories |

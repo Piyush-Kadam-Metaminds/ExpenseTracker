@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ExpenseForm } from '@/components/expense-form';
@@ -60,9 +59,13 @@ function ExpenseDetail() {
   return (
     <div className="space-y-6">
       <div>
-        <Link href={isOwner ? '/expenses' : '/approvals'} className="text-sm text-slate-500 hover:text-slate-800">
+        <button
+          type="button"
+          onClick={() => (window.history.length > 1 ? router.back() : router.push(isOwner ? '/expenses' : '/'))}
+          className="text-sm text-slate-500 hover:text-slate-800"
+        >
           ← Back
-        </Link>
+        </button>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{expense.merchant}</h1>
           <StatusBadge status={expense.status} />
@@ -111,18 +114,21 @@ function ExpenseDetail() {
                     <Button variant="secondary" disabled={busy} onClick={() => setEditing(true)}>
                       Edit
                     </Button>
-                    <Button
-                      variant="danger"
-                      disabled={busy}
-                      onClick={() =>
-                        void act(async () => {
-                          await api(`/expenses/${expense.id}`, { method: 'DELETE' });
-                          router.push('/expenses');
-                        })
-                      }
-                    >
-                      Delete
-                    </Button>
+                    {expense.status === 'DRAFT' && (
+                      <Button
+                        variant="danger"
+                        disabled={busy}
+                        onClick={() => {
+                          if (!window.confirm('Delete this draft and its receipts? This cannot be undone.')) return;
+                          void act(async () => {
+                            await api(`/expenses/${expense.id}`, { method: 'DELETE' });
+                            router.push('/expenses');
+                          });
+                        }}
+                      >
+                        Delete
+                      </Button>
+                    )}
                   </div>
                 )}
               </>

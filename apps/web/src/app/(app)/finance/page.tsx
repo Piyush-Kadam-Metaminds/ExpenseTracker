@@ -19,16 +19,21 @@ export default function FinancePage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let current = true;
     setItems(null);
+    setError(null);
     api<{ items: ExpenseListItem[] }>(`/expenses?view=finance&status=${status}`)
-      .then((r) => setItems(r.items))
-      .catch((e: unknown) => setError(errorMessage(e)));
+      .then((r) => current && setItems(r.items))
+      .catch((e: unknown) => current && setError(errorMessage(e)));
+    return () => {
+      current = false;
+    };
   }, [status]);
 
   return (
     <>
       <PageHeader title="Payouts" description="Approved claims to reimburse. Open one to schedule it or record the payment." />
-      <div className="mb-4 flex flex-wrap gap-2" role="tablist">
+      <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Filter by payout status">
         {TABS.map((t) => (
           <button
             key={t.status}
@@ -45,7 +50,7 @@ export default function FinancePage() {
       </div>
       <ErrorBanner message={error} />
       <Card>
-        {!items ? <Spinner /> : items.length === 0 ? <EmptyState title="Nothing in this list" /> : <ExpenseTable items={items} showOwner />}
+        {error ? null : !items ? <Spinner /> : items.length === 0 ? <EmptyState title="Nothing in this list" /> : <ExpenseTable items={items} showOwner />}
       </Card>
     </>
   );

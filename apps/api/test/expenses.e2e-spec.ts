@@ -62,6 +62,8 @@ describe('Expense loop: draft → submit → approve → pay', () => {
     // Send back needs a comment; the owner fixes and resubmits.
     await lead.agent.post(`/expenses/${id}/send-back`).send({}).expect(400);
     await lead.agent.post(`/expenses/${id}/send-back`).send({ comment: 'Add the trip purpose' }).expect(200);
+    // Reviewed claims keep their history: a sent-back expense cannot be deleted.
+    await dev.agent.delete(`/expenses/${id}`).expect(409);
     await dev.agent.patch(`/expenses/${id}`).send({ description: 'Client visit, Pune' }).expect(200);
     await dev.agent.post(`/expenses/${id}/submit`).expect(200);
 
@@ -133,11 +135,41 @@ describe('Expense loop: draft → submit → approve → pay', () => {
     await dev.agent.get('/expenses?view=finance').expect(403);
   });
 
+  it('editing keeps a project that was closed after the expense was filed', async () => {
+    const proj = await admin.agent.post('/projects').send({ code: 'OLD', name: 'Old project' }).expect(201);
+    const exp = await newExpense(dev, { amount: 40, categoryId: food, projectId: proj.body.id }).expect(201);
+    await admin.agent.patch(`/projects/${proj.body.id}`).send({ active: false }).expect(200);
+    await dev.agent.patch(`/expenses/${exp.body.id}`).send({ merchant: 'Renamed', projectId: proj.body.id }).expect(200);
+    await newExpense(dev, { amount: 40, categoryId: food, projectId: proj.body.id }).expect(400);
+  });
+
+  it('deactivation never strands an expense without an approver', async () => {
+    // Cycle: boss reports to mid, mid reports to boss. Mid's pending item from boss cannot go back to boss.
+    const boss = await invite(app, admin, { name: 'Boss' });
+    const mid = await invite(app, admin, { name: 'Mid', managerId: boss.id });
+    await admin.agent.patch(`/users/${boss.id}`).send({ managerId: mid.id }).expect(200);
+    const exp = await newExpense(boss, { amount: 70, categoryId: food }).expect(201);
+    await boss.agent.post(`/expenses/${exp.body.id}/submit`).expect(200);
+    const refused = await admin.agent.post(`/users/${mid.id}/deactivate`).expect(409);
+    expect(refused.body.message).toMatch(/cannot approve their own claim/);
+
+    // Mid's manager is already deactivated: refuse rather than hand approvals to them.
+    await admin.agent.patch(`/users/${boss.id}`).send({ managerId: null }).expect(200);
+    await admin.agent.post(`/expenses/${exp.body.id}/approve`).send({}).expect(403); // still waits on mid
+    const helper = await invite(app, admin, { name: 'Helper' });
+    const x = await invite(app, admin, { name: 'X', managerId: helper.id });
+    await admin.agent.patch(`/users/${helper.id}`).send({ managerId: mid.id }).expect(200);
+    const xExp = await newExpense(x, { amount: 10, categoryId: food }).expect(201);
+    await x.agent.post(`/expenses/${xExp.body.id}/submit`).expect(200);
+    await mid.agent.post(`/expenses/${exp.body.id}/approve`).send({}).expect(200);
+    await admin.agent.post(`/users/${mid.id}/deactivate`).expect(200);
+    await admin.agent.post(`/users/${helper.id}/deactivate`).expect(409);
+  });
+
   it('deactivating an approver moves their pending approvals to their own manager', async () => {
     const exp = await newExpense(peer, { amount: 80, categoryId: food }).expect(201);
     await peer.agent.post(`/expenses/${exp.body.id}/submit`).expect(200);
-    const tempLead = lead; // peer reports to lead; lead reports to admin
-    await admin.agent.post(`/users/${tempLead.id}/deactivate`).expect(200);
+    await admin.agent.post(`/users/${lead.id}/deactivate`).expect(200);
     const after = await admin.agent.get(`/expenses/${exp.body.id}`).expect(200);
     expect(after.body.approver.id).toBe(admin.id);
     await admin.agent.post(`/expenses/${exp.body.id}/approve`).send({}).expect(200);

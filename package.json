@@ -16,5 +16,8 @@
     "lint": "npm run lint -w apps/api && npm run lint -w apps/web",
     "typecheck": "npm run typecheck -w apps/api && npm run typecheck -w apps/web",
     "test": "npm run test:e2e -w apps/api"
+  },
+  "overrides": {
+    "postcss": "^8.5.34"
   }
 }

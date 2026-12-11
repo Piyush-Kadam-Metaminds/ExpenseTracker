@@ -1,0 +1,296 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { ExpenseForm } from '@/components/expense-form';
+import { useSession } from '@/components/session';
+import { Button, Card, ErrorBanner, Field, Input, Notice, Spinner, StatusBadge, Textarea } from '@/components/ui';
+import { api, errorMessage } from '@/lib/api';
+import { ACTION_LABEL, dateTime, day, money, PAYMENT_MODE_LABEL } from '@/lib/format';
+import type { Expense } from '@/lib/types';
+
+function ExpenseDetail() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const receiptFailed = useSearchParams().get('receiptFailed') === '1';
+  const { me } = useSession();
+  const [expense, setExpense] = useState<Expense | null>(null);
+  const [error, setError] = useState<string | null>(
+    receiptFailed ? 'The expense was saved, but the receipt could not be uploaded. Try adding it again below.' : null,
+  );
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setExpense(await api<Expense>(`/expenses/${id}`));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, [id]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  /** Runs an action, shows its error, and replaces the expense with the API's answer. */
+  async function act(fn: () => Promise<Expense | void>) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await fn();
+      if (updated) setExpense(updated);
+      else await load();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!expense) {
+    return error ? <ErrorBanner message={error} /> : <Spinner />;
+  }
+
+  const p = expense.permissions;
+  const isOwner = expense.user.id === me.id;
+  const receiptNeeded = Number(expense.amount) > Number(expense.category.receiptRequiredAbove) && expense.receipts.length === 0;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <Link href={isOwner ? '/expenses' : '/approvals'} className="text-sm text-slate-500 hover:text-slate-800">
+          ← Back
+        </Link>
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{expense.merchant}</h1>
+          <StatusBadge status={expense.status} />
+        </div>
+        <p className="mt-1 text-sm text-slate-600">
+          {money(expense.amount, expense.currency)} · {day(expense.expenseDate)} · filed by {isOwner ? 'you' : expense.user.name}
+        </p>
+      </div>
+
+      <ErrorBanner message={error} />
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          <Card className="p-6">
+            {editing ? (
+              <ExpenseForm
+                initial={expense}
+                submitLabel="Save changes"
+                onCancel={() => setEditing(false)}
+                onSubmit={async (values) => {
+                  const updated = await api<Expense>(`/expenses/${expense.id}`, { method: 'PATCH', body: { ...values } });
+                  setExpense(updated);
+                  setEditing(false);
+                }}
+              />
+            ) : (
+              <>
+                <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
+                  <Detail label="Category">{expense.category.name}</Detail>
+                  <Detail label="Amount">{money(expense.amount, expense.currency)}</Detail>
+                  <Detail label="Project">{expense.project ? `${expense.project.code} · ${expense.project.name}` : '—'}</Detail>
+                  <Detail label="Department">{expense.department?.name ?? '—'}</Detail>
+                  <Detail label="Paid with">{PAYMENT_MODE_LABEL[expense.paymentMode]}</Detail>
+                  <Detail label="Billable">{expense.billable ? 'Yes' : 'No'}</Detail>
+                  <Detail label="Approver">{expense.approver?.name ?? 'Your reporting manager'}</Detail>
+                  {expense.paymentReference && <Detail label="Payment reference">{expense.paymentReference}</Detail>}
+                  <div className="sm:col-span-2">
+                    <Detail label="Description">{expense.description || '—'}</Detail>
+                  </div>
+                </dl>
+                {p.canEdit && (
+                  <div className="mt-6 flex flex-wrap gap-3 border-t border-slate-100 pt-5">
+                    <Button disabled={busy} onClick={() => void act(() => api<Expense>(`/expenses/${expense.id}/submit`, { method: 'POST' }))}>
+                      Submit for approval
+                    </Button>
+                    <Button variant="secondary" disabled={busy} onClick={() => setEditing(true)}>
+                      Edit
+                    </Button>
+                    <Button
+                      variant="danger"
+                      disabled={busy}
+                      onClick={() =>
+                        void act(async () => {
+                          await api(`/expenses/${expense.id}`, { method: 'DELETE' });
+                          router.push('/expenses');
+                        })
+                      }
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                )}
+              </>
+            )}
+          </Card>
+
+          {p.canEdit && receiptNeeded && (
+            <Notice>
+              Attach a receipt before submitting: {expense.category.name} claims above{' '}
+              {money(expense.category.receiptRequiredAbove, expense.currency)} need one.
+            </Notice>
+          )}
+
+          <Receipts expense={expense} busy={busy} act={act} />
+
+          {p.canDecide && <ApproverActions expense={expense} busy={busy} act={act} />}
+          {(p.canSchedule || p.canPay) && <FinanceActions expense={expense} busy={busy} act={act} />}
+        </div>
+
+        <Card className="h-fit p-6">
+          <h2 className="text-sm font-semibold text-slate-900">History</h2>
+          <ol className="mt-4 space-y-4">
+            {expense.events.map((ev) => (
+              <li key={ev.id} className="relative border-l-2 border-slate-200 pl-4">
+                <p className="text-sm font-medium text-slate-900">{ACTION_LABEL[ev.action] ?? ev.action}</p>
+                <p className="text-xs text-slate-500">
+                  {ev.actor.name} · {dateTime(ev.createdAt)}
+                </p>
+                {ev.comment && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{ev.comment}</p>}
+              </li>
+            ))}
+          </ol>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+type Act = (fn: () => Promise<Expense | void>) => Promise<void>;
+
+function Receipts({ expense, busy, act }: { expense: Expense; busy: boolean; act: Act }) {
+  const canEdit = expense.permissions.canEdit;
+  if (!canEdit && expense.receipts.length === 0) return null;
+
+  async function upload(file: File) {
+    const form = new FormData();
+    form.append('file', file);
+    await api(`/expenses/${expense.id}/receipts`, { body: form });
+  }
+
+  return (
+    <Card className="p-6">
+      <h2 className="text-sm font-semibold text-slate-900">Receipts</h2>
+      {expense.receipts.length === 0 ? (
+        <p className="mt-2 text-sm text-slate-500">No receipts attached.</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-slate-100">
+          {expense.receipts.map((r) => (
+            <li key={r.id} className="flex items-center justify-between gap-4 py-2 text-sm">
+              <a href={`/api/receipts/${r.id}/file`} target="_blank" rel="noopener" className="truncate font-medium text-brand-700 hover:underline">
+                {r.fileName}
+              </a>
+              <span className="flex items-center gap-3 text-xs text-slate-500">
+                {(r.sizeBytes / 1024).toFixed(0)} KB
+                {canEdit && (
+                  <button
+                    disabled={busy}
+                    className="text-red-600 hover:underline disabled:opacity-50"
+                    onClick={() => void act(() => api(`/receipts/${r.id}`, { method: 'DELETE' }))}
+                  >
+                    Remove
+                  </button>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {canEdit && (
+        <label className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-md bg-white px-3.5 py-2 text-sm font-medium text-slate-800 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+          Add receipt
+          <input
+            type="file"
+            className="sr-only"
+            accept="image/jpeg,image/png,image/heic,application/pdf,.heic"
+            disabled={busy}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void act(() => upload(file));
+            }}
+          />
+        </label>
+      )}
+    </Card>
+  );
+}
+
+function ApproverActions({ expense, busy, act }: { expense: Expense; busy: boolean; act: Act }) {
+  const [comment, setComment] = useState('');
+  const post = (path: string) => () => api<Expense>(`/expenses/${expense.id}/${path}`, { body: { comment: comment.trim() || undefined } });
+
+  return (
+    <Card className="p-6">
+      <h2 className="text-sm font-semibold text-slate-900">Your decision</h2>
+      <p className="mt-1 text-sm text-slate-600">
+        {expense.user.name} is asking for {money(expense.amount, expense.currency)}.
+      </p>
+      <Field label="Comment" hint="Required to send back or reject." className="mt-4">
+        <Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000} />
+      </Field>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <Button disabled={busy} onClick={() => void act(post('approve'))}>
+          Approve
+        </Button>
+        <Button variant="secondary" disabled={busy || !comment.trim()} onClick={() => void act(post('send-back'))}>
+          Send back for changes
+        </Button>
+        <Button variant="danger" disabled={busy || !comment.trim()} onClick={() => void act(post('reject'))}>
+          Reject
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function FinanceActions({ expense, busy, act }: { expense: Expense; busy: boolean; act: Act }) {
+  const [reference, setReference] = useState('');
+  return (
+    <Card className="p-6">
+      <h2 className="text-sm font-semibold text-slate-900">Payout</h2>
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        {expense.permissions.canPay && (
+          <>
+            <Field label="Payment reference" hint="UTR, NEFT or cheque number." className="min-w-64 flex-1">
+              <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={120} />
+            </Field>
+            <Button
+              disabled={busy || !reference.trim()}
+              onClick={() => void act(() => api<Expense>(`/expenses/${expense.id}/pay`, { body: { paymentReference: reference.trim() } }))}
+            >
+              Mark as paid
+            </Button>
+          </>
+        )}
+        {expense.permissions.canSchedule && (
+          <Button variant="secondary" disabled={busy} onClick={() => void act(() => api<Expense>(`/expenses/${expense.id}/schedule`, { body: {} }))}>
+            Schedule for payment
+          </Button>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
+      <dd className="mt-1 whitespace-pre-wrap text-slate-900">{children}</dd>
+    </div>
+  );
+}
+
+export default function ExpenseDetailPage() {
+  return (
+    <Suspense>
+      <ExpenseDetail />
+    </Suspense>
+  );
+}

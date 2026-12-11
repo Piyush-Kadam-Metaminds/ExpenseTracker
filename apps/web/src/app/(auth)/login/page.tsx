@@ -29,7 +29,7 @@ function LoginForm() {
   return (
     <Card className="p-8">
       <h1 className="text-xl font-semibold text-slate-900">Sign in</h1>
-      <form onSubmit={(e) => void onSubmit(e)} className="mt-6 space-y-4">
+      <form method="post" onSubmit={(e) => void onSubmit(e)} className="mt-6 space-y-4">
         <ErrorBanner message={error} />
         <Field label="Work email">
           <Input name="email" type="email" autoComplete="email" required autoFocus />

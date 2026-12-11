@@ -5,25 +5,28 @@ import { Button, Card, ErrorBanner, Field, Input, PageHeader, Spinner } from '@/
 import { api, errorMessage } from '@/lib/api';
 import { money } from '@/lib/format';
 import { useSession } from '@/components/session';
-import type { Category, Department, Project } from '@/lib/types';
+import type { Category, Department, Person, Project } from '@/lib/types';
 
 export default function OrganizationPage() {
   const { me } = useSession();
   const [departments, setDepartments] = useState<Department[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const [d, p, c] = await Promise.all([
+    const [d, p, c, u] = await Promise.all([
       api<Department[]>('/departments'),
       api<Project[]>('/projects?includeInactive=true'),
       api<Category[]>('/categories'),
+      api<Person[]>('/users'),
     ]);
     setDepartments(d);
     setProjects(p);
     setCategories(c);
+    setPeople(u.filter((x) => x.status === 'ACTIVE'));
   }, []);
 
   useEffect(() => {
@@ -69,7 +72,10 @@ export default function OrganizationPage() {
 
   return (
     <>
-      <PageHeader title="Organization" description={`Departments, projects and expense categories for ${me.tenant.name}.`} />
+      <PageHeader
+        title="Organization"
+        description={`Departments, projects and expense categories for ${me.tenant.name}. Department heads and project managers approve claims when an approval rule includes them.`}
+      />
       <div className="space-y-6">
         <ErrorBanner message={error} />
         <div className="grid gap-6 lg:grid-cols-2">
@@ -78,13 +84,23 @@ export default function OrganizationPage() {
             <ul className="mt-3 divide-y divide-slate-100 text-sm">
               {departments.length === 0 && <li className="py-2 text-slate-500">None yet.</li>}
               {departments.map((d) => (
-                <li key={d.id} className="flex justify-between py-2">
-                  <span className="text-slate-900">{d.name}</span>
-                  <span className="font-mono text-xs text-slate-500">{d.code}</span>
+                <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="text-slate-900">
+                    {d.name} <span className="font-mono text-xs text-slate-500">{d.code}</span>
+                  </span>
+                  <PersonPicker
+                    label={`Head of ${d.name}`}
+                    empty="No head"
+                    value={d.head?.id ?? ''}
+                    current={d.head}
+                    people={people}
+                    disabled={busy}
+                    onChange={(id) => void run(() => api(`/departments/${d.id}`, { method: 'PATCH', body: { headId: id || null } }))}
+                  />
                 </li>
               ))}
             </ul>
-            <form onSubmit={(e) => void addDepartment(e)} className="mt-4 flex flex-wrap items-end gap-3">
+            <form method="post" onSubmit={(e) => void addDepartment(e)} className="mt-4 flex flex-wrap items-end gap-3">
               <Field label="Name" className="min-w-40 flex-1">
                 <Input name="name" required maxLength={120} placeholder="Engineering" />
               </Field>
@@ -108,6 +124,16 @@ export default function OrganizationPage() {
                     {p.client && <span className="text-slate-500"> · {p.client}</span>}
                     {p.billable && <span className="ml-2 rounded bg-brand-50 px-1.5 py-0.5 text-xs text-brand-700">billable</span>}
                   </span>
+                  <span className="flex items-center gap-3">
+                  <PersonPicker
+                    label={`Manager of ${p.code}`}
+                    empty="No manager"
+                    value={p.manager?.id ?? ''}
+                    current={p.manager}
+                    people={people}
+                    disabled={busy}
+                    onChange={(id) => void run(() => api(`/projects/${p.id}`, { method: 'PATCH', body: { managerId: id || null } }))}
+                  />
                   <button
                     disabled={busy}
                     className="text-xs text-brand-700 hover:underline"
@@ -115,10 +141,11 @@ export default function OrganizationPage() {
                   >
                     {p.active ? 'Close' : 'Reopen'}
                   </button>
+                  </span>
                 </li>
               ))}
             </ul>
-            <form onSubmit={(e) => void addProject(e)} className="mt-4 grid gap-3 sm:grid-cols-2">
+            <form method="post" onSubmit={(e) => void addProject(e)} className="mt-4 grid gap-3 sm:grid-cols-2">
               <Field label="Code">
                 <Input name="code" required maxLength={30} placeholder="ACME-WEB" />
               </Field>
@@ -163,5 +190,42 @@ export default function OrganizationPage() {
         </Card>
       </div>
     </>
+  );
+}
+
+/** A small select for who heads a department or manages a project; saving happens on change. */
+function PersonPicker({
+  label,
+  empty,
+  value,
+  current,
+  people,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  empty: string;
+  value: string;
+  current?: { id: string; name: string } | null;
+  people: Person[];
+  disabled: boolean;
+  onChange: (id: string) => void;
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+      className="max-w-44 rounded-md border-0 py-1 pl-2 pr-7 text-xs text-slate-700 ring-1 ring-inset ring-slate-300 focus:ring-2 focus:ring-brand-600"
+    >
+      <option value="">{empty}</option>
+      {current && !people.some((p) => p.id === current.id) && <option value={current.id}>{current.name} (inactive)</option>}
+      {people.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name}
+        </option>
+      ))}
+    </select>
   );
 }

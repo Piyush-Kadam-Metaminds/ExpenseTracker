@@ -87,3 +87,16 @@ One round, one fresh reviewer (correctness plus a harm check on the migration), 
 | 4 | nit | "Hardware over 50,000" is implemented as "at least 50,000" | Recorded as a decision in DEVELOPMENT.md |
 | 5 | harm | Claims submitted by the old API after the migration would have no chain | Recorded: deploy migration and code together; the backfill statements can be rerun (DEVELOPMENT.md) |
 | 6 | self-found | Someone who approved an earlier step and holds Finance could also approve the finance step | Fixed: refused, hidden from their Approvals list, and finance steps need someone other than the filer or earlier approvers; test covers it |
+
+# Review record: approval routing web screens (PR #7)
+
+One round, one fresh reviewer, on commit a09ab77. No must-fix.
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | should-fix | Lint rule required a `method` but not `post`, so `method="get"` passed | Fixed: rule requires `method="post"`; probe shows both get forms flagged |
+| 2 | should-fix | Editing a rule whose project or category was closed showed "Any", hiding the saved condition | Fixed: closed projects are listed, and saved but inactive references show as "(inactive)" or "(removed)" |
+| 3 | should-fix | A deactivated department head or project manager showed as "No head", hiding the real state and blocking clearing it | Fixed: shown as "Name (inactive)", so choosing "No head" clears it |
+| 4 | nit | Draft detail says "Your reporting manager" even when a rule routes elsewhere or the viewer is not the filer | Recorded: the path is only known at submit; reword when previewing routing before submit |
+| 5 | nit | Clicking another rule's Edit discards unsaved changes in the open editor | Recorded: small loss, rules are short; revisit with an unsaved-changes guard |
+| 6 | nit | Docs did not say auditors see the rules read-only | Fixed |

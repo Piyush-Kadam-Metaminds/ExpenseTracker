@@ -46,6 +46,23 @@ export const ACTION_LABEL: Record<string, string> = {
   PAID: 'Paid',
 };
 
+export const STEP_KIND_LABEL: Record<string, string> = {
+  REPORTING_MANAGER: 'Reporting manager',
+  PROJECT_MANAGER: 'Project manager',
+  DEPARTMENT_HEAD: 'Department head',
+  FINANCE: 'Finance team',
+  SPECIFIC_USER: 'A named person',
+};
+
+export const STEP_STATUS_LABEL: Record<string, string> = {
+  WAITING: 'Up next',
+  PENDING: 'Waiting for decision',
+  APPROVED: 'Approved',
+  REJECTED: 'Rejected',
+  SENT_BACK: 'Sent back',
+  SKIPPED: 'Skipped',
+};
+
 export function todayIn(timezone: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
 }

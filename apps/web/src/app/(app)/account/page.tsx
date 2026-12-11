@@ -39,7 +39,7 @@ export default function AccountPage() {
       <Card className="max-w-lg p-6">
         <h2 className="text-base font-semibold text-slate-900">Change password</h2>
         <p className="mt-1 text-sm text-slate-600">You stay signed in here. Every other device is signed out.</p>
-        <form onSubmit={(e) => void onSubmit(e)} className="mt-5 space-y-4">
+        <form method="post" onSubmit={(e) => void onSubmit(e)} className="mt-5 space-y-4">
           <ErrorBanner message={error} />
           {done && <Notice>Password changed. Other devices have been signed out.</Notice>}
           <Field label="Current password">

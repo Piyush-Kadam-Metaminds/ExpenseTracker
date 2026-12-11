@@ -1,0 +1,41 @@
+import { Global, Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtModule } from '@nestjs/jwt';
+import { AuthModule } from './auth/auth.module';
+import { AuthGuard } from './common/auth.guard';
+import { APP_ENV, AppEnv, loadEnv } from './config/env';
+import { ExpensesModule } from './expenses/expenses.module';
+import { HealthController } from './health/health.controller';
+import { OrgModule } from './org/org.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { UsersModule } from './users/users.module';
+
+@Global()
+@Module({
+  providers: [{ provide: APP_ENV, useFactory: loadEnv }],
+  exports: [APP_ENV],
+})
+class EnvModule {}
+
+@Module({
+  imports: [
+    EnvModule,
+    PrismaModule,
+    JwtModule.registerAsync({
+      global: true,
+      inject: [APP_ENV],
+      useFactory: (env: AppEnv) => ({
+        secret: env.jwtSecret,
+        signOptions: { expiresIn: env.jwtExpiresIn as `${number}h`, algorithm: 'HS256' },
+        verifyOptions: { algorithms: ['HS256'] },
+      }),
+    }),
+    AuthModule,
+    UsersModule,
+    OrgModule,
+    ExpensesModule,
+  ],
+  controllers: [HealthController],
+  providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
+})
+export class AppModule {}

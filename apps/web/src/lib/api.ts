@@ -1,0 +1,40 @@
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+type Body = Record<string, unknown> | FormData | undefined;
+
+/** Calls the API through the same-origin /api proxy. Throws ApiError with the API's message. */
+export async function api<T>(path: string, init: { method?: string; body?: Body } = {}): Promise<T> {
+  const isForm = init.body instanceof FormData;
+  const res = await fetch(`/api${path}`, {
+    method: init.method ?? (init.body ? 'POST' : 'GET'),
+    headers: init.body && !isForm ? { 'Content-Type': 'application/json' } : undefined,
+    body: init.body ? (isForm ? (init.body as FormData) : JSON.stringify(init.body)) : undefined,
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+
+  if (res.status === 401 && typeof window !== 'undefined' && !path.startsWith('/auth/')) {
+    window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+  }
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const data = (await res.json()) as { message?: string | string[] };
+      if (data.message) message = Array.isArray(data.message) ? data.message.join('. ') : data.message;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(res.status, message);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');

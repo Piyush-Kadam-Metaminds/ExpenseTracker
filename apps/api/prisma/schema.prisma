@@ -1,0 +1,231 @@
+// IT Expense Tracker: data model for the foundation + core expense loop.
+// Every business table carries tenantId; the API scopes every query by the caller's tenant.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  EMPLOYEE
+  MANAGER
+  FINANCE
+  ADMIN
+  AUDITOR
+}
+
+enum UserStatus {
+  INVITED
+  ACTIVE
+  DEACTIVATED
+}
+
+enum ExpenseStatus {
+  DRAFT
+  SUBMITTED
+  SENT_BACK
+  REJECTED
+  APPROVED
+  SCHEDULED
+  PAID
+}
+
+enum PaymentMode {
+  CASH
+  PERSONAL_CARD
+  CORPORATE_CARD
+  UPI
+  BANK_TRANSFER
+  OTHER
+}
+
+enum ExpenseAction {
+  CREATED
+  UPDATED
+  RECEIPT_ADDED
+  RECEIPT_REMOVED
+  SUBMITTED
+  APPROVED
+  REJECTED
+  SENT_BACK
+  SCHEDULED
+  PAID
+}
+
+model Tenant {
+  id                   String   @id @default(uuid()) @db.Uuid
+  name                 String
+  legalName            String?
+  gstin                String?
+  baseCurrency         String   @default("INR") @db.Char(3)
+  fiscalYearStartMonth Int      @default(4)
+  timezone             String   @default("Asia/Kolkata")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  users       User[]
+  departments Department[]
+  projects    Project[]
+  categories  ExpenseCategory[]
+  expenses    Expense[]
+  receipts    Receipt[]
+  events      ExpenseEvent[]
+}
+
+model User {
+  id               String     @id @default(uuid()) @db.Uuid
+  tenantId         String     @db.Uuid
+  tenant           Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employeeCode     String?
+  name             String
+  // Login is by email, so an email belongs to one company in v1.
+  email            String     @unique
+  passwordHash     String?
+  roles            Role[]
+  status           UserStatus @default(INVITED)
+  designation      String?
+  grade            String?
+  departmentId     String?    @db.Uuid
+  department       Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  managerId        String?    @db.Uuid
+  manager          User?      @relation("ReportingLine", fields: [managerId], references: [id], onDelete: SetNull)
+  reports          User[]     @relation("ReportingLine")
+  inviteTokenHash  String?    @unique
+  inviteExpiresAt  DateTime?
+  failedLoginCount Int        @default(0)
+  lockedUntil      DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  expenses         Expense[]      @relation("ExpenseOwner")
+  approvals        Expense[]      @relation("ExpenseApprover")
+  events           ExpenseEvent[]
+
+  @@unique([tenantId, employeeCode])
+  @@index([tenantId])
+  @@index([managerId])
+}
+
+model Department {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name      String
+  code      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users    User[]
+  expenses Expense[]
+
+  @@unique([tenantId, code])
+}
+
+model Project {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  code      String
+  name      String
+  client    String?
+  billable  Boolean  @default(false)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  expenses Expense[]
+
+  @@unique([tenantId, code])
+}
+
+model ExpenseCategory {
+  id                   String   @id @default(uuid()) @db.Uuid
+  tenantId             String   @db.Uuid
+  tenant               Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  code                 String
+  name                 String
+  // A receipt is required to submit an expense above this amount (base currency).
+  receiptRequiredAbove Decimal  @default(500) @db.Decimal(14, 2)
+  active               Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  expenses Expense[]
+
+  @@unique([tenantId, code])
+}
+
+model Expense {
+  id               String          @id @default(uuid()) @db.Uuid
+  tenantId         String          @db.Uuid
+  tenant           Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId           String          @db.Uuid
+  user             User            @relation("ExpenseOwner", fields: [userId], references: [id], onDelete: Restrict)
+  expenseDate      DateTime        @db.Date
+  merchant         String
+  description      String?
+  amount           Decimal         @db.Decimal(14, 2)
+  currency         String          @db.Char(3)
+  categoryId       String          @db.Uuid
+  category         ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  departmentId     String?         @db.Uuid
+  department       Department?     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  projectId        String?         @db.Uuid
+  project          Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  billable         Boolean         @default(false)
+  paymentMode      PaymentMode
+  status           ExpenseStatus   @default(DRAFT)
+  approverId       String?         @db.Uuid
+  approver         User?           @relation("ExpenseApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  submittedAt      DateTime?
+  decidedAt        DateTime?
+  paidAt           DateTime?
+  paymentReference String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  receipts Receipt[]
+  events   ExpenseEvent[]
+
+  @@index([tenantId, userId, status])
+  @@index([tenantId, approverId, status])
+  @@index([tenantId, status])
+}
+
+model Receipt {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @db.Uuid
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  expenseId  String   @db.Uuid
+  expense    Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  fileName   String
+  mimeType   String
+  sizeBytes  Int
+  sha256     String   @db.Char(64)
+  storageKey String   @unique
+  createdAt  DateTime @default(now())
+
+  @@index([tenantId, expenseId])
+}
+
+// Append-only history of every action on an expense; doubles as its audit trail.
+model ExpenseEvent {
+  id         String         @id @default(uuid()) @db.Uuid
+  tenantId   String         @db.Uuid
+  tenant     Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  expenseId  String         @db.Uuid
+  expense    Expense        @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  actorId    String         @db.Uuid
+  actor      User           @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  action     ExpenseAction
+  fromStatus ExpenseStatus?
+  toStatus   ExpenseStatus?
+  comment    String?
+  createdAt  DateTime       @default(now())
+
+  @@index([tenantId, expenseId, createdAt])
+}

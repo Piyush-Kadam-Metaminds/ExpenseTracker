@@ -1,0 +1,51 @@
+import type { ExpenseStatus, PaymentMode } from './types';
+
+export function money(amount: string | number, currency: string): string {
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(Number(amount));
+}
+
+export function day(iso: string): string {
+  return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(
+    new Date(iso.length === 10 ? `${iso}T00:00:00` : iso),
+  );
+}
+
+export function dateTime(iso: string): string {
+  return new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
+}
+
+export const STATUS_LABEL: Record<ExpenseStatus, string> = {
+  DRAFT: 'Draft',
+  SUBMITTED: 'Awaiting approval',
+  SENT_BACK: 'Sent back',
+  REJECTED: 'Rejected',
+  APPROVED: 'Approved',
+  SCHEDULED: 'Scheduled for payment',
+  PAID: 'Paid',
+};
+
+export const PAYMENT_MODE_LABEL: Record<PaymentMode, string> = {
+  CASH: 'Cash',
+  PERSONAL_CARD: 'Personal card',
+  CORPORATE_CARD: 'Corporate card',
+  UPI: 'UPI',
+  BANK_TRANSFER: 'Bank transfer',
+  OTHER: 'Other',
+};
+
+export const ACTION_LABEL: Record<string, string> = {
+  CREATED: 'Created',
+  UPDATED: 'Edited',
+  RECEIPT_ADDED: 'Added receipt',
+  RECEIPT_REMOVED: 'Removed receipt',
+  SUBMITTED: 'Submitted',
+  APPROVED: 'Approved',
+  REJECTED: 'Rejected',
+  SENT_BACK: 'Sent back',
+  SCHEDULED: 'Scheduled for payment',
+  PAID: 'Paid',
+};
+
+export function todayIn(timezone: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
+}

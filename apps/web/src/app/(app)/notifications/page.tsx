@@ -1,0 +1,89 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { Button, Card, EmptyState, ErrorBanner, PageHeader, Spinner } from '@/components/ui';
+import { api, errorMessage } from '@/lib/api';
+import { dateTime } from '@/lib/format';
+import { notificationsChanged, type AppNotification } from '@/lib/notifications';
+
+export default function NotificationsPage() {
+  const router = useRouter();
+  const [items, setItems] = useState<AppNotification[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function load() {
+    try {
+      const r = await api<{ items: AppNotification[] }>('/notifications?limit=100');
+      setItems(r.items);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function open(n: AppNotification) {
+    if (!n.readAt) {
+      await api(`/notifications/${n.id}/read`, { method: 'POST' }).catch(() => undefined);
+      notificationsChanged();
+    }
+    if (n.link) router.push(n.link);
+    else void load();
+  }
+
+  async function readAll() {
+    try {
+      await api('/notifications/read-all', { method: 'POST' });
+      notificationsChanged();
+      await load();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  const unread = items?.filter((n) => !n.readAt).length ?? 0;
+  return (
+    <>
+      <PageHeader
+        title="Notifications"
+        description="Claims waiting for you and decisions on your own claims. The same updates are emailed to you."
+        action={unread > 0 ? <Button variant="secondary" onClick={() => void readAll()}>Mark all as read</Button> : undefined}
+      />
+      <ErrorBanner message={error} />
+      <Card>
+        {!items ? (
+          error ? null : <Spinner />
+        ) : items.length === 0 ? (
+          <EmptyState title="Nothing yet">You will see approvals and payment updates here.</EmptyState>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {items.map((n) => (
+              <li key={n.id}>
+                <button
+                  type="button"
+                  onClick={() => void open(n)}
+                  className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none"
+                >
+                  <span
+                    aria-hidden
+                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.readAt ? 'bg-transparent' : 'bg-brand-600'}`}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className={`block text-sm ${n.readAt ? 'text-slate-700' : 'font-semibold text-slate-900'}`}>
+                      {n.title}
+                      {!n.readAt && <span className="sr-only"> (unread)</span>}
+                    </span>
+                    <span className="mt-0.5 block whitespace-pre-line text-sm text-slate-600">{n.body}</span>
+                    <span className="mt-1 block text-xs text-slate-500">{dateTime(n.createdAt)}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </>
+  );
+}

@@ -67,43 +67,50 @@ model Tenant {
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
-  users       User[]
-  departments Department[]
-  projects    Project[]
-  categories  ExpenseCategory[]
-  expenses    Expense[]
-  receipts    Receipt[]
-  events      ExpenseEvent[]
+  users         User[]
+  departments   Department[]
+  projects      Project[]
+  categories    ExpenseCategory[]
+  expenses      Expense[]
+  receipts      Receipt[]
+  events        ExpenseEvent[]
+  notifications Notification[]
 }
 
 model User {
-  id               String     @id @default(uuid()) @db.Uuid
-  tenantId         String     @db.Uuid
-  tenant           Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  employeeCode     String?
-  name             String
+  id                String      @id @default(uuid()) @db.Uuid
+  tenantId          String      @db.Uuid
+  tenant            Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employeeCode      String?
+  name              String
   // Login is by email, so an email belongs to one company in v1.
-  email            String     @unique
-  passwordHash     String?
-  roles            Role[]
-  status           UserStatus @default(INVITED)
-  designation      String?
-  grade            String?
-  departmentId     String?    @db.Uuid
-  department       Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  managerId        String?    @db.Uuid
-  manager          User?      @relation("ReportingLine", fields: [managerId], references: [id], onDelete: SetNull)
-  reports          User[]     @relation("ReportingLine")
-  inviteTokenHash  String?    @unique
-  inviteExpiresAt  DateTime?
-  failedLoginCount Int        @default(0)
-  lockedUntil      DateTime?
-  createdAt        DateTime   @default(now())
-  updatedAt        DateTime   @updatedAt
+  email             String      @unique
+  passwordHash      String?
+  roles             Role[]
+  status            UserStatus  @default(INVITED)
+  designation       String?
+  grade             String?
+  departmentId      String?     @db.Uuid
+  department        Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  managerId         String?     @db.Uuid
+  manager           User?       @relation("ReportingLine", fields: [managerId], references: [id], onDelete: SetNull)
+  reports           User[]      @relation("ReportingLine")
+  inviteTokenHash   String?     @unique
+  inviteExpiresAt   DateTime?
+  failedLoginCount  Int         @default(0)
+  lockedUntil       DateTime?
+  // Sessions issued before this moment are rejected (set on password change or reset).
+  passwordChangedAt DateTime?
+  resetTokenHash    String?     @unique
+  resetExpiresAt    DateTime?
+  resetRequestedAt  DateTime?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
 
-  expenses         Expense[]      @relation("ExpenseOwner")
-  approvals        Expense[]      @relation("ExpenseApprover")
-  events           ExpenseEvent[]
+  expenses      Expense[]      @relation("ExpenseOwner")
+  approvals     Expense[]      @relation("ExpenseApprover")
+  events        ExpenseEvent[]
+  notifications Notification[]
 
   @@unique([tenantId, employeeCode])
   @@index([tenantId])
@@ -228,4 +235,30 @@ model ExpenseEvent {
   createdAt  DateTime       @default(now())
 
   @@index([tenantId, expenseId, createdAt])
+}
+
+enum NotificationType {
+  EXPENSE_SUBMITTED
+  EXPENSE_APPROVED
+  EXPENSE_REJECTED
+  EXPENSE_SENT_BACK
+  EXPENSE_PAID
+  APPROVALS_REASSIGNED
+}
+
+// In-app notification; the same event is also emailed.
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  tenantId  String           @db.Uuid
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId    String           @db.Uuid
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  body      String
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  @@index([tenantId, userId, readAt, createdAt])
 }

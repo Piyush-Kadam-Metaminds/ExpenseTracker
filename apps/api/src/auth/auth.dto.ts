@@ -49,6 +49,27 @@ export class AcceptInviteDto {
   password: string;
 }
 
+export class ForgotPasswordDto {
+  @Transform(lowerTrim) @IsEmail() @MaxLength(254)
+  email: string;
+}
+
+export class ResetPasswordDto {
+  @IsString() @IsNotEmpty() @MaxLength(100)
+  token: string;
+
+  @IsString()
+  password: string;
+}
+
+export class ChangePasswordDto {
+  @IsString() @IsNotEmpty() @MaxLength(200)
+  currentPassword: string;
+
+  @IsString()
+  newPassword: string;
+}
+
 /** Accepts any IANA name the runtime can format, including aliases such as Asia/Kolkata and Asia/Calcutta. */
 export function isSupportedTimezone(tz: string): boolean {
   try {

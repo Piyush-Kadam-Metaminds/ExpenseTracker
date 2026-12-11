@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma, Role, UserStatus } from '@prisma/client';
 import { JwtPayload } from '../common/auth-user';
@@ -7,11 +7,25 @@ import {
   hashPassword,
   LOCKOUT_MINUTES,
   MAX_FAILED_LOGINS,
+  newToken,
+  RESET_COOLDOWN_SECONDS,
+  RESET_TTL_MINUTES,
   sha256Hex,
   verifyPassword,
 } from '../common/security';
 import { PrismaService } from '../prisma/prisma.service';
-import { AcceptInviteDto, isSupportedTimezone, LoginDto, RegisterCompanyDto } from './auth.dto';
+import {
+  AcceptInviteDto,
+  ChangePasswordDto,
+  ForgotPasswordDto,
+  isSupportedTimezone,
+  LoginDto,
+  RegisterCompanyDto,
+  ResetPasswordDto,
+} from './auth.dto';
+import { APP_ENV, AppEnv } from '../config/env';
+import { MailService } from '../notifications/mail.service';
+import { renderEmail } from '../notifications/templates';
 import { DEFAULT_CATEGORIES } from './default-categories';
 
 // Compared against when the email is unknown, so a miss costs the same time as a wrong password.
@@ -27,9 +41,13 @@ export interface SessionResult {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
+    private readonly mail: MailService,
+    @Inject(APP_ENV) private readonly env: AppEnv,
   ) {}
 
   /** Creates a company, its first admin and the default categories in one transaction. */
@@ -156,6 +174,80 @@ export class AuthService {
       },
     });
     return user;
+  }
+
+  /**
+   * Emails a reset link when the address belongs to an active account. The answer is the same
+   * either way, and the email goes out in the background, so the form does not reveal who has
+   * an account. One email per account per minute.
+   */
+  async forgotPassword(dto: ForgotPasswordDto): Promise<void> {
+    const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    if (!user || user.status !== UserStatus.ACTIVE || !user.passwordHash) return;
+    const reset = newToken();
+    const cooldownStart = new Date(Date.now() - RESET_COOLDOWN_SECONDS * 1000);
+    const claimed = await this.prisma.user.updateMany({
+      where: { id: user.id, OR: [{ resetRequestedAt: null }, { resetRequestedAt: { lt: cooldownStart } }] },
+      data: {
+        resetTokenHash: reset.hash,
+        resetExpiresAt: new Date(Date.now() + RESET_TTL_MINUTES * 60_000),
+        resetRequestedAt: new Date(),
+      },
+    });
+    if (claimed.count === 0) return;
+    const { text, html } = renderEmail({
+      heading: 'Reset your IT Expense Tracker password',
+      lines: [
+        `Hi ${user.name},`,
+        `Someone asked to reset the password for ${user.email}. The link works once and expires in ${RESET_TTL_MINUTES} minutes.`,
+        'If it was not you, ignore this email: your password stays the same.',
+      ],
+      action: { label: 'Choose a new password', url: `${this.env.webAppUrl}/reset-password?token=${encodeURIComponent(reset.token)}` },
+    });
+    this.mail
+      .send({ to: user.email, subject: 'Reset your IT Expense Tracker password', text, html })
+      .catch((e: unknown) => this.logger.error(`Reset email failed: ${String(e)}`));
+  }
+
+  /** Sets a new password from a reset link. The link works once; every older session ends. */
+  async resetPassword(dto: ResetPasswordDto): Promise<void> {
+    assertPasswordPolicy(dto.password);
+    const invalid = new BadRequestException('This reset link is invalid or has expired. Ask for a new one.');
+    const tokenHash = sha256Hex(dto.token);
+    const user = await this.prisma.user.findUnique({ where: { resetTokenHash: tokenHash } });
+    if (!user || user.status !== UserStatus.ACTIVE || !user.resetExpiresAt || user.resetExpiresAt < new Date()) {
+      throw invalid;
+    }
+    const passwordHash = await hashPassword(dto.password);
+    const res = await this.prisma.user.updateMany({
+      where: { id: user.id, resetTokenHash: tokenHash, status: UserStatus.ACTIVE },
+      data: {
+        passwordHash,
+        passwordChangedAt: new Date(),
+        resetTokenHash: null,
+        resetExpiresAt: null,
+        failedLoginCount: 0,
+        lockedUntil: null,
+      },
+    });
+    if (res.count !== 1) throw invalid;
+  }
+
+  /** Changes the signed-in user's password. Other sessions end; the caller gets a fresh one. */
+  async changePassword(userId: string, tenantId: string, dto: ChangePasswordDto): Promise<SessionResult> {
+    const user = await this.prisma.user.findFirstOrThrow({ where: { id: userId, tenantId } });
+    if (!user.passwordHash || !(await verifyPassword(dto.currentPassword, user.passwordHash))) {
+      throw new BadRequestException('Your current password is incorrect');
+    }
+    assertPasswordPolicy(dto.newPassword);
+    if (await verifyPassword(dto.newPassword, user.passwordHash)) {
+      throw new BadRequestException('Choose a password different from your current one');
+    }
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: await hashPassword(dto.newPassword), passwordChangedAt: new Date(), resetTokenHash: null, resetExpiresAt: null },
+    });
+    return { token: await this.sign(user.id, user.tenantId), userId: user.id };
   }
 
   private sign(userId: string, tenantId: string): Promise<string> {

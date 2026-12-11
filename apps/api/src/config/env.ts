@@ -7,6 +7,10 @@ export interface AppEnv {
   receiptStorageDir: string;
   webAppUrl: string;
   isProduction: boolean;
+  /** smtp sends through smtpUrl; log prints mail to the console; memory keeps it for tests. */
+  mailTransport: 'smtp' | 'log' | 'memory';
+  smtpUrl?: string;
+  mailFrom: string;
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
@@ -26,7 +30,19 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     receiptStorageDir: source.RECEIPT_STORAGE_DIR ?? 'storage/receipts',
     webAppUrl: (source.WEB_APP_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
     isProduction: source.NODE_ENV === 'production',
+    mailTransport: mailTransport(source),
+    smtpUrl: source.SMTP_URL,
+    mailFrom: source.MAIL_FROM ?? 'IT Expense Tracker <no-reply@expense-tracker.local>',
   };
+}
+
+function mailTransport(source: NodeJS.ProcessEnv): AppEnv['mailTransport'] {
+  const value = source.MAIL_TRANSPORT ?? (source.SMTP_URL ? 'smtp' : 'log');
+  if (value !== 'smtp' && value !== 'log' && value !== 'memory') {
+    throw new Error('MAIL_TRANSPORT must be smtp, log or memory');
+  }
+  if (value === 'smtp' && !source.SMTP_URL) throw new Error('MAIL_TRANSPORT=smtp needs SMTP_URL');
+  return value;
 }
 
 export const APP_ENV = Symbol('APP_ENV');

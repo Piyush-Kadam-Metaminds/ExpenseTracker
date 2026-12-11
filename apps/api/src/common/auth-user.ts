@@ -12,6 +12,8 @@ export interface AuthUser {
 export interface JwtPayload {
   sub: string;
   tid: string;
+  /** Issued-at, in seconds; added by the signer. */
+  iat?: number;
 }
 
 export const SESSION_COOKIE = 'et_session';

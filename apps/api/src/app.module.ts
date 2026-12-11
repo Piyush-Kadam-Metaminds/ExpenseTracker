@@ -6,6 +6,7 @@ import { AuthGuard } from './common/auth.guard';
 import { APP_ENV, AppEnv, loadEnv } from './config/env';
 import { ExpensesModule } from './expenses/expenses.module';
 import { HealthController } from './health/health.controller';
+import { NotificationsModule } from './notifications/notifications.module';
 import { OrgModule } from './org/org.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { UsersModule } from './users/users.module';
@@ -30,6 +31,7 @@ class EnvModule {}
         verifyOptions: { algorithms: ['HS256'] },
       }),
     }),
+    NotificationsModule,
     AuthModule,
     UsersModule,
     OrgModule,

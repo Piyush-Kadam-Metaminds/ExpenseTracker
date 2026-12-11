@@ -6,7 +6,8 @@ import { PrismaClient, Role, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { DEFAULT_CATEGORIES } from '../src/auth/default-categories';
 
-const prisma = new PrismaClient();
+// The owner connection: the seed creates a tenant, which row-level security only allows the API in system mode.
+const prisma = new PrismaClient({ datasourceUrl: process.env.DIRECT_URL });
 const PASSWORD = 'demo-password-123';
 
 async function main() {

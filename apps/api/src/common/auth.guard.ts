@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Role, UserStatus } from '@prisma/client';
 import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
+import { setRequestTenant } from '../prisma/tenant-context';
 import { AuthUser, JwtPayload, SESSION_COOKIE } from './auth-user';
 import { IS_PUBLIC, ROLES } from './decorators';
 
@@ -38,6 +39,8 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Session expired or invalid');
     }
 
+    // From here on, row-level security limits every query to the session's tenant.
+    setRequestTenant(payload.tid);
     const user = await this.prisma.user.findFirst({
       where: { id: payload.sub, tenantId: payload.tid },
       select: { id: true, tenantId: true, roles: true, name: true, email: true, status: true, passwordChangedAt: true },

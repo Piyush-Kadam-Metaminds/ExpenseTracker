@@ -72,6 +72,8 @@ model Tenant {
   timezone             String   @default("Asia/Kolkata")
   // Hours an approval may wait: a reminder at half, then it moves up.
   approvalSlaHours     Int      @default(48)
+  // Whether approval emails carry a link that approves without signing in.
+  emailApprovals       Boolean  @default(true)
   // The last payment batch number given out; batches count up from 1 in each company.
   lastBatchNumber      Int      @default(0)
   createdAt            DateTime @default(now())
@@ -95,6 +97,7 @@ model Tenant {
   bankAccounts  BankAccount[]
   bankFiles     BankFile[]
   bankFileSetup BankFileSetup?
+  approvalLinks ApprovalLink[]
 }
 
 model User {
@@ -146,6 +149,7 @@ model User {
   bankAccount   BankAccount?
   bankFiles     BankFile[]
   bankSetups    BankFileSetup[]
+  approvalLinks ApprovalLink[]
 
   @@unique([tenantId, employeeCode])
   @@index([tenantId])
@@ -252,6 +256,7 @@ model Expense {
   receipts      Receipt[]
   events        ExpenseEvent[]
   approvalSteps ExpenseApproval[]
+  approvalLinks ApprovalLink[]
 
   @@index([tenantId, userId, status])
   @@index([tenantId, approverId, status])
@@ -547,6 +552,27 @@ model ExpenseApproval {
   @@unique([expenseId, position])
   @@index([tenantId, approverId, status])
   @@index([tenantId, status, pendingSince])
+}
+
+// Lets one person approve one step of one submission from an email, without signing in.
+model ApprovalLink {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expenseId   String   @db.Uuid
+  expense     Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  // What the person was asked to approve. The link is dead once the claim has moved past it.
+  position    Int
+  submittedAt DateTime
+  // SHA-256 of the token in the email.
+  tokenHash   String   @unique
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime
+
+  @@index([tenantId, userId, expiresAt])
+  @@index([expenseId])
 }
 
 // Where one employee is reimbursed. Only they can enter it.

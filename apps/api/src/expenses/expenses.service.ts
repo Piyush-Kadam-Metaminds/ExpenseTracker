@@ -13,6 +13,7 @@ import { cannotCover, delegatorsCoveredBy, hasOtherStep, inForceToday, StepParty
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { BulkApproveDto, CreateExpenseDto, ExpenseView, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
+import { liveLink } from './live-link';
 
 /** Statuses in which the owner may still edit, attach receipts, delete or (re)submit. */
 const EDITABLE: ExpenseStatus[] = [ExpenseStatus.DRAFT, ExpenseStatus.SENT_BACK];
@@ -350,7 +351,7 @@ export class ExpensesService {
     const failed: { id: string; reason: string }[] = [];
     for (const item of dto.items) {
       try {
-        await this.decide(actor, item.id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, dto.comment, new Date(item.submittedAt));
+        await this.decide(actor, item.id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, dto.comment, { submittedAt: new Date(item.submittedAt) });
         approved.push(item.id);
       } catch (e) {
         if (!(e instanceof HttpException)) this.logger.error(`Bulk approval of expense ${item.id} failed: ${String(e)}`);
@@ -358,6 +359,15 @@ export class ExpensesService {
       }
     }
     return { approved, failed };
+  }
+
+  /** Approves from an email link: only the step and submission the email was about. */
+  approveFromEmail(actor: AuthUser, id: string, link: { id: string; submittedAt: Date; position: number }): Promise<void> {
+    return this.decide(actor, id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, undefined, {
+      submittedAt: link.submittedAt,
+      position: link.position,
+      linkId: link.id,
+    });
   }
 
   async reject(actor: AuthUser, id: string, comment: string) {
@@ -435,7 +445,8 @@ export class ExpensesService {
    * Records the decision of the current approver, or of the person covering for them while they
    * are away. Approving moves the claim to the next step, or approves it when no step is left. Rejecting or sending back at any step ends the chain.
    * The update is compare-and-set on the step, approver and submission, so two decisions cannot
-   * both land. seenSubmittedAt refuses a claim resubmitted since the caller saw it.
+   * both land. `seen` is what the caller was looking at when they decided away from the claim's own
+   * page: a claim resubmitted or moved on since then is refused.
    */
   private async decide(
     actor: AuthUser,
@@ -443,7 +454,7 @@ export class ExpensesService {
     to: ExpenseStatus,
     action: ExpenseAction,
     comment?: string,
-    seenSubmittedAt?: Date,
+    seen?: { submittedAt: Date; position?: number; linkId?: string },
   ): Promise<void> {
     const expense = await this.prisma.expense.findFirst({ where: { id, tenantId: actor.tenantId } });
     const covered = await delegatorsCoveredBy(this.prisma, actor);
@@ -456,10 +467,15 @@ export class ExpensesService {
     if ((!ownStep && !covered.some((d) => d.id === expense.approverId)) || expense.currentStep === null) {
       throw new ForbiddenException('This expense is not waiting for your approval');
     }
-    if (seenSubmittedAt && expense.submittedAt?.getTime() !== seenSubmittedAt.getTime()) {
-      throw new ConflictException('This expense was changed and submitted again since you loaded the list. Open it to review it.');
+    if (seen && expense.submittedAt?.getTime() !== seen.submittedAt.getTime()) {
+      throw new ConflictException(
+        `This expense was changed and submitted again since ${seen.linkId ? 'this email was sent' : 'you loaded the list'}. Open it to review it.`,
+      );
     }
     const at = expense.currentStep;
+    if (seen?.position !== undefined && seen.position !== at) {
+      throw new ConflictException('This expense has moved to another step since this email was sent. Open it to review it.');
+    }
     let finished = false;
 
     // Serializable, so a deactivation moving the next step cannot interleave with this decision.
@@ -468,12 +484,16 @@ export class ExpensesService {
       // deactivate them or take away a role partway through.
       const me = await tx.user.findFirst({ where: { id: actor.id, tenantId: actor.tenantId, status: UserStatus.ACTIVE }, select: { roles: true } });
       if (!me) throw new ForbiddenException('Your account is no longer active');
+      if (seen?.linkId && !(await liveLink(tx, actor.tenantId, seen.linkId))) {
+        throw new ForbiddenException('This approval link no longer works. Sign in to see what is waiting for you.');
+      }
       if (ownStep && !this.isCurrentApprover({ ...actor, roles: me.roles }, expense)) {
         throw new ForbiddenException('This expense is not waiting for your approval');
       }
       const steps = await tx.expenseApproval.findMany({ where: { expenseId: id, tenantId: actor.tenantId }, orderBy: { position: 'asc' } });
       const current = steps.find((step) => step.position === at);
-      if (!current) throw new ConflictException('This expense was changed by someone else. Reload and try again.');
+      // No longer pending when the same decision landed a moment ago, as when a button is pressed twice.
+      if (current?.status !== ApprovalStepStatus.PENDING) throw new ConflictException('This expense was changed by someone else. Reload and try again.');
       if (hasOtherStep(actor.id, steps)) {
         throw new ForbiddenException('You approve another step of this claim, so someone else must decide this one');
       }
@@ -485,7 +505,7 @@ export class ExpensesService {
       // Finance approving a claim that is over budget is the extra approval such a budget asks for.
       const signedOff = inFinance ? extra.map((b) => b.id) : [];
       let sentToFinance = false;
-      if (signedOff.length > 0 && seenSubmittedAt) {
+      if (signedOff.length > 0 && seen) {
         throw new ConflictException(`This claim goes over the ${budgetNames(extra)} budget. Open it to approve it.`);
       }
       if (to === ExpenseStatus.APPROVED && !next) {
@@ -538,7 +558,7 @@ export class ExpensesService {
         .filter(Boolean)
         .join(', ');
       const budgetNote = over.length > 0 && `Over the ${budgetNames(over)} budget${sentToFinance ? ', so finance must approve it too' : ''}`;
-      const text = [[where, comment].filter(Boolean).join(': '), budgetNote].filter(Boolean).join('\n') || undefined;
+      const text = [[where, comment].filter(Boolean).join(': '), seen?.linkId && 'Approved from an email link', budgetNote].filter(Boolean).join('\n') || undefined;
       await this.log(tx, actor, id, action, ExpenseStatus.SUBMITTED, finalStatus, text);
       finished = finalStatus === ExpenseStatus.APPROVED;
     });

@@ -212,3 +212,18 @@ One round, one fresh reviewer (correctness and security plus a harm check), on c
 | 11 | should-fix | Time zones written as offsets moved payment dates the wrong way | Fixed; test covers it |
 | 12 | nit | An odd `period` in the address crashed the page; "Last 12 months" skipped 1 March on 29 February; heading levels; an old download error stayed; Escape did not close tooltips | Fixed |
 | 13 | harm | The new web app needs the new API | Recorded in the guide: deploy the API first |
+
+# Review record: approving from email (PR #15)
+
+One round, one fresh reviewer (correctness and security plus a harm check on the migration and the shared approval code), on commit 08c4efe. The fixes are in the commit "Fix review findings on approving from email". The reviewer found no way to use a link that was already dead when it arrived, and nothing crossing companies.
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Opening a second link in the same tab while the first was being approved showed "Approved" over the second claim | Fixed: an answer about an earlier link is ignored; checked in the browser with a delayed answer |
+| 2 | must-fix | Finance got an Approve link for an overrun they must sign off in the app, so it always failed | Fixed: that email has no Approve link, and the page offers no button if the budget fills up later; test covers both |
+| 3 | should-fix | Turning email approvals off and on again revived old links | Fixed: turning it off deletes them; test covers it |
+| 4 | should-fix | A password change or switch-off during the last milliseconds was not seen | Fixed: the link is checked again inside the decision's transaction; test covers it |
+| 5 | should-fix | The guide had no deploy and rollback steps | Fixed |
+| 6 | should-fix | Each person told cost two more queries | Fixed: the setting and budgets are read once per claim |
+| 7 | nit | Keyboard focus was lost; a refused approval kept its button; one message said "Expense not found"; two comments and one sentence in the guide were too broad | Fixed |
+| 8 | nit | `PATCH /company` with nothing in it now answers 200 instead of 400 | Recorded: it changes nothing |

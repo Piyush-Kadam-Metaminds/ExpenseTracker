@@ -11,6 +11,16 @@ const withControl = (over: BudgetRow[], control: BudgetControl) => over.filter((
 
 export const needsFinance = (over: BudgetRow[]) => withControl(over, BudgetControl.EXTRA_APPROVAL);
 
+/**
+ * Why this person cannot approve the claim away from its own page, if anything: they would be
+ * signing off an overrun for finance, or it is the last step and a budget has no room.
+ */
+export function mustOpenToApprove(over: { control: BudgetControl }[], roles: Role[], lastStep: boolean): 'SIGN_OFF' | 'BLOCKED' | null {
+  if (lastStep && over.some((b) => b.control === BudgetControl.BLOCK)) return 'BLOCKED';
+  if (roles.includes(Role.FINANCE) && over.some((b) => b.control === BudgetControl.EXTRA_APPROVAL)) return 'SIGN_OFF';
+  return null;
+}
+
 /** Refuses a claim that a hard-block budget has no room for. No amounts: the filer may not see the budget. */
 export function assertNotBlocked(over: BudgetRow[]): void {
   const blocking = withControl(over, BudgetControl.BLOCK);

@@ -196,6 +196,21 @@ export class NotificationsService {
     });
   }
 
+  /** A budget reached one of its alert thresholds. */
+  async budgetAlert(tenantId: string, userIds: string[], alert: { title: string; lines: string[] }): Promise<void> {
+    for (const userId of userIds) {
+      await this.deliver({
+        tenantId,
+        userId,
+        type: NotificationType.BUDGET_ALERT,
+        title: alert.title,
+        body: alert.lines.join('\n'),
+        link: '/budgets',
+        actionLabel: 'See budgets',
+      });
+    }
+  }
+
   private async aboutWaitingClaim(tenantId: string, expenseId: string, fn: (e: Claim) => Promise<void>): Promise<void> {
     try {
       const e = await this.prisma.expense.findFirst({ where: { id: expenseId, tenantId, status: ExpenseStatus.SUBMITTED }, include: CLAIM_INCLUDE });

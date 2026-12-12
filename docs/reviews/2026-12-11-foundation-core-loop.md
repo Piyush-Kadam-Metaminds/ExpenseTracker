@@ -142,3 +142,18 @@ One round, one fresh reviewer, on commit a4ebfdb. Fixes land in the commit that 
 | 2 | should-fix | Managers running batches at the same time got false "changed at the same moment" failures | Fixed: a transaction that Postgres rejects as a clash is tried up to six times; test covers it |
 | 3 | should-fix | A batch that failed partway could hide its message or imply unanswered claims were not approved | Fixed: the page says how many got no answer and that some may still be going through |
 | 4 | should-fix | "Show more" running during a reload could leave gaps in the list | Fixed: answers from before a reload are ignored, and the button is off while approving |
+
+# Review record: budgets (PR #11)
+
+One round, one fresh reviewer (correctness plus a harm check on the migration and the submit and approve paths), on commit 3369c43. Fixes land in the commit that adds this section.
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Finance approving a claim over one budget also cleared it for another budget that filled up later | Fixed: each step records which budgets were signed off, and only those count; test covers it |
+| 2 | should-fix | A clash reported by the usage query was not retried and would show as an error | Fixed: the retry now recognises it; test covers it |
+| 3 | should-fix | A budget whose owner had left could not be edited without changing the owner | Fixed; test covers it |
+| 4 | should-fix | Alerts skipped the department head when the named owner had left | Fixed: they go to the next active person who answers for the budget; test covers it |
+| 5 | should-fix | The guide said nothing changes before the first budget, but submitting now saves the filer's department | Fixed: the guide says so |
+| 6 | nit | `null` for the control or thresholds gave a server error | Fixed; test covers it |
+| 7 | nit | Budget owners, heads and project managers who are only employees had no link to the page | Fixed; test covers it |
+| 8 | nit | The page could show one percent less than the alert | Fixed |

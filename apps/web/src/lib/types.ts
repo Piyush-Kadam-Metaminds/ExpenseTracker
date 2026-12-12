@@ -15,6 +15,8 @@ export interface Me {
   tenant: { id: string; name: string; baseCurrency: string; timezone: string };
   /** Whether the Approvals page is of use: by role, by covering someone, or by a claim waiting on them. */
   approves: boolean;
+  /** Whether the Budgets page is of use: by role, or because they answer for a budget. */
+  seesBudgets: boolean;
 }
 
 export interface Company { id: string; name: string; approvalSlaHours: number }
@@ -64,6 +66,35 @@ export interface ApprovalRule {
   department: Ref | null;
   project: { id: string; code: string; name: string } | null;
   steps: { position: number; kind: ApprovalStepKind; user: Ref | null }[];
+}
+
+export type BudgetPeriod = 'MONTH' | 'QUARTER' | 'YEAR';
+export type BudgetControl = 'WARN' | 'EXTRA_APPROVAL' | 'BLOCK';
+
+export interface Budget {
+  id: string;
+  name: string;
+  period: BudgetPeriod;
+  startDate: string;
+  endDate: string;
+  allocated: string;
+  awaiting: string;
+  committed: string;
+  spent: string;
+  remaining: string;
+  control: BudgetControl;
+  thresholds: number[];
+  owner: Ref | null;
+}
+
+/** What approving a waiting claim would do to a budget it counts towards. */
+export interface BudgetImpact {
+  id: string;
+  name: string;
+  control: BudgetControl;
+  allocated: string;
+  used: string;
+  remainingAfter: string;
 }
 
 export interface ExpenseListItem {
@@ -118,6 +149,8 @@ export interface Expense {
   /** Who can decide it today because the approver is away. */
   coveredBy: (Ref & { until: string }) | null;
   approvalSteps: ApprovalStep[];
+  /** Empty unless the claim is waiting and the reader may decide it or sees every budget. */
+  budgets: BudgetImpact[];
   receipts: Receipt[];
   events: ExpenseEvent[];
   permissions: { canEdit: boolean; canDecide: boolean; canSchedule: boolean; canPay: boolean };

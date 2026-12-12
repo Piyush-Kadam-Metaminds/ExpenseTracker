@@ -2,6 +2,9 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpExcepti
 import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { buildChain } from '../approvals/approval-routing';
 import { activeFinanceIds, chainCanFinish, CoverageStep } from '../approvals/finance-coverage';
+import { addBudgetStep, assertNotBlocked, budgetStep, needsFinance, nobodyInFinance } from '../budgets/budget-control';
+import { BudgetRow, budgetNames, budgetsOver } from '../budgets/budget-usage';
+import { BudgetsService } from '../budgets/budgets.service';
 import { AuthUser } from '../common/auth-user';
 import { isRealDate, toDateString, todayIn } from '../common/dates';
 import { FILERS } from '../common/roles';
@@ -83,6 +86,7 @@ export class ExpensesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly budgets: BudgetsService,
   ) {}
 
   async list(actor: AuthUser, q: ListExpensesQuery) {
@@ -150,19 +154,22 @@ export class ExpensesService {
       decidedById: s.decidedBy?.id ?? null,
       escalatedFrom: s.escalatedFrom,
     }));
+    const canDecide =
+      expense.status === ExpenseStatus.SUBMITTED &&
+      expense.userId !== actor.id &&
+      (this.isCurrentApprover(actor, expense)
+        ? !hasOtherStep(actor.id, steps)
+        : covered.some((d) => d.id === expense.approverId) && !cannotCover(actor.id, steps));
     return {
       ...expense,
       expenseDate: toDateString(expense.expenseDate),
       coveredBy: await this.coveredBy(expense, steps),
+      // Only for a waiting claim, and only to people deciding it or who see every budget anyway.
+      budgets: expense.status === ExpenseStatus.SUBMITTED && (canDecide || this.isOrgWide(actor)) ? await this.budgets.impact(expense) : [],
       permissions: {
         canEdit:
           expense.userId === actor.id && EDITABLE.includes(expense.status) && actor.roles.some((r) => FILERS.includes(r)),
-        canDecide:
-          expense.status === ExpenseStatus.SUBMITTED &&
-          expense.userId !== actor.id &&
-          (this.isCurrentApprover(actor, expense)
-            ? !hasOtherStep(actor.id, steps)
-            : covered.some((d) => d.id === expense.approverId) && !cannotCover(actor.id, steps)),
+        canDecide,
         canSchedule: this.canPay(actor, expense) && expense.status === ExpenseStatus.APPROVED,
         canPay:
           this.canPay(actor, expense) &&
@@ -264,7 +271,7 @@ export class ExpensesService {
     await serializable(this.prisma, async (tx) => {
       const expense = await tx.expense.findFirst({
         where: { id, tenantId: actor.tenantId, userId: actor.id },
-        include: { category: true, _count: { select: { receipts: true } } },
+        include: { category: true, user: { select: { departmentId: true } }, _count: { select: { receipts: true } } },
       });
       if (!expense) throw new NotFoundException('Expense not found');
       if (!EDITABLE.includes(expense.status)) {
@@ -276,7 +283,12 @@ export class ExpensesService {
           `A receipt is required for ${category.name} expenses above ${category.receiptRequiredAbove.toFixed(2)}`,
         );
       }
-      const chain = await buildChain(tx, expense);
+      // Fixed here, so a claim cannot leave its department's budget by clearing the department.
+      const departmentId = expense.departmentId ?? expense.user.departmentId;
+      const over = await budgetsOver(tx, { ...expense, departmentId });
+      assertNotBlocked(over);
+      const chain = await buildChain(tx, { ...expense, departmentId });
+      await addBudgetStep(tx, expense, chain, over);
       const now = new Date();
       // A resubmitted claim gets a fresh chain; earlier rounds stay in the history.
       await tx.expenseApproval.deleteMany({ where: { expenseId: id, tenantId: actor.tenantId } });
@@ -292,6 +304,7 @@ export class ExpensesService {
         where: { id },
         data: {
           status: ExpenseStatus.SUBMITTED,
+          departmentId,
           approverId: chain.first.approverId,
           awaitingRole: chain.first.awaitingRole,
           currentStep: chain.first.position,
@@ -305,7 +318,9 @@ export class ExpensesService {
             .map((step) => step.label)
             .join(' → ')}`
         : undefined;
-      await this.log(tx, actor, id, ExpenseAction.SUBMITTED, expense.status, ExpenseStatus.SUBMITTED, routed);
+      const overBudget = over.length > 0 ? `Over the ${budgetNames(over)} budget` : undefined;
+      const notes = [routed, overBudget].filter(Boolean).join('\n') || undefined;
+      await this.log(tx, actor, id, ExpenseAction.SUBMITTED, expense.status, ExpenseStatus.SUBMITTED, notes);
     });
     await this.notifications.expenseChanged(actor, id, ExpenseAction.SUBMITTED);
     return this.get(actor, id);
@@ -433,6 +448,7 @@ export class ExpensesService {
       throw new ConflictException('This expense was changed and submitted again since you loaded the list. Open it to review it.');
     }
     const at = expense.currentStep;
+    let finished = false;
 
     // Serializable, so a deactivation moving the next step cannot interleave with this decision.
     await serializable(this.prisma, async (tx) => {
@@ -450,7 +466,26 @@ export class ExpensesService {
         throw new ForbiddenException('You approve another step of this claim, so someone else must decide this one');
       }
       const onBehalfOf = ownStep ? undefined : await this.assertCanCover(tx, actor, expense, steps, to);
-      const next = to === ExpenseStatus.APPROVED ? steps.find((step) => step.position > at && step.status === ApprovalStepStatus.WAITING) : undefined;
+      let next = to === ExpenseStatus.APPROVED ? steps.find((step) => step.position > at && step.status === ApprovalStepStatus.WAITING) : undefined;
+      const inFinance = me.roles.includes(Role.FINANCE);
+      const over = to === ExpenseStatus.APPROVED && (!next || inFinance) ? await budgetsOver(tx, expense) : [];
+      const extra = needsFinance(over);
+      // Finance approving a claim that is over budget is the extra approval such a budget asks for.
+      const signedOff = inFinance ? extra.map((b) => b.id) : [];
+      let sentToFinance = false;
+      if (signedOff.length > 0 && seenSubmittedAt) {
+        throw new ConflictException(`This claim goes over the ${budgetNames(extra)} budget. Open it to approve it.`);
+      }
+      if (to === ExpenseStatus.APPROVED && !next) {
+        assertNotBlocked(over);
+        // Approving one budget's overrun says nothing about another that filled up since.
+        const cleared = new Set([...signedOff, ...steps.filter((step) => step.status === ApprovalStepStatus.APPROVED).flatMap((step) => step.overBudgetIds)]);
+        const open = extra.filter((b) => !cleared.has(b.id));
+        if (open.length > 0) {
+          next = await this.addFinanceStep(tx, actor, expense, steps, current.id, open);
+          sentToFinance = true;
+        }
+      }
       const finalStatus = next ? ExpenseStatus.SUBMITTED : to;
 
       const res = await tx.expense.updateMany({
@@ -478,7 +513,7 @@ export class ExpensesService {
             : ApprovalStepStatus.SENT_BACK;
       await tx.expenseApproval.update({
         where: { id: current.id },
-        data: { status: stepStatus, decidedById: actor.id, decidedAt: new Date(), note: comment ?? null },
+        data: { status: stepStatus, decidedById: actor.id, decidedAt: new Date(), note: comment ?? null, overBudgetIds: signedOff },
       });
       if (next) await tx.expenseApproval.update({ where: { id: next.id }, data: { status: ApprovalStepStatus.PENDING, pendingSince: new Date() } });
 
@@ -490,10 +525,32 @@ export class ExpensesService {
       ]
         .filter(Boolean)
         .join(', ');
-      const text = [where, comment].filter(Boolean).join(': ') || undefined;
+      const budgetNote = over.length > 0 && `Over the ${budgetNames(over)} budget${sentToFinance ? ', so finance must approve it too' : ''}`;
+      const text = [[where, comment].filter(Boolean).join(': '), budgetNote].filter(Boolean).join('\n') || undefined;
       await this.log(tx, actor, id, action, ExpenseStatus.SUBMITTED, finalStatus, text);
+      finished = finalStatus === ExpenseStatus.APPROVED;
     });
     await this.notifications.expenseChanged(actor, id, action, comment);
+    if (finished) await this.budgets.claimApproved(actor.tenantId, id);
+  }
+
+  /**
+   * Adds a finance step to a claim whose last approver is not in finance, when the budget filled
+   * up after it was submitted. Refused if nobody in finance could take it.
+   */
+  private async addFinanceStep(
+    tx: Tx,
+    actor: AuthUser,
+    expense: { id: string; userId: string },
+    steps: (CoverageStep & { id: string; position: number })[],
+    currentId: string,
+    over: BudgetRow[],
+  ) {
+    const step = { ...budgetStep(steps, over), status: ApprovalStepStatus.WAITING };
+    const after = steps.map((s) => (s.id === currentId ? { ...s, status: ApprovalStepStatus.APPROVED, decidedById: actor.id } : s));
+    const claim = { userId: expense.userId, steps: [...after, { ...step, decidedById: null }] };
+    if (!chainCanFinish(claim, await activeFinanceIds(tx, actor.tenantId))) throw nobodyInFinance(over);
+    return tx.expenseApproval.create({ data: { ...step, tenantId: actor.tenantId, expenseId: expense.id } });
   }
 
   /**

@@ -7,7 +7,7 @@ import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, Spinner, StatusBadge, Textarea } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { ACTION_LABEL, dateTime, day, money, PAYMENT_MODE_LABEL, STEP_STATUS_LABEL } from '@/lib/format';
-import type { ApprovalStep, Expense } from '@/lib/types';
+import type { ApprovalStep, BudgetControl, Expense } from '@/lib/types';
 
 function ExpenseDetail() {
   const { id } = useParams<{ id: string }>();
@@ -147,6 +147,7 @@ function ExpenseDetail() {
 
           <Receipts expense={expense} busy={busy} act={act} />
 
+          {expense.budgets.length > 0 && <BudgetEffect expense={expense} />}
           {p.canDecide && <ApproverActions expense={expense} busy={busy} act={act} />}
           {(p.canSchedule || p.canPay) && <FinanceActions expense={expense} busy={busy} act={act} />}
         </div>
@@ -270,6 +271,40 @@ function Receipts({ expense, busy, act }: { expense: Expense; busy: boolean; act
           />
         </label>
       )}
+    </Card>
+  );
+}
+
+const OVER_EFFECT: Record<BudgetControl, string> = {
+  WARN: 'This is a warning only.',
+  EXTRA_APPROVAL: 'Someone in finance must approve it.',
+  BLOCK: 'It cannot be approved until finance raises the budget.',
+};
+
+/** What approving this claim would leave in each budget it counts towards. */
+function BudgetEffect({ expense }: { expense: Expense }) {
+  return (
+    <Card className="p-6">
+      <h2 className="text-sm font-semibold text-slate-900">Effect on budgets</h2>
+      <ul className="mt-3 divide-y divide-slate-100">
+        {expense.budgets.map((b) => {
+          const after = Number(b.remainingAfter);
+          return (
+            <li key={b.id} className="py-2 text-sm">
+              <p className="font-medium text-slate-900">{b.name}</p>
+              <p className="text-slate-600">
+                {money(b.used, expense.currency)} of {money(b.allocated, expense.currency)} used. With this claim,{' '}
+                {after < 0 ? (
+                  <strong className="font-semibold text-red-700">over by {money(-after, expense.currency)}</strong>
+                ) : (
+                  `${money(after, expense.currency)} would be left`
+                )}
+                .{after < 0 && ` ${OVER_EFFECT[b.control]}`}
+              </p>
+            </li>
+          );
+        })}
+      </ul>
     </Card>
   );
 }

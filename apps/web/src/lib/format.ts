@@ -1,4 +1,4 @@
-import type { ExpenseStatus, PaymentMode } from './types';
+import type { BudgetControl, BudgetPeriod, ExpenseStatus, PaymentMode } from './types';
 
 export function money(amount: string | number, currency: string): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(Number(amount));
@@ -45,6 +45,18 @@ export const ACTION_LABEL: Record<string, string> = {
   SCHEDULED: 'Scheduled for payment',
   PAID: 'Paid',
   ESCALATED: 'Escalated',
+};
+
+export const BUDGET_CONTROL_LABEL: Record<BudgetControl, string> = {
+  WARN: 'Warn only',
+  EXTRA_APPROVAL: 'Finance must also approve',
+  BLOCK: 'Block the claim',
+};
+
+export const BUDGET_PERIOD_LABEL: Record<BudgetPeriod, string> = {
+  MONTH: 'Month',
+  QUARTER: 'Fiscal quarter',
+  YEAR: 'Fiscal year',
 };
 
 export const STEP_KIND_LABEL: Record<string, string> = {

@@ -17,6 +17,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Delegation | From the account page, an approver hands their approvals to a colleague between two dates; admins can do it for anyone. The delegate sees and decides claims waiting on that person by name, marked "for X", and the history says who they acted for. Cancelled or ended delegations give no access | APR-05 |
 | Bulk approval | Tick claims in the Approvals list and approve them together, with an optional shared comment. Each is checked, recorded and notified as if approved alone; the ones that could not be approved are listed with the reason | APR-04 (list only; no one-tap approval from email or push yet) |
 | Reminders and escalation | The approver is reminded halfway through the company's limit (48 hours by default, set on the Approval rules page). At the limit the claim moves to their manager, or further up, or to an admin, with the move in its history. Finance steps stay with finance and admins are told. With nobody to move it to, the approver and admins are chased once per limit | APR-06 |
+| Budgets | Finance and admins set budgets for any mix of department, project and category (or the whole company) by month, fiscal quarter or fiscal year. The Budgets page shows allocated, approved but not paid, paid, remaining and awaiting approval, added up live from the claims. Alerts go to the owner and finance at 75%, 90% and 100%, or percentages set per budget. Each budget warns, asks finance to approve too, or blocks; this is checked at submit and again at the last approval. Approvers see a claim's effect on its budgets before deciding | BUD-01, BUD-02, BUD-03, BUD-04 |
 | Reimbursement | Finance schedules and marks claims paid with a reference; finance cannot pay their own claim | REI-01, REI-02 (per claim, no batches yet) |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
@@ -117,6 +118,16 @@ DROP TABLE "EscalationHistoryBackup";
 UPDATE "ExpenseApproval" SET "pendingSince" = now() AT TIME ZONE 'UTC', "remindedAt" = NULL, "overdueAt" = NULL WHERE "status" = 'PENDING';
 ```
 
+### Deploying and rolling back budgets
+
+Run `prisma migrate deploy` before switching to the new API. No limit applies until someone creates a budget. One thing does change at once: submitting a claim that has no department saves its filer's department on it, so a later transfer no longer changes how that claim is routed if it is sent back. Building the new index briefly blocks changes to claims. Claims without a department that were submitted before this version count towards company, project and category budgets, but not their filer's department budget.
+
+An older API ignores budgets, so going back turns their limits off. Finance steps already added to claims stay and work as ordinary finance steps. The older API fails to list notifications of a type it does not know, so first run this as the owner (with `SET app.system = 'on';` if the owner is not a superuser):
+
+```sql
+DELETE FROM "Notification" WHERE "type" = 'BUDGET_ALERT';
+```
+
 ## Checks
 
 Run these before opening a pull request; CI runs the same.
@@ -175,12 +186,22 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | One limit per company, not per rule step | Covers the Must; the BRD's data model allows per-step limits later |
 | 2026-12-12 | Only approving works in bulk; sending back and rejecting stay one at a time | Each needs a comment that fits that claim |
 | 2026-12-12 | Bulk approval skips a claim resubmitted since the list was loaded | The approver would otherwise approve an amount they never saw |
+| 2026-12-12 | A claim counts towards every budget it matches, by its expense date | A late claim lands in the month the money was spent, and a department and a project can each watch their own total |
+| 2026-12-12 | Only approved and paid claims use up a budget; waiting ones are shown separately | The BRD defines committed as "approved, unpaid". The limit is checked again at the last approval, so waiting claims cannot slip past together |
+| 2026-12-12 | "Extra approval" means someone in finance approves the claim while it is over budget. A finance step is added when nobody in finance is on the path, or when the budget fills up after submission | Finance controls budgets in the BRD. A finance approval given while there was still room does not count, and approving one budget's overrun does not cover another's |
+| 2026-12-12 | If nobody in finance is free to give the extra approval, the claim is refused instead of skipping the step | Skipping would quietly turn the control off; finance can raise the budget |
+| 2026-12-12 | Going over an extra-approval budget cannot be approved by finance in bulk | The list does not show budgets, so the approver would not know |
+| 2026-12-12 | The filer is told which budget a claim goes over, but no amounts. Whoever is deciding a claim sees the amounts, even for a budget outside their department | Employees have no budget access in the BRD; an approver needs the figures to decide |
+| 2026-12-12 | Managers see budgets for their own department; owners, department heads and project managers see the ones they answer for | Matches "View own dept" in the BRD, extended to people who get the alerts |
+| 2026-12-12 | Each threshold alerts once. Raising the budget lets it alert again | Avoids an email for every claim near the limit |
+| 2026-12-12 | What a budget covers cannot be edited, only its amount, control, alerts and owner | Changing the scope would rewrite what past alerts meant; delete and create instead |
 
 ## Known gaps, in planned order
 
 1. One-tap approval from email and push notifications (rest of APR-04).
-2. Budgets (module 7), analytics (module 9), payment batches and bank files (REI-02, REI-03).
-3. Object storage with write-once retention for receipts.
-4. AI layer, starting with receipt extraction (AI-01).
-5. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
-6. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.
+2. Analytics (module 9), payment batches and bank files (REI-02, REI-03).
+3. Budget changes have no history yet, and there are no transfers between budgets (BUD-05), forecasts (BUD-06) or links to client billing (BUD-07).
+4. Object storage with write-once retention for receipts.
+5. AI layer, starting with receipt extraction (AI-01).
+6. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
+7. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.

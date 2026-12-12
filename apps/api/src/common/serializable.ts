@@ -16,10 +16,16 @@ export async function serializable<T>(prisma: PrismaService, fn: (tx: Prisma.Tra
     try {
       return await prisma.$transaction(fn, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (e) {
-      if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2034')) throw e;
+      if (!isClash(e)) throw e;
       if (attempt === ATTEMPTS) throw new ConflictException('Someone else changed this at the same moment. Please try again.');
       // A random, growing pause, so two that clashed do not clash again in step.
       await new Promise((resolve) => setTimeout(resolve, Math.random() * 20 * 2 ** attempt));
     }
   }
+}
+
+/** Prisma reports a clash as P2034, except from a raw query: there it is P2010 with Postgres's own code. */
+function isClash(e: unknown): boolean {
+  if (!(e instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  return e.code === 'P2034' || (e.code === 'P2010' && (e.meta?.code === '40001' || e.meta?.code === '40P01'));
 }

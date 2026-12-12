@@ -457,8 +457,9 @@ model ExpenseApproval {
   overdueAt     DateTime?
   // Everyone this step has been moved from, so it never goes back to them.
   escalatedFrom String[]           @db.Uuid
-  // Someone in finance approved this step while the claim was over a budget that asks for it.
-  overBudget    Boolean            @default(false)
+  // Budgets asking for finance approval that the claim was over when someone in finance approved
+  // this step. Each budget needs its own sign-off, so this is a list and not a flag.
+  overBudgetIds String[]           @db.Uuid
 
   @@unique([expenseId, position])
   @@index([tenantId, approverId, status])

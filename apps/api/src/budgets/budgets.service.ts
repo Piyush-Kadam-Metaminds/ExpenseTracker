@@ -4,7 +4,7 @@ import { AuthUser } from '../common/auth-user';
 import { fromDateString, isRealDate, toDateString, todayIn } from '../common/dates';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { BUDGET_INCLUDE, BudgetRow, budgetName, budgetsFor, ClaimForBudget, levelReached, periodBounds, Usage, usageOf, used } from './budget-usage';
+import { answersFor, BUDGET_INCLUDE, BudgetRow, budgetName, budgetsFor, ClaimForBudget, levelReached, periodBounds, Usage, usageOf, used } from './budget-usage';
 import { CreateBudgetDto, ListBudgetsQuery, UpdateBudgetDto } from './budgets.dto';
 
 /** Roles that see every budget. */
@@ -75,7 +75,8 @@ export class BudgetsService {
 
   async update(actor: AuthUser, id: string, dto: UpdateBudgetDto) {
     const budget = await this.find(actor.tenantId, id);
-    if (dto.ownerId) await this.assertRefs(actor.tenantId, { ownerId: dto.ownerId });
+    // Leaving the owner as they are is fine, even if they have since left.
+    if (dto.ownerId && dto.ownerId !== budget.ownerId) await this.assertRefs(actor.tenantId, { ownerId: dto.ownerId });
     await this.prisma.$transaction(async (tx) => {
       const updated = await tx.budget.update({
         where: { id: budget.id },
@@ -158,8 +159,9 @@ export class BudgetsService {
         this.prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { baseCurrency: true } }),
       ]);
       for (const { budget, usage, level } of due) {
-        const owner = budget.ownerId ?? budget.project?.managerId ?? budget.department?.headId;
-        const to = new Set([...(owner ? [owner] : []), ...finance.map((f) => f.id)]);
+        // Someone who has left cannot act on it, so it goes to the next person who answers for it.
+        const owner = [budget.owner, budget.project?.manager, budget.department?.head].find((p) => p?.status === UserStatus.ACTIVE);
+        const to = new Set([...(owner ? [owner.id] : []), ...finance.map((f) => f.id)]);
         if (exceptId) to.delete(exceptId);
         const money = (d: Prisma.Decimal) => `${tenant.baseCurrency} ${d.toFixed(2)}`;
         const left = budget.allocated.sub(used(usage));
@@ -194,7 +196,7 @@ export class BudgetsService {
    */
   private async visibleTo(actor: AuthUser): Promise<Prisma.BudgetWhereInput> {
     if (actor.roles.some((r) => ORG_WIDE.includes(r))) return {};
-    const mine: Prisma.BudgetWhereInput[] = [{ ownerId: actor.id }, { department: { headId: actor.id } }, { project: { managerId: actor.id } }];
+    const mine = answersFor(actor.id);
     if (actor.roles.includes(Role.MANAGER)) {
       const me = await this.prisma.user.findFirstOrThrow({ where: { id: actor.id, tenantId: actor.tenantId }, select: { departmentId: true } });
       if (me.departmentId) mine.push({ departmentId: me.departmentId });
@@ -233,6 +235,6 @@ function present(b: BudgetRow, usage: Usage) {
     remaining: b.allocated.sub(used(usage)),
     control: b.control satisfies BudgetControl,
     thresholds: b.thresholds,
-    owner: b.owner,
+    owner: b.owner && { id: b.owner.id, name: b.owner.name },
   };
 }

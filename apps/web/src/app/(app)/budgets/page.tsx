@@ -232,7 +232,9 @@ export default function BudgetsPage() {
 function BudgetRow({ budget: b, currency, busy, onEdit, onDelete }: { budget: Budget; currency: string; busy: boolean; onEdit?: () => void; onDelete?: () => void }) {
   const allocated = Number(b.allocated);
   const remaining = Number(b.remaining);
-  const percent = Math.floor(((Number(b.spent) + Number(b.committed)) / allocated) * 100);
+  // In whole paise, so exactly 29% never shows as 28%.
+  const paise = (amount: string) => Math.round(Number(amount) * 100);
+  const percent = Math.floor(((paise(b.spent) + paise(b.committed)) * 100) / paise(b.allocated));
   const near = percent >= Math.min(...b.thresholds);
   const figures: [string, string][] = [
     ['Allocated', b.allocated],

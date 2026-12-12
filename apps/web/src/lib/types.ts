@@ -15,6 +15,8 @@ export interface Me {
   tenant: { id: string; name: string; baseCurrency: string; timezone: string };
   /** Whether the Approvals page is of use: by role, by covering someone, or by a claim waiting on them. */
   approves: boolean;
+  /** Whether the Budgets page is of use: by role, or because they answer for a budget. */
+  seesBudgets: boolean;
 }
 
 export interface Company { id: string; name: string; approvalSlaHours: number }

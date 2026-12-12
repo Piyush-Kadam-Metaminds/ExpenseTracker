@@ -8,11 +8,11 @@ import { useUnreadCount } from '@/lib/notifications';
 import type { Role } from '@/lib/types';
 import { useSession } from './session';
 
-const NAV: { href: string; label: string; roles?: Role[]; approversOnly?: boolean }[] = [
+const NAV: { href: string; label: string; roles?: Role[]; only?: 'approves' | 'seesBudgets' }[] = [
   { href: '/expenses', label: 'My expenses' },
-  { href: '/approvals', label: 'Approvals', approversOnly: true },
+  { href: '/approvals', label: 'Approvals', only: 'approves' },
   { href: '/finance', label: 'Payouts', roles: ['FINANCE', 'ADMIN', 'AUDITOR'] },
-  { href: '/budgets', label: 'Budgets', roles: ['MANAGER', 'FINANCE', 'ADMIN', 'AUDITOR'] },
+  { href: '/budgets', label: 'Budgets', only: 'seesBudgets' },
   { href: '/admin/people', label: 'People', roles: ['ADMIN', 'AUDITOR'] },
   { href: '/admin/organization', label: 'Organization', roles: ['ADMIN'] },
   { href: '/admin/approvals', label: 'Approval rules', roles: ['ADMIN', 'AUDITOR'] },
@@ -37,7 +37,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="hidden sm:inline">{me.tenant.name}</span>
           </Link>
           <nav className="flex flex-1 flex-wrap gap-1" aria-label="Main">
-            {NAV.filter((n) => (!n.roles || has(...n.roles)) && (!n.approversOnly || me.approves)).map((n) => {
+            {NAV.filter((n) => (!n.roles || has(...n.roles)) && (!n.only || me[n.only])).map((n) => {
               // An open expense can belong to someone else, so only the list and New expense light up My expenses.
               const active =
                 pathname === n.href ||

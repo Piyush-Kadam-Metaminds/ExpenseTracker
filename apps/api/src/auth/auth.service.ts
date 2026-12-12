@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
+import { answersFor } from '../budgets/budget-usage';
 import { AuthUser, JwtPayload } from '../common/auth-user';
 import {
   assertPasswordPolicy,
@@ -190,7 +191,14 @@ export class AuthService {
         tenant: { select: { id: true, name: true, baseCurrency: true, timezone: true } },
       },
     });
-    return { ...user, approves: await this.approves({ ...user, tenantId }) };
+    const actor = { ...user, tenantId };
+    return { ...user, approves: await this.approves(actor), seesBudgets: await this.seesBudgets(actor) };
+  }
+
+  /** Whether the Budgets page is of use to this person: by role, or because they answer for a budget. */
+  private async seesBudgets(user: AuthUser): Promise<boolean> {
+    if (user.roles.some((r) => r !== Role.EMPLOYEE)) return true;
+    return (await this.prisma.budget.count({ where: { tenantId: user.tenantId, OR: answersFor(user.id) } })) > 0;
   }
 
   /** Whether the Approvals page is of use to this person: by role, by covering someone, or by a claim waiting on them. */

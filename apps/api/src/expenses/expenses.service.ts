@@ -471,15 +471,18 @@ export class ExpensesService {
       const over = to === ExpenseStatus.APPROVED && (!next || inFinance) ? await budgetsOver(tx, expense) : [];
       const extra = needsFinance(over);
       // Finance approving a claim that is over budget is the extra approval such a budget asks for.
-      const overBudget = inFinance && extra.length > 0;
+      const signedOff = inFinance ? extra.map((b) => b.id) : [];
       let sentToFinance = false;
-      if (overBudget && seenSubmittedAt) {
+      if (signedOff.length > 0 && seenSubmittedAt) {
         throw new ConflictException(`This claim goes over the ${budgetNames(extra)} budget. Open it to approve it.`);
       }
       if (to === ExpenseStatus.APPROVED && !next) {
         assertNotBlocked(over);
-        if (extra.length > 0 && !overBudget && !steps.some((step) => step.status === ApprovalStepStatus.APPROVED && step.overBudget)) {
-          next = await this.addFinanceStep(tx, actor, expense, steps, current.id, extra);
+        // Approving one budget's overrun says nothing about another that filled up since.
+        const cleared = new Set([...signedOff, ...steps.filter((step) => step.status === ApprovalStepStatus.APPROVED).flatMap((step) => step.overBudgetIds)]);
+        const open = extra.filter((b) => !cleared.has(b.id));
+        if (open.length > 0) {
+          next = await this.addFinanceStep(tx, actor, expense, steps, current.id, open);
           sentToFinance = true;
         }
       }
@@ -510,7 +513,7 @@ export class ExpensesService {
             : ApprovalStepStatus.SENT_BACK;
       await tx.expenseApproval.update({
         where: { id: current.id },
-        data: { status: stepStatus, decidedById: actor.id, decidedAt: new Date(), note: comment ?? null, overBudget },
+        data: { status: stepStatus, decidedById: actor.id, decidedAt: new Date(), note: comment ?? null, overBudgetIds: signedOff },
       });
       if (next) await tx.expenseApproval.update({ where: { id: next.id }, data: { status: ApprovalStepStatus.PENDING, pendingSince: new Date() } });
 

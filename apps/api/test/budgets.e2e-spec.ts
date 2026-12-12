@@ -1,7 +1,10 @@
 import { INestApplication } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
-import { periodBounds } from '../src/budgets/budget-usage';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { periodBounds, usageOf } from '../src/budgets/budget-usage';
 import { toDateString } from '../src/common/dates';
+import { serializable } from '../src/common/serializable';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { asTenant } from '../src/prisma/tenant-context';
 import { categoryId, createApp, invite, registerCompany, Session, today } from './helpers';
 
 interface Claim {
@@ -92,7 +95,7 @@ describe('Budgets', () => {
       await budget({ departmentId: null });
       await admin.agent.post('/budgets').send({ period: 'MONTH', date: today(), allocated: 5 }).expect(409);
       await budget({ departmentId: null, period: 'YEAR' });
-      for (const bad of [{ allocated: 0 }, { date: '2026-02-30' }, { thresholds: [] }, { thresholds: [0] }, { control: null, thresholds: ['x'] }, { projectId: eng }, { ownerId: eng }]) {
+      for (const bad of [{ allocated: 0 }, { date: '2026-02-30' }, { thresholds: [] }, { thresholds: [0] }, { control: null }, { thresholds: null }, { thresholds: ['x'] }, { projectId: eng }, { ownerId: eng }]) {
         await admin.agent.post('/budgets').send({ departmentId: ops, period: 'MONTH', date: today(), allocated: 5, ...bad }).expect(400);
       }
     });
@@ -115,8 +118,11 @@ describe('Budgets', () => {
       expect(await names(fin)).toEqual(['Engineering', 'Operations', 'WEB']);
       expect(await names(lead)).toEqual(['Engineering']); // a manager in Engineering
       expect(await names(dev)).toEqual([]);
+      const linked = async () => (await dev.agent.get('/auth/me').expect(200)).body.seesBudgets as boolean;
+      expect(await linked()).toBe(false);
       await admin.agent.patch(`/projects/${project}`).send({ managerId: dev.id }).expect(200);
       expect(await names(dev)).toEqual(['WEB']);
+      expect(await linked()).toBe(true);
       await admin.agent.patch(`/projects/${project}`).send({ managerId: null }).expect(200);
     });
   });
@@ -192,6 +198,36 @@ describe('Budgets', () => {
     });
   });
 
+  it('copes with an owner who has left', async () => {
+    const gone = await invite(app, admin, { name: 'Gone', managerId: admin.id });
+    await admin.agent.patch(`/departments/${eng}`).send({ headId: boss.id }).expect(200);
+    const b = await budget({ ownerId: gone.id });
+    await admin.agent.post(`/users/${gone.id}/deactivate`).expect(200);
+    await approved(320);
+    expect(await alerts(boss)).toHaveLength(1); // the department head, instead
+    await admin.agent.patch(`/budgets/${b.id}`).send({ allocated: 500, ownerId: gone.id }).expect(200);
+    await budget({ departmentId: ops });
+    await admin.agent.post('/budgets').send({ period: 'MONTH', date: today(), allocated: 5, ownerId: gone.id }).expect(400);
+    await admin.agent.patch(`/departments/${eng}`).send({ headId: null }).expect(200);
+  });
+
+  it('retries when a usage query loses a clash', async () => {
+    const tenantId = (await prisma.user.findUniqueOrThrow({ where: { id: admin.id } })).tenantId;
+    const b = await budget();
+    const service = app.get(PrismaService);
+    let tries = 0;
+    const total = await asTenant(tenantId, () =>
+      serializable(service, async (tx) => {
+        tries++;
+        if (tries === 1) {
+          throw new Prisma.PrismaClientKnownRequestError('could not serialize access', { code: 'P2010', clientVersion: '', meta: { code: '40001' } });
+        }
+        return (await usageOf(tx, tenantId, [b.id])).get(b.id)!.spent.toString();
+      }),
+    );
+    expect([tries, total]).toEqual([2, '0']);
+  });
+
   describe('warn only', () => {
     it('lets the claim through and says so in its history', async () => {
       await budget();
@@ -264,6 +300,20 @@ describe('Budgets', () => {
       await approved(300);
       expect((await approve(lead, c.id).expect(200)).body.status).toBe('SUBMITTED');
       await approve(fin, c.id).expect(403); // a different person in finance
+      expect((await approve(admin, c.id).expect(200)).body.status).toBe('APPROVED');
+    });
+
+    it("does not count finance's approval of one budget towards another that filled up later", async () => {
+      await admin.agent.post('/approval-rules').send({ name: 'F', priority: 1, categoryId: software, steps: [{ kind: 'FINANCE' }, { kind: 'REPORTING_MANAGER' }] }).expect(201);
+      await budget({ control: 'EXTRA_APPROVAL' });
+      await budget({ departmentId: null, categoryId: software, allocated: 100, control: 'EXTRA_APPROVAL' });
+      const c = await submitted(dev, 300, { categoryId: software });
+      await approve(fin, c.id).expect(200); // over the category budget only
+      await approved(350); // now Engineering has no room either
+      expect((await approve(lead, c.id).expect(200)).body.status).toBe('SUBMITTED');
+      const added = (await prisma.expenseApproval.findFirstOrThrow({ where: { expenseId: c.id, status: 'PENDING' } })).note;
+      expect(added).toMatch(/Engineering/);
+      expect(added).not.toMatch(/ and /);
       expect((await approve(admin, c.id).expect(200)).body.status).toBe('APPROVED');
     });
 

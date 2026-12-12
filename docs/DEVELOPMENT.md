@@ -120,7 +120,7 @@ UPDATE "ExpenseApproval" SET "pendingSince" = now() AT TIME ZONE 'UTC', "reminde
 
 ### Deploying and rolling back budgets
 
-Run `prisma migrate deploy` before switching to the new API. Nothing changes for claims until someone creates a budget. Claims without a department that were submitted before this version count towards company, project and category budgets, but not their filer's department budget.
+Run `prisma migrate deploy` before switching to the new API. No limit applies until someone creates a budget. One thing does change at once: submitting a claim that has no department saves its filer's department on it, so a later transfer no longer changes how that claim is routed if it is sent back. Building the new index briefly blocks changes to claims. Claims without a department that were submitted before this version count towards company, project and category budgets, but not their filer's department budget.
 
 An older API ignores budgets, so going back turns their limits off. Finance steps already added to claims stay and work as ordinary finance steps. The older API fails to list notifications of a type it does not know, so first run this as the owner (with `SET app.system = 'on';` if the owner is not a superuser):
 
@@ -188,7 +188,7 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Bulk approval skips a claim resubmitted since the list was loaded | The approver would otherwise approve an amount they never saw |
 | 2026-12-12 | A claim counts towards every budget it matches, by its expense date | A late claim lands in the month the money was spent, and a department and a project can each watch their own total |
 | 2026-12-12 | Only approved and paid claims use up a budget; waiting ones are shown separately | The BRD defines committed as "approved, unpaid". The limit is checked again at the last approval, so waiting claims cannot slip past together |
-| 2026-12-12 | "Extra approval" means someone in finance approves the claim while it is over budget. A finance step is added when nobody in finance is on the path, or when the budget fills up after submission | Finance controls budgets in the BRD. A finance approval given while there was still room does not count |
+| 2026-12-12 | "Extra approval" means someone in finance approves the claim while it is over budget. A finance step is added when nobody in finance is on the path, or when the budget fills up after submission | Finance controls budgets in the BRD. A finance approval given while there was still room does not count, and approving one budget's overrun does not cover another's |
 | 2026-12-12 | If nobody in finance is free to give the extra approval, the claim is refused instead of skipping the step | Skipping would quietly turn the control off; finance can raise the budget |
 | 2026-12-12 | Going over an extra-approval budget cannot be approved by finance in bulk | The list does not show budgets, so the approver would not know |
 | 2026-12-12 | The filer is told which budget a claim goes over, but no amounts. Whoever is deciding a claim sees the amounts, even for a budget outside their department | Employees have no budget access in the BRD; an approver needs the figures to decide |

@@ -4,12 +4,19 @@ import { fromDateString, toDateString } from '../common/dates';
 type Tx = Prisma.TransactionClient;
 
 export const BUDGET_INCLUDE = {
-  department: { select: { id: true, name: true, headId: true } },
-  project: { select: { id: true, code: true, name: true, managerId: true } },
+  department: { select: { id: true, name: true, head: { select: { id: true, status: true } } } },
+  project: { select: { id: true, code: true, name: true, manager: { select: { id: true, status: true } } } },
   category: { select: { id: true, name: true } },
-  owner: { select: { id: true, name: true } },
+  owner: { select: { id: true, name: true, status: true } },
 } satisfies Prisma.BudgetInclude;
 export type BudgetRow = Prisma.BudgetGetPayload<{ include: typeof BUDGET_INCLUDE }>;
+
+/** Budgets this person answers for, whatever their role. */
+export const answersFor = (userId: string): Prisma.BudgetWhereInput[] => [
+  { ownerId: userId },
+  { department: { headId: userId } },
+  { project: { managerId: userId } },
+];
 
 export interface Usage {
   /** Submitted, not yet decided. Shown for information; it does not use up the budget. */

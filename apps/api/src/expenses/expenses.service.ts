@@ -8,7 +8,7 @@ import { BudgetsService } from '../budgets/budgets.service';
 import { AuthUser } from '../common/auth-user';
 import { isRealDate, toDateString, todayIn } from '../common/dates';
 import { FILERS } from '../common/roles';
-import { serializable } from '../common/serializable';
+import { QueueTimeout, serializable } from '../common/serializable';
 import { cannotCover, delegatorsCoveredBy, hasOtherStep, inForceToday, StepParty } from '../delegations/active-delegations';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -81,6 +81,9 @@ const DETAIL_INCLUDE = {
 } satisfies Prisma.ExpenseInclude;
 
 type Tx = Prisma.TransactionClient;
+
+/** With one wait for a turn on top, this stays under the 30 seconds the web app's proxy allows. */
+const BULK_MAX_MS = 18_000;
 
 @Injectable()
 export class ExpensesService {
@@ -282,9 +285,10 @@ export class ExpensesService {
     await serializable(this.prisma, async (tx) => {
       const expense = await tx.expense.findFirst({
         where: { id, tenantId: actor.tenantId, userId: actor.id },
-        include: { category: true, user: { select: { departmentId: true } }, _count: { select: { receipts: true } } },
+        include: { category: true, user: { select: { departmentId: true, status: true } }, _count: { select: { receipts: true } } },
       });
       if (!expense) throw new NotFoundException('Expense not found');
+      if (expense.user.status !== UserStatus.ACTIVE) throw new ForbiddenException('Your account is no longer active');
       if (!EDITABLE.includes(expense.status)) {
         throw new ConflictException('This expense is locked because it has been submitted');
       }
@@ -344,16 +348,26 @@ export class ExpensesService {
 
   /**
    * Approves several claims, one after another, each with the same checks, history and
-   * notifications as approving it alone. One that cannot be approved does not stop the rest.
+   * notifications as approving it alone. One that cannot be approved does not stop the rest, but
+   * the rest are left alone once time runs out, so the caller gets an answer before the web app
+   * gives up on the request.
    */
   async bulkApprove(actor: AuthUser, dto: BulkApproveDto) {
     const approved: string[] = [];
     const failed: { id: string; reason: string }[] = [];
+    const stopAt = Date.now() + BULK_MAX_MS;
+    let stopped = false;
     for (const item of dto.items) {
+      if (stopped || Date.now() > stopAt) {
+        failed.push({ id: item.id, reason: 'Not tried, because the others took too long. Please try again.' });
+        continue;
+      }
       try {
         await this.decide(actor, item.id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, dto.comment, { submittedAt: new Date(item.submittedAt) });
         approved.push(item.id);
       } catch (e) {
+        // The others would wait as long.
+        stopped = e instanceof QueueTimeout;
         if (!(e instanceof HttpException)) this.logger.error(`Bulk approval of expense ${item.id} failed: ${String(e)}`);
         failed.push({ id: item.id, reason: e instanceof HttpException ? e.message : 'Something went wrong. Please try again.' });
       }

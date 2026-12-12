@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
-import { serializable } from '../src/common/serializable';
+import { QueueTimeout, serializable } from '../src/common/serializable';
+import { ExpensesService } from '../src/expenses/expenses.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { asTenant } from '../src/prisma/tenant-context';
 import { categoryId, createApp, invite, registerCompany, Session, today } from './helpers';
@@ -84,27 +85,140 @@ describe('People acting at the same moment', () => {
     expect(await behind).toBe(0);
   });
 
-  it('gives up waiting after a while, and then never runs', async () => {
+  it('lets the next ones go ahead when one is stuck, and gives up on a turn that never comes', async () => {
     const tenantId = await tenantOf(await registerCompany(app, 'Stuck Co'));
     const started: string[] = [];
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
-    const stuck = { $transaction: () => held.then(() => 'late') } as unknown as PrismaService;
+    const stub = (label: string, result: Promise<unknown>) =>
+      asTenant(tenantId, () =>
+        serializable({ $transaction: () => (started.push(label), result) } as unknown as PrismaService, () => Promise.resolve()),
+      );
+    const stuck: Promise<unknown>[] = [];
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
-    let late: Promise<unknown>;
     try {
-      late = asTenant(tenantId, () => serializable(stuck, () => Promise.resolve()));
-      const refused = expect(clashing(tenantId, started, 'TOO_LATE')).rejects.toThrow(/Please try again/);
-      await jest.advanceTimersByTimeAsync(10_001);
-      await refused;
+      stuck.push(stub('S0', held.then(() => 'late')));
+      const next = stub('NEXT', Promise.resolve('next'));
+      await jest.advanceTimersByTimeAsync(1_900);
+      expect(started).toEqual(['S0']);
+      await jest.advanceTimersByTimeAsync(200);
+      expect(await next).toBe('next');
+
+      // Two seconds each: these five fill the ten seconds that anyone waits.
+      for (let i = 1; i <= 5; i++) stuck.push(stub(`S${i}`, held));
+      const refused = [1, 2].map((i) => expect(stub(`NEVER${i}`, Promise.resolve())).rejects.toThrow(QueueTimeout));
+      await jest.advanceTimersByTimeAsync(20_000);
+      await Promise.all(refused);
     } finally {
       jest.useRealTimers();
     }
     release();
-    // The one that had started still gives its answer.
-    expect(await late).toBe('late');
-    await clashing(tenantId, started, 'NEXT');
-    expect(started).toEqual(['NEXT']);
+    // One that had started still gives its answer, however long it took.
+    expect((await Promise.all(stuck))[0]).toBe('late');
+    expect(started).toEqual(['S0', 'NEXT', 'S1', 'S2', 'S3', 'S4', 'S5']);
+    await clashing(tenantId, started, 'AFTER');
+    expect(started.at(-1)).toBe('AFTER');
+  });
+
+  it('refuses a call inside another at once', async () => {
+    const tenantId = await tenantOf(admin);
+    const nested = asTenant(tenantId, () => serializable(app.get(PrismaService), () => serializable(app.get(PrismaService), () => Promise.resolve())));
+    await expect(nested).rejects.toThrow(/inside another/);
+  });
+
+  it('a lock on one claim does not stop approvals of others', async () => {
+    const [x, y] = teams;
+    const ids = [await draft(x.staff), await draft(y.staff)];
+    await x.staff.agent.post(`/expenses/${ids[0]}/submit`).expect(200);
+    await y.staff.agent.post(`/expenses/${ids[1]}/submit`).expect(200);
+    const took: number[] = [];
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "Expense" WHERE "id" = ${ids[0]}::uuid FOR UPDATE`;
+        const locked = x.lead.agent.post(`/expenses/${ids[0]}/approve`).send({}).then(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const from = Date.now();
+        await y.lead.agent.post(`/expenses/${ids[1]}/approve`).send({}).expect(200);
+        took.push(Date.now() - from);
+        void locked;
+      },
+      { timeout: 15_000 },
+    );
+    expect(took[0]).toBeLessThan(6_000);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }, 30_000);
+
+  describe('what changed while waiting', () => {
+    /** Keeps the company's queue busy while `send` runs, then lets it go. */
+    async function whileBusy<T>(tenantId: string, send: () => Promise<T>): Promise<T> {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const busy = asTenant(tenantId, () => serializable(app.get(PrismaService), () => held));
+      const result = send();
+      await pause(600);
+      release();
+      await busy;
+      return result;
+    }
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const later = async (ms: number, send: () => PromiseLike<{ status: number }>) => {
+      await pause(ms);
+      return (await send()).status;
+    };
+
+    it('two admins cannot deactivate or demote each other', async () => {
+      for (const body of [undefined, { roles: ['EMPLOYEE'] }]) {
+        const a = await registerCompany(app, 'Duel Co');
+        const b = await invite(app, a, { name: 'Second', roles: ['ADMIN'], managerId: a.id });
+        const tenantId = await tenantOf(a);
+        const remove = (by: Session, id: string) => (body ? by.agent.patch(`/users/${id}`).send(body) : by.agent.post(`/users/${id}/deactivate`));
+        const statuses = await whileBusy(tenantId, () => Promise.all([later(0, () => remove(a, b.id)), later(200, () => remove(b, a.id))]));
+        expect(statuses.map((s) => s < 300)).toEqual([true, false]);
+        expect(await prisma.user.count({ where: { tenantId, status: 'ACTIVE', roles: { has: 'ADMIN' } } })).toBe(1);
+      }
+    });
+
+    it('waiting claims go to the manager the person has by then', async () => {
+      const boss = await registerCompany(app, 'Move Co');
+      const [m1, m2] = [await invite(app, boss, { name: 'M1', managerId: boss.id }), await invite(app, boss, { name: 'M2', managerId: boss.id })];
+      const lead = await invite(app, boss, { name: 'Lead', managerId: m1.id });
+      const staff = await invite(app, boss, { name: 'Staff', managerId: lead.id });
+      const cat = await categoryId(boss, 'FOOD_TRANSPORT');
+      const id = (await staff.agent.post('/expenses').send({ expenseDate: today(), merchant: 'Cafe', amount: 10, categoryId: cat, paymentMode: 'CASH' }).expect(201)).body.id as string;
+      await staff.agent.post(`/expenses/${id}/submit`).expect(200);
+      const statuses = await whileBusy(await tenantOf(boss), () =>
+        Promise.all([
+          later(0, () => boss.agent.patch(`/users/${lead.id}`).send({ managerId: m2.id })),
+          later(200, () => boss.agent.post(`/users/${lead.id}/deactivate`)),
+        ]),
+      );
+      expect(statuses.every((s) => s < 300)).toBe(true);
+      expect((await prisma.expense.findUniqueOrThrow({ where: { id } })).approverId).toBe(m2.id);
+    });
+  });
+
+  it('a bulk approval stops when its turn does not come or time runs out, and says which it left', async () => {
+    const actor = { id: admin.id, tenantId: await tenantOf(admin), roles: [], name: '', email: '' };
+    const service = app.get(ExpensesService);
+    const items = ['a', 'b', 'c'].map((id) => ({ id, submittedAt: new Date().toISOString() }));
+    const decide = jest.spyOn(service as unknown as { decide: () => Promise<void> }, 'decide');
+    const realNow = Date.now.bind(Date);
+    const clock = jest.spyOn(Date, 'now');
+    try {
+      decide.mockRejectedValueOnce(new QueueTimeout());
+      const first = await service.bulkApprove(actor, { items });
+      expect([first.approved, first.failed.map((f) => f.reason.split(',')[0])]).toEqual([[], [new QueueTimeout().message, 'Not tried', 'Not tried']]);
+      expect(decide).toHaveBeenCalledTimes(1);
+      decide.mockImplementationOnce(() => {
+        clock.mockImplementation(() => realNow() + 19_000);
+        return Promise.resolve();
+      });
+      const second = await service.bulkApprove(actor, { items });
+      expect([second.approved, second.failed.map((f) => f.id)]).toEqual([['a'], ['b', 'c']]);
+    } finally {
+      decide.mockRestore();
+      clock.mockRestore();
+    }
   });
 
   it('still works when two API instances serve one company', async () => {

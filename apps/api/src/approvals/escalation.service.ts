@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
+import { Job } from '../common/job';
 import { FILERS } from '../common/roles';
 import { QueueTimeout, serializable } from '../common/serializable';
 import { APP_ENV, AppEnv } from '../config/env';
@@ -10,7 +11,6 @@ import { asSystem, asTenant } from '../prisma/tenant-context';
 import { activeFinanceIds, chainCanFinish, CoverageStep } from './finance-coverage';
 
 const HOUR = 3_600_000;
-const FIRST_CHECK_MS = 30_000;
 
 type Outcome = { kind: 'gone' } | { kind: 'overdue' } | { kind: 'moved'; from: { id: string; name: string }; to: { id: string; name: string } };
 
@@ -24,9 +24,7 @@ type Outcome = { kind: 'gone' } | { kind: 'overdue' } | { kind: 'moved'; from: {
 @Injectable()
 export class EscalationService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(EscalationService.name);
-  private timer?: NodeJS.Timeout;
-  private firstRun?: NodeJS.Timeout;
-  private running = false;
+  private readonly job = new Job('Approval check', () => this.runOnce());
 
   constructor(
     private readonly prisma: PrismaService,
@@ -35,29 +33,11 @@ export class EscalationService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    if (this.env.approvalCheckMinutes <= 0) return;
-    this.timer = setInterval(() => void this.tick(), this.env.approvalCheckMinutes * 60_000);
-    this.timer.unref();
-    // Soon after starting too, so frequent restarts cannot keep it from ever running.
-    this.firstRun = setTimeout(() => void this.tick(), FIRST_CHECK_MS);
-    this.firstRun.unref();
+    this.job.start(this.env.approvalCheckMinutes);
   }
 
   onModuleDestroy() {
-    clearInterval(this.timer);
-    clearTimeout(this.firstRun);
-  }
-
-  private async tick() {
-    if (this.running) return;
-    this.running = true;
-    try {
-      await this.runOnce();
-    } catch (e) {
-      this.logger.error(`Approval check failed: ${String(e)}`);
-    } finally {
-      this.running = false;
-    }
+    this.job.stop();
   }
 
   /** Checks every company once. `now` is a parameter so tests can move time forward. */

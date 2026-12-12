@@ -18,6 +18,8 @@ export interface AppEnv {
   push?: PushEnv;
   /** How often to look for approvals that need a reminder or escalation; 0 turns it off. */
   approvalCheckMinutes: number;
+  /** How often to look for reports to email; 0 turns it off. */
+  reportCheckMinutes: number;
 }
 
 export interface PushEnv {
@@ -51,7 +53,8 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     smtpUrl: source.SMTP_URL,
     mailFrom: source.MAIL_FROM ?? 'IT Expense Tracker <no-reply@expense-tracker.local>',
     push: pushEnv(source),
-    approvalCheckMinutes: minutes(source.APPROVAL_CHECK_MINUTES, 15),
+    approvalCheckMinutes: minutes(source, 'APPROVAL_CHECK_MINUTES'),
+    reportCheckMinutes: minutes(source, 'REPORT_CHECK_MINUTES'),
   };
 }
 
@@ -85,10 +88,10 @@ function pushEnv(source: NodeJS.ProcessEnv): PushEnv | undefined {
   return { publicKey: publicKey!, privateKey: privateKey!, subject, transport };
 }
 
-function minutes(value: string | undefined, fallback: number): number {
-  const n = value === undefined || value === '' ? fallback : Number(value);
+function minutes(source: NodeJS.ProcessEnv, name: string): number {
+  const n = source[name] ? Number(source[name]) : 15;
   // A day at most: longer would overflow the timer or miss deadlines.
-  if (!Number.isFinite(n) || n < 0 || n > 1440) throw new Error('APPROVAL_CHECK_MINUTES must be a number from 0 to 1440');
+  if (!Number.isFinite(n) || n < 0 || n > 1440) throw new Error(`${name} must be a number from 0 to 1440`);
   return n;
 }
 

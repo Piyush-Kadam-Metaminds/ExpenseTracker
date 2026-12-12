@@ -24,6 +24,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Bank details | Each person enters their own account on the account page, confirmed with their password. Details are stored encrypted, shown only as the last four digits, and every change is emailed to their owner | EMP-02 (bank details) |
 | Bank files | For a batch paid by NEFT or IMPS, finance downloads one file with a line per person to upload to the bank. An admin sets the layout from the bank's own sample (columns and their order, headings, separator, date format, mode codes) with a live preview. Finance and admins are told about every layout change. Every download is recorded with the layout used, and the batch warns when the last file no longer matches it | REI-03 (delimited text only; no fixed-width or Excel formats) |
 | Analytics | The Analytics page shows approved spend for any dates (up to five years) over time and by category, department, project, employee, merchant and client, beside the days just before; what is waiting for approval; the typical time to approve and to pay; who the company pays for cloud, software and hardware; and budgets against actual. Choosing any bar narrows everything, down to the claims. The view is in the address, so it can be bookmarked, and can be shown as tables. The figures download as a summary, and the claims as an expense or reimbursement register, in Excel and PDF; the registers also as CSV. Every file uses the page's dates, filters and access rules (reimbursements go by payment date), and the Excel and PDF files say what they cover | ANL-01, ANL-02, ANL-03 (no renewals), ANL-04 (no policy violation rate), ANL-05 (no GST report), ANL-06 |
+| Reports by email | Anyone can get a summary or register by email as PDF or Excel, each Monday or on the 1st from 7 am company time, for the week or month that just ended. It holds what they may see in Analytics on that day. Chosen on the account page, only for oneself | ANL-07 |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
 
@@ -125,6 +126,12 @@ Browsers allow this only on `https://` sites and on `localhost`. The API must be
 
 The API looks for approvals to remind or escalate every `APPROVAL_CHECK_MINUTES` (15 by default, 0 turns it off). It runs inside the API process, so at least one instance must be running. Several instances are safe: each change applies only if the step has not moved.
 
+### Reports by email
+
+Every `REPORT_CHECK_MINUTES` (15 by default, 0 turns it off) the API looks for reports to send, also inside its own process and safe with several instances. Reports go out between 7 am and midnight in the company's time zone. One that fails is tried again after about 15 minutes, 1, 4 and 12 hours, or at 7 the next morning if that is at night. Then it is given up until the next week or month, the API logs an error, and the person sees it on their account page with a link to Analytics. When the mail server itself fails twice in a row for one company, the check goes on with the next company, and after four times in a row it ends until the next one.
+
+A report can arrive more than once: when the API stops or the database fails between the mail server accepting it and the API recording it, or when the mail server accepts it but the connection breaks before it says so. The API waits 10 minutes for that answer. Files over 10 MB, or with too many claims for their format, are replaced by a mail that says so. Check that your mail server accepts messages of 14 MB, because attachments grow by a third on the way.
+
 ### Deploying the approval-routing migration
 
 Run `prisma migrate deploy` and switch to the new API together. A claim submitted by the old API after the migration has no approval path, so the new API would refuse to act on it. If there was a gap, run the `INSERT … ExpenseApproval` and `UPDATE "Expense"` statements at the end of `20261211160000_approval_routing/migration.sql` again; they only touch claims that are waiting.
@@ -223,6 +230,10 @@ On mains power the figures took 1.3 s, 1.9 s, 2.7 s and 3.1 s. A month's registe
 - Each API instance answers two analytics questions at a time and the rest wait, up to 25 seconds, so they cannot take every database connection. Turns go to whoever has the fewest running. A ninth waiting question from one person is refused.
 - The queries turn off Postgres's shared plans (`plan_cache_mode`), because one plan for every reader took over seven minutes for a large team. Row-level security also hides some statistics from the planner, so the register turns nested loops off.
 
+### Deploying and rolling back reports by email
+
+Run `prisma migrate deploy`, switch to the new API, then to the new web app, whose account page shows an error while the API is old. The migration adds an empty table; like the ones before, it waits for running queries on `User` and `Tenant`. To go back, switch both. The older API ignores the table, and nothing is sent until the new one returns, which then sends only the latest period.
+
 ### Deploying report files
 
 Run `npm ci`, because there are new libraries, and ship the `apps/api/assets` folder beside `apps/api/dist`: PDFs need the fonts in it. Switch to the new API first, then to the new web app. There is no migration or setting. Give each API instance at least 1 GB of memory: two of the largest PDFs at once took it to about 780 MB. To go back, switch the web app first.
@@ -254,7 +265,7 @@ npm run build
 
 - Every query is scoped by the caller's `tenantId`. A record from another company returns 404, never 403, so IDs do not leak.
 - Postgres row-level security enforces the same rule underneath. The API connects as `expense_app`, a role that is not a superuser and cannot bypass the policies. Before each model query, and at the start of each transaction, it sets the tenant from the verified session. With no tenant set, every table returns no rows. Raw `$queryRaw` calls carry no tenant, so on tenant tables they return nothing.
-- Only five flows run before a tenant is known: register, sign-in, invite acceptance, password reset and an approval link from an email or a notification. They use `asSystem()`, the last one only to find the link by its token. The approval check also uses it, only to list companies, and then works inside each one with `asTenant()`. Nothing else should.
+- Only five flows run before a tenant is known: register, sign-in, invite acceptance, password reset and an approval link from an email or a notification. They use `asSystem()`, the last one only to find the link by its token. The approval check and the emailed reports also use it, only to list companies, and then work inside each one with `asTenant()`. Nothing else should.
 - Use `$transaction(async (tx) => …)` only. The batched `$transaction([...])` form would skip the tenant settings, and the type system rejects it.
 - A new table with a `tenantId` needs its own policy migration. The tenancy test fails until it has one.
 - `serializable()` runs its callback again when Postgres reports a clash, so the callback must not send mail, touch files or rely on values left from an earlier try. A company's `serializable()` transactions take turns within one API instance, so the callback must also be short and must not call `serializable()` itself. What was read before the call can be seconds old when the callback runs, so it must read again whatever it decides on, including the caller's own access.
@@ -334,6 +345,9 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Excel and CSV registers hold at most 50,000 claims, PDF ones 5,000 | 5,000 claims are often around 300 pages, more with long names, and take about 3 seconds to lay out; longer lists are for a spreadsheet |
 | 2026-12-12 | The API writes Excel files itself, with `yazl` for the zip, and PDFs with `pdfkit` 0.20 | The usual Excel library has had no release since 2023 and brings nine others, while these reports need only plain sheets. `pdfkit` 0.21 needs Node 22.12 and does not load in the tests |
 | 2026-12-12 | Excel and PDF files say "Paid" and "Personal card"; the CSV keeps codes such as `PAID` | People read the first two; other programs read the CSV |
+| 2026-12-12 | People schedule reports only for themselves, and what a report holds is decided when it is sent | Nobody is sent figures they may not see, and a role taken away counts from the next report. Once sent, a file is out of the app's control; the mail says so |
+| 2026-12-12 | Scheduled reports cover the whole of what the person sees, without filters, and leave out CSV | Filters can name a project or person who is gone by then; CSV is for programs. Both can follow if people ask |
+| 2026-12-12 | A report may, rarely, arrive more than once, but is not silently lost: after a long stop the account page names the latest period that was skipped, and the log has every one | Recording it before the mail server has accepted it would lose it when anything fails in between |
 | 2026-12-12 | The fonts for PDFs are in `apps/api/assets/fonts` | No single font has Latin letters, ₹ and the Indian scripts. Arabic, Chinese and emoji show as empty boxes in PDFs; Excel shows them |
 | 2026-12-12 | A question that takes over 20 seconds is stopped with a message, and each API instance answers two at a time | One person's questions must not use up the database connections everyone needs |
 | 2026-12-12 | The Approve link in an email opens a page with one button; opening it approves nothing | Mail scanners open every link they see, so a link that approved on opening would approve claims nobody had read |
@@ -352,7 +366,7 @@ These were settled by the working session and can be overruled.
 
 ## Known gaps, in planned order
 
-1. Rest of analytics: GST input report (claims have no tax fields), SaaS renewals (no renewal dates), policy violation rate (no policy checks yet), reports by email (ANL-07) and questions in plain language (ANL-08).
+1. Rest of analytics: GST input report (claims have no tax fields), SaaS renewals (no renewal dates), policy violation rate (no policy checks yet) and questions in plain language (ANL-08).
 2. Changing the bank details encryption key without asking everyone to enter them again, and a retention rule for people who have left.
 3. Budget changes have no history yet, and there are no transfers between budgets (BUD-05), forecasts (BUD-06) or links to client billing (BUD-07).
 4. Object storage with write-once retention for receipts.

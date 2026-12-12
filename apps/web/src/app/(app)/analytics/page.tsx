@@ -487,6 +487,7 @@ function Downloads({ query }: { query: string }) {
       <p role="status" className="mt-1 text-xs text-slate-500">
         {busy ?? { summary: 'The figures on this page', expenses: 'Approved claims, by expense date', reimbursements: 'Claims paid back to people, by payment date' }[report]}
       </p>
+      <Link href="/account#reports" className="text-xs text-teal-700 hover:underline">Get reports by email every week or month</Link>
       {error && <p role="alert" className="mt-1 max-w-sm text-sm text-red-700">{error}</p>}
     </div>
   );

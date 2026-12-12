@@ -293,3 +293,21 @@ One round, one fresh reviewer (correctness plus a harm check, because of the new
 | 10 | nit | Download buttons ignored clicks silently while busy, and errors did not say which file failed or were lost after a filter change | Fixed |
 | 11 | nit | Negative rupees are grouped by thousands in Excel | Recorded: Excel allows too few rules in one number format; the values are right |
 | 12 | nit | The CSV file names changed | Recorded: now the same pattern as the other files |
+
+# Review record: scheduled reports by email (PR #20)
+
+One round, one fresh reviewer (correctness plus a harm check, because of the migration and the shared mail, timer and config code), on commit e0a2cca. "Fixed" means fixed in the commit "Fix review findings on scheduled reports".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Claims and waits were counted from the start of a check, so in a long one two API instances could send the same report | Fixed: counted from the real time, with a test |
+| 2 | must-fix | A mail server slow to confirm got the same report up to five times, and the person was told it was not sent | Fixed: reports wait 10 minutes for the answer; the guide says when a report can arrive more than once |
+| 3 | must-fix | Some refusals by the whole server were treated as one bad message, and one message that broke the connection held up every company | Fixed: judged by what the server refused, two failures in a row end a company's turn and four the check; tested over a real connection |
+| 4 | should-fix | A database error just after sending caused a second mail | Fixed: recording is separate and tried four times |
+| 5 | should-fix | No limit when an attempt is cut off by a crash | Fixed: given up after five |
+| 6 | should-fix | Failed attempts counted against the next period, and the skipped one left no trace | Fixed: each period has its own five; the skipped one is logged and shown |
+| 7 | should-fix | Waiting too long for a turn used up an attempt | Fixed |
+| 8 | should-fix | The first retry came after 30 minutes, not 15 | Fixed, with a test of the whole schedule |
+| 9 | should-fix | The tests did not cover these cases | Fixed |
+| 10 | nit | Overdue reports could go out at night; "last sent" was the start of the check; a link promised more than the page does; the card showed nothing while loading and could lose focus | Fixed |
+| 11 | nit | Someone signed out who follows the link in a mail lands at the top of the account page | Recorded: the sign-in page cannot see that part of the address |

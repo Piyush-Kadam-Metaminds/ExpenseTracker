@@ -1,10 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { ApprovalLink, ApprovalStepStatus, UserStatus } from '@prisma/client';
+import { ApprovalLink, ApprovalStepStatus } from '@prisma/client';
+import { mustOpenToApprove } from '../budgets/budget-control';
 import { AuthUser } from '../common/auth-user';
 import { sha256Hex } from '../common/security';
 import { PrismaService } from '../prisma/prisma.service';
 import { asSystem, setRequestTenant } from '../prisma/tenant-context';
 import { ExpensesService } from './expenses.service';
+import { liveLink } from './live-link';
 
 /**
  * Turns the token in an approval email into the one thing it allows: seeing and approving one
@@ -20,12 +22,11 @@ export class ApprovalLinksService {
   /** What the person needs to see before approving. */
   async view(token: string) {
     const { actor, link } = await this.open(token);
-    const e = await this.expenses.get(actor, link.expenseId).catch((err: unknown) => {
-      if (err instanceof NotFoundException) throw this.notWaiting();
-      throw err;
-    });
+    const e = await this.expenses.get(actor, link.expenseId).catch(this.hiddenIsNotWaiting);
     const current = e.submittedAt?.getTime() === link.submittedAt.getTime() && e.currentStep === link.position;
     if (!current || !e.permissions.canDecide) throw this.notWaiting();
+    const over = e.budgets.filter((b) => b.remainingAfter.lt(0));
+    const last = !e.approvalSteps.some((s) => s.status === ApprovalStepStatus.WAITING);
     return {
       approver: actor.name,
       onBehalfOf: e.approver && e.approver.id !== actor.id ? e.approver.name : null,
@@ -42,28 +43,29 @@ export class ApprovalLinksService {
         project: e.project?.name ?? null,
         receipts: e.receipts.length,
       },
-      overBudget: e.budgets.filter((b) => b.remainingAfter.lt(0)).map((b) => ({ name: b.name, control: b.control, by: b.remainingAfter.neg() })),
+      // Set when pressing Approve here would be refused, so the page can send them to the claim instead.
+      mustOpen: mustOpenToApprove(over, actor.roles, last),
+      overBudget: over.map((b) => ({ name: b.name, control: b.control, by: b.remainingAfter.neg() })),
     };
   }
 
   async approve(token: string) {
     const { actor, link } = await this.open(token);
-    await this.expenses.approveFromEmail(actor, link.expenseId, link);
+    await this.expenses.approveFromEmail(actor, link.expenseId, link).catch(this.hiddenIsNotWaiting);
     return { approved: true };
   }
 
   /** The link's owner, if the link may still be used. From here on row-level security applies as for a session. */
   private async open(token: string): Promise<{ actor: AuthUser; link: ApprovalLink }> {
     // Nobody is signed in, so the company is only known once the link is found.
-    const link = await asSystem(() => this.prisma.approvalLink.findUnique({ where: { tokenHash: sha256Hex(token) } }));
-    if (!link || link.expiresAt <= new Date()) throw this.invalid();
-    setRequestTenant(link.tenantId);
-    const user = await this.prisma.user.findFirst({
-      where: { id: link.userId, tenantId: link.tenantId, status: UserStatus.ACTIVE },
-      include: { tenant: { select: { emailApprovals: true } } },
-    });
-    // A password change ends links sent before it, as it ends sessions.
-    if (!user?.tenant.emailApprovals || (user.passwordChangedAt && user.passwordChangedAt >= link.createdAt)) throw this.invalid();
+    const found = await asSystem(() =>
+      this.prisma.approvalLink.findUnique({ where: { tokenHash: sha256Hex(token) }, select: { id: true, tenantId: true } }),
+    );
+    if (!found) throw this.invalid();
+    setRequestTenant(found.tenantId);
+    const link = await liveLink(this.prisma, found.tenantId, found.id);
+    if (!link) throw this.invalid();
+    const { user } = link;
     const mine = await this.prisma.expenseApproval.count({
       where: {
         tenantId: link.tenantId,
@@ -77,6 +79,11 @@ export class ApprovalLinksService {
     if (mine > 0) throw new ConflictException('You have already approved this claim.');
     return { actor: { id: user.id, tenantId: user.tenantId, roles: user.roles, name: user.name, email: user.email }, link };
   }
+
+  /** They could see the claim when the email was sent, so "not found" would only confuse. */
+  private readonly hiddenIsNotWaiting = (err: unknown): never => {
+    throw err instanceof NotFoundException ? this.notWaiting() : err;
+  };
 
   private invalid() {
     return new BadRequestException('This approval link is invalid or has expired. Sign in to see what is waiting for you.');

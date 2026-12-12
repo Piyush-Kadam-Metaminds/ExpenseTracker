@@ -2,11 +2,20 @@ import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, NotificationType, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { APPROVAL_LINK_DAYS, newToken } from '../common/security';
+import { mustOpenToApprove } from '../budgets/budget-control';
+import { BudgetRow, budgetsOver } from '../budgets/budget-usage';
 import { APP_ENV, AppEnv } from '../config/env';
 import { cannotCover, inForceToday } from '../delegations/active-delegations';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from './mail.service';
 import { renderEmail } from './templates';
+
+/** A waiting claim that can be approved from email, and the budgets it would overrun. */
+interface Approvable {
+  claim: { id: string; tenantId: string; position: number; submittedAt: Date };
+  over: BudgetRow[];
+  lastStep: boolean;
+}
 
 interface Notice {
   tenantId: string;
@@ -16,8 +25,8 @@ interface Notice {
   body: string;
   link: string;
   actionLabel: string;
-  /** The claim this person is asked to approve; their email then carries an Approve link. */
-  approve?: Claim;
+  /** Set when this person is asked to approve a claim and their email may carry an Approve link. */
+  approve?: Approvable;
 }
 
 const CLAIM_INCLUDE = {
@@ -335,6 +344,7 @@ export class NotificationsService {
       recipients.push(...holders.map((u) => ({ userId: u.id, lines: notice.lines })));
     }
     const told = recipients.filter((r) => r.userId !== e.userId && r.userId !== exceptId);
+    const approve = told.length > 0 ? await this.approvable(e) : undefined;
     for (const r of told) {
       await this.deliver({
         tenantId: e.tenantId,
@@ -344,7 +354,7 @@ export class NotificationsService {
         body: [describe(e), ...r.lines].join('\n'),
         link: `/expenses/${e.id}`,
         actionLabel: 'Review it',
-        approve: e,
+        approve,
       });
     }
     return told.map((r) => r.userId);
@@ -467,34 +477,51 @@ export class NotificationsService {
     await this.prisma.notification.create({
       data: { tenantId: n.tenantId, userId: n.userId, type: n.type, title: n.title, body: n.body, link: n.link },
     });
-    await this.email(user.email, n, n.approve && (await this.approvalLink(n.userId, n.approve)));
+    await this.email(user.email, n, n.approve && (await this.approvalLink(user, n.approve)));
+  }
+
+  /** Looked up once per claim, however many people are told. Undefined leaves the Approve link out. */
+  private async approvable(e: Claim): Promise<Approvable | undefined> {
+    try {
+      const { currentStep, submittedAt } = e;
+      if (currentStep === null || submittedAt === null) return undefined;
+      const { emailApprovals } = await this.prisma.tenant.findUniqueOrThrow({ where: { id: e.tenantId }, select: { emailApprovals: true } });
+      if (!emailApprovals) return undefined;
+      const later = await this.prisma.expenseApproval.count({ where: { tenantId: e.tenantId, expenseId: e.id, status: ApprovalStepStatus.WAITING } });
+      return {
+        claim: { id: e.id, tenantId: e.tenantId, position: currentStep, submittedAt },
+        over: await this.prisma.$transaction((tx) => budgetsOver(tx, e)),
+        lastStep: later === 0,
+      };
+    } catch (err) {
+      this.logger.error(`Approval link for expense ${e.id} failed: ${String(err)}`);
+      return undefined;
+    }
   }
 
   /**
    * A link that lets this person approve this step of the claim, as submitted now, without
    * signing in. Without one the email still goes out and leads to the app.
    */
-  private async approvalLink(userId: string, e: Claim): Promise<string | undefined> {
+  private async approvalLink(user: { id: string; roles: Role[] }, { claim, over, lastStep }: Approvable): Promise<string | undefined> {
+    if (mustOpenToApprove(over, user.roles, lastStep)) return undefined;
     try {
-      if (e.currentStep === null || e.submittedAt === null) return undefined;
-      const { emailApprovals } = await this.prisma.tenant.findUniqueOrThrow({ where: { id: e.tenantId }, select: { emailApprovals: true } });
-      if (!emailApprovals) return undefined;
       const { token, hash } = newToken();
       await this.prisma.approvalLink.create({
         data: {
-          tenantId: e.tenantId,
-          userId,
-          expenseId: e.id,
-          position: e.currentStep,
-          submittedAt: e.submittedAt,
+          tenantId: claim.tenantId,
+          userId: user.id,
+          expenseId: claim.id,
+          position: claim.position,
+          submittedAt: claim.submittedAt,
           tokenHash: hash,
           expiresAt: new Date(Date.now() + APPROVAL_LINK_DAYS * 86_400_000),
         },
       });
-      // After the #, so the token never reaches a web server's log or another site.
+      // After the #, so browsers leave the token out of requests, and it stays out of web server logs.
       return `${this.env.webAppUrl}/approve#${token}`;
     } catch (err) {
-      this.logger.error(`Approval link for expense ${e.id} failed: ${String(err)}`);
+      this.logger.error(`Approval link for expense ${claim.id} failed: ${String(err)}`);
       return undefined;
     }
   }

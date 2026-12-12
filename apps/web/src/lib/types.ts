@@ -43,6 +43,8 @@ export interface ApprovalLinkView {
     project: string | null;
     receipts: number;
   };
+  /** Why approving here would be refused: finance signs off an overrun in the app, or a budget has no room. */
+  mustOpen: 'SIGN_OFF' | 'BLOCKED' | null;
   overBudget: { name: string; control: BudgetControl; by: string }[];
 }
 export interface Delegation { id: string; startDate: string; endDate: string; delegator: Ref; delegate: Ref }

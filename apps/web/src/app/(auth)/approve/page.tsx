@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Card, ErrorBanner, LinkButton, Notice, Spinner } from '@/components/ui';
-import { api, errorMessage } from '@/lib/api';
+import { api, ApiError, errorMessage } from '@/lib/api';
 import { day, money, OVER_EFFECT } from '@/lib/format';
 import type { ApprovalLinkView } from '@/lib/types';
 
@@ -17,6 +17,11 @@ export default function ApproveFromEmailPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  // Set once the API says no, so the button is not offered again for this link.
+  const [refused, setRefused] = useState(false);
+  // The link on screen now; an answer about an earlier one is ignored.
+  const shown = useRef<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     const read = () => setToken(window.location.hash.slice(1));
@@ -27,7 +32,10 @@ export default function ApproveFromEmailPage() {
   }, []);
 
   useEffect(() => {
+    shown.current = token;
     if (token === null) return;
+    setBusy(false);
+    setRefused(false);
     setView(null);
     setDone(false);
     setError(token ? null : 'This approval link is incomplete. Open it from the email again, or sign in.');
@@ -46,28 +54,32 @@ export default function ApproveFromEmailPage() {
     setError(null);
     try {
       await api('/approval-links/approve', { body: { token } });
-      setDone(true);
+      if (shown.current === token) setDone(true);
     } catch (e) {
+      if (shown.current !== token) return;
       setError(errorMessage(e));
+      setRefused(e instanceof ApiError && e.status < 500);
     } finally {
-      setBusy(false);
+      if (shown.current === token) {
+        setBusy(false);
+        // The button is gone or was disabled, which would drop the keyboard's place on the page.
+        heading.current?.focus();
+      }
     }
   }
 
   const claim = view?.expense;
   return (
     <Card className="p-6 sm:p-8">
-      <h1 className="text-xl font-semibold text-slate-900">{done ? 'Approved' : view ? 'Approve this expense?' : 'Approve an expense'}</h1>
+      <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold text-slate-900 outline-none">
+        {done ? 'Approved' : view ? 'Approve this expense?' : 'Approve an expense'}
+      </h1>
       <div className="mt-4 space-y-4">
         <ErrorBanner message={error} />
         {!view && !error && <Spinner />}
+        <div role="status">{done && <Notice>Your approval is recorded. You can close this page.</Notice>}</div>
         {view && claim && (
           <>
-            {done && (
-              <div role="status">
-                <Notice>Your approval is recorded. You can close this page.</Notice>
-              </div>
-            )}
             <div>
               <p className="text-2xl font-semibold text-slate-900">{money(claim.amount, claim.currency)}</p>
               <p className="mt-1 text-sm text-slate-600">
@@ -85,10 +97,10 @@ export default function ApproveFromEmailPage() {
             {!done &&
               view.overBudget.map((b) => (
                 <p key={b.name} className="rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
-                  Over budget by {money(b.by, claim.currency)} ({b.name}). {OVER_EFFECT[b.control]}
+                  Over budget by {money(b.by, claim.currency)} ({b.name}). {b.control === 'EXTRA_APPROVAL' && view.mustOpen === 'SIGN_OFF' ? 'You are in finance, so approving it signs off the overrun. Sign in to do that.' : OVER_EFFECT[b.control]}
                 </p>
               ))}
-            {!done && (
+            {!done && !refused && !view.mustOpen && (
               <>
                 <p className="text-sm text-slate-600">
                   You are approving as {view.approver}
@@ -104,7 +116,7 @@ export default function ApproveFromEmailPage() {
         {(view || error) && (
           <div className="text-center">
             <LinkButton variant="ghost" href={claim ? `/expenses/${claim.id}` : '/approvals'}>
-              {claim && !done ? 'Sign in to see receipts, reject or send back' : 'Open in IT Expense Tracker'}
+              {claim && !done ? view?.mustOpen === 'SIGN_OFF' ? 'Sign in to decide' : 'Sign in to see receipts, reject or send back' : 'Open in IT Expense Tracker'}
             </LinkButton>
           </div>
         )}

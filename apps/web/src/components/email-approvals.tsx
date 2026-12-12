@@ -19,13 +19,15 @@ export function EmailApprovalsCard({ canEdit }: { canEdit: boolean }) {
   }, []);
 
   async function change(next: boolean) {
+    // Ignored rather than disabled while saving, so the keyboard keeps its place.
+    if (busy) return;
     setBusy(true);
     setError(null);
     setDone(null);
     try {
       const c = await api<Company>('/company', { method: 'PATCH', body: { emailApprovals: next } });
       setOn(c.emailApprovals);
-      setDone(c.emailApprovals ? 'On. New approval emails will carry an Approve link.' : 'Off. Links already sent have stopped working too.');
+      setDone(c.emailApprovals ? 'On. New approval emails will carry an Approve link. Links from before it was turned off stay dead.' : 'Off. Links already sent have stopped working too.');
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -41,14 +43,10 @@ export function EmailApprovalsCard({ canEdit }: { canEdit: boolean }) {
       </p>
       <div className="mt-4 space-y-4">
         <ErrorBanner message={error} />
-        {done && (
-          <div role="status">
-            <Notice>{done}</Notice>
-          </div>
-        )}
+        <div role="status">{done && <Notice>{done}</Notice>}</div>
         {on !== null && (
           <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={on} disabled={!canEdit || busy} onChange={(e) => void change(e.target.checked)} className="h-4 w-4 rounded border-slate-300 text-brand-600" />
+            <input type="checkbox" checked={on} disabled={!canEdit} onChange={(e) => void change(e.target.checked)} className="h-4 w-4 rounded border-slate-300 text-brand-600" />
             Let approvers approve from their email
           </label>
         )}

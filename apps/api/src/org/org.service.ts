@@ -14,7 +14,15 @@ export class OrgService {
   }
 
   updateCompany(tenantId: string, dto: UpdateCompanyDto) {
-    return this.prisma.tenant.update({ where: { id: tenantId }, data: { approvalSlaHours: dto.approvalSlaHours, emailApprovals: dto.emailApprovals }, select: COMPANY_SELECT });
+    return this.prisma.$transaction(async (tx) => {
+      // Off means off for good: turning it on again must not bring back links already sent.
+      if (dto.emailApprovals === false) await tx.approvalLink.deleteMany({ where: { tenantId } });
+      return tx.tenant.update({
+        where: { id: tenantId },
+        data: { approvalSlaHours: dto.approvalSlaHours, emailApprovals: dto.emailApprovals },
+        select: COMPANY_SELECT,
+      });
+    });
   }
 
   listDepartments(tenantId: string) {

@@ -13,6 +13,7 @@ import { cannotCover, delegatorsCoveredBy, hasOtherStep, inForceToday, StepParty
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { BulkApproveDto, CreateExpenseDto, ExpenseView, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
+import { liveLink } from './live-link';
 
 /** Statuses in which the owner may still edit, attach receipts, delete or (re)submit. */
 const EDITABLE: ExpenseStatus[] = [ExpenseStatus.DRAFT, ExpenseStatus.SENT_BACK];
@@ -361,8 +362,12 @@ export class ExpensesService {
   }
 
   /** Approves from an email link: only the step and submission the email was about. */
-  approveFromEmail(actor: AuthUser, id: string, seen: { submittedAt: Date; position: number }): Promise<void> {
-    return this.decide(actor, id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, undefined, { ...seen, fromEmail: true });
+  approveFromEmail(actor: AuthUser, id: string, link: { id: string; submittedAt: Date; position: number }): Promise<void> {
+    return this.decide(actor, id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, undefined, {
+      submittedAt: link.submittedAt,
+      position: link.position,
+      linkId: link.id,
+    });
   }
 
   async reject(actor: AuthUser, id: string, comment: string) {
@@ -449,7 +454,7 @@ export class ExpensesService {
     to: ExpenseStatus,
     action: ExpenseAction,
     comment?: string,
-    seen?: { submittedAt: Date; position?: number; fromEmail?: boolean },
+    seen?: { submittedAt: Date; position?: number; linkId?: string },
   ): Promise<void> {
     const expense = await this.prisma.expense.findFirst({ where: { id, tenantId: actor.tenantId } });
     const covered = await delegatorsCoveredBy(this.prisma, actor);
@@ -464,7 +469,7 @@ export class ExpensesService {
     }
     if (seen && expense.submittedAt?.getTime() !== seen.submittedAt.getTime()) {
       throw new ConflictException(
-        `This expense was changed and submitted again since ${seen.fromEmail ? 'this email was sent' : 'you loaded the list'}. Open it to review it.`,
+        `This expense was changed and submitted again since ${seen.linkId ? 'this email was sent' : 'you loaded the list'}. Open it to review it.`,
       );
     }
     const at = expense.currentStep;
@@ -479,6 +484,9 @@ export class ExpensesService {
       // deactivate them or take away a role partway through.
       const me = await tx.user.findFirst({ where: { id: actor.id, tenantId: actor.tenantId, status: UserStatus.ACTIVE }, select: { roles: true } });
       if (!me) throw new ForbiddenException('Your account is no longer active');
+      if (seen?.linkId && !(await liveLink(tx, actor.tenantId, seen.linkId))) {
+        throw new ForbiddenException('This approval link no longer works. Sign in to see what is waiting for you.');
+      }
       if (ownStep && !this.isCurrentApprover({ ...actor, roles: me.roles }, expense)) {
         throw new ForbiddenException('This expense is not waiting for your approval');
       }
@@ -550,7 +558,7 @@ export class ExpensesService {
         .filter(Boolean)
         .join(', ');
       const budgetNote = over.length > 0 && `Over the ${budgetNames(over)} budget${sentToFinance ? ', so finance must approve it too' : ''}`;
-      const text = [[where, comment].filter(Boolean).join(': '), seen?.fromEmail && 'Approved from an email link', budgetNote].filter(Boolean).join('\n') || undefined;
+      const text = [[where, comment].filter(Boolean).join(': '), seen?.linkId && 'Approved from an email link', budgetNote].filter(Boolean).join('\n') || undefined;
       await this.log(tx, actor, id, action, ExpenseStatus.SUBMITTED, finalStatus, text);
       finished = finalStatus === ExpenseStatus.APPROVED;
     });

@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { EscalationService } from '../src/approvals/escalation.service';
+import { ExpensesService } from '../src/expenses/expenses.service';
 import { Mail, MailService } from '../src/notifications/mail.service';
 import { categoryId, createApp, invite, PASSWORD, registerCompany, Session, today } from './helpers';
 
@@ -73,6 +74,7 @@ describe('Approving from an email link', () => {
         project: null,
         receipts: 0,
       },
+      mustOpen: null,
       overBudget: [],
     });
     // A mail scanner opening the link is only a view.
@@ -202,15 +204,63 @@ describe('Approving from an email link', () => {
   it('warns about a budget, and sends finance to the claim to sign off an overrun', async () => {
     const boss = await invite(app, admin, { name: 'Boss', roles: ['FINANCE'], managerId: admin.id });
     const staff = await invite(app, admin, { name: 'Spender', managerId: boss.id });
-    const project = (await admin.agent.post('/projects').send({ code: 'TAP', name: 'Tap' }).expect(201)).body.id;
-    await finance.agent
-      .post('/budgets')
-      .send({ projectId: project, period: 'YEAR', date: today(), allocated: 100, control: 'EXTRA_APPROVAL' })
-      .expect(201);
-    const id = await file(staff, { projectId: project, amount: 150 });
+    const projectWith = async (code: string, control: string) => {
+      const id = (await admin.agent.post('/projects').send({ code, name: code }).expect(201)).body.id as string;
+      const b = await finance.agent.post('/budgets').send({ projectId: id, period: 'YEAR', date: today(), allocated: 200, control }).expect(201);
+      return { id, budget: b.body.id as string };
+    };
+    const shrink = (budget: string) => finance.agent.patch(`/budgets/${budget}`).send({ allocated: 100 }).expect(200);
+
+    // Over when the email goes out: the email of someone in finance has no Approve link.
+    const tap = await projectWith('TAP', 'EXTRA_APPROVAL');
+    const over = await file(staff, { projectId: tap.id, amount: 250 });
+    expect(lastTo(boss.email)!.text).toContain(`/expenses/${over}`);
+    expect(lastTo(boss.email)!.text).not.toMatch(/Approve works/);
+    expect(tokenIn(lastTo(boss.email))).toBeUndefined();
+
+    // Over only since then: the page knows, and approving is refused.
+    const id = await file(staff, { projectId: tap.id, amount: 150 });
     const token = tokenIn(lastTo(boss.email))!;
-    expect((await call('view', token).expect(200)).body.overBudget).toEqual([{ name: expect.stringContaining('TAP'), control: 'EXTRA_APPROVAL', by: '50' }]);
+    expect((await call('view', token).expect(200)).body).toMatchObject({ mustOpen: null, overBudget: [] });
+    await shrink(tap.budget);
+    expect((await call('view', token).expect(200)).body).toMatchObject({
+      mustOpen: 'SIGN_OFF',
+      overBudget: [{ name: expect.stringContaining('TAP'), control: 'EXTRA_APPROVAL', by: '50' }],
+    });
     expect((await call('approve', token).expect(409)).body.message).toMatch(/Open it to approve it/);
+    expect((await claim(id)).status).toBe('SUBMITTED');
+
+    // Someone outside finance can approve the same overrun: it then goes to finance.
+    const wait = await projectWith('WAIT', 'EXTRA_APPROVAL');
+    const mine = await waiting({ projectId: wait.id, amount: 150 });
+    await shrink(wait.budget);
+    expect((await call('view', mine.token).expect(200)).body).toMatchObject({ mustOpen: null, overBudget: [{ by: '50' }] });
+    await call('approve', mine.token).expect(200);
+    expect((await claim(mine.id)).status).toBe('SUBMITTED');
+
+    // A budget that allows no overrun stops it for everyone.
+    const full = await projectWith('FULL', 'BLOCK');
+    const stuck = await waiting({ projectId: full.id, amount: 150 });
+    await shrink(full.budget);
+    expect((await call('view', stuck.token).expect(200)).body.mustOpen).toBe('BLOCKED');
+    expect((await call('approve', stuck.token).expect(409)).body.message).toMatch(/does not allow overspending/);
+  });
+
+  it('checks the link again as it writes the decision', async () => {
+    const { id, token } = await waiting();
+    const service = app.get(ExpensesService);
+    const real = service.approveFromEmail.bind(service);
+    // The switch goes off after the link was accepted and before the decision is saved.
+    const spy = jest.spyOn(service, 'approveFromEmail').mockImplementation(async (...args) => {
+      await prisma.tenant.updateMany({ data: { emailApprovals: false } });
+      return real(...args);
+    });
+    try {
+      expect((await call('approve', token).expect(403)).body.message).toMatch(/no longer works/);
+    } finally {
+      spy.mockRestore();
+      await prisma.tenant.updateMany({ data: { emailApprovals: true } });
+    }
     expect((await claim(id)).status).toBe('SUBMITTED');
   });
 
@@ -225,7 +275,9 @@ describe('Approving from an email link', () => {
     const id = await file(dev);
     expect(tokenIn(lastTo(lead.email))).toBeUndefined();
     expect(lastTo(lead.email)!.text).toContain(`/expenses/${id}`);
+    // On again: new links work, the old ones stay dead.
     await admin.agent.patch('/company').send({ emailApprovals: true }).expect(200);
-    await call('view', token).expect(200);
+    await call('view', token).expect(400);
+    await call('view', (await waiting()).token).expect(200);
   });
 });

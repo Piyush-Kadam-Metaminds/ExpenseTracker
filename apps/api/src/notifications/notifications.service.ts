@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, NotificationType, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { APP_ENV, AppEnv } from '../config/env';
-import { hasOtherStep, inForceToday } from '../delegations/active-delegations';
+import { cannotCover, inForceToday } from '../delegations/active-delegations';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from './mail.service';
 import { renderEmail } from './templates';
@@ -313,7 +313,7 @@ export class NotificationsService {
     });
     if (!row) return undefined;
     const steps = await this.prisma.expenseApproval.findMany({ where: { tenantId, expenseId } });
-    return hasOtherStep(row.delegateId, steps) ? undefined : row.delegateId;
+    return cannotCover(row.delegateId, steps) ? undefined : row.delegateId;
   }
 
   async list(actor: AuthUser, limit: number, unreadOnly: boolean) {
@@ -352,7 +352,16 @@ export class NotificationsService {
     });
   }
 
+  /** One person's notification failing must not stop the next person's. */
   private async deliver(n: Notice) {
+    try {
+      await this.deliverOrThrow(n);
+    } catch (err) {
+      this.logger.error(`Notification "${n.title}" to user ${n.userId} failed: ${String(err)}`);
+    }
+  }
+
+  private async deliverOrThrow(n: Notice) {
     const user = await this.prisma.user.findFirst({ where: { id: n.userId, tenantId: n.tenantId } });
     if (!user || user.status !== UserStatus.ACTIVE) return;
     await this.prisma.notification.create({

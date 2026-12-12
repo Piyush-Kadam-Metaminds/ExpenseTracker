@@ -1,7 +1,8 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { AuthService } from '../src/auth/auth.service';
-import { Mail, MailService } from '../src/notifications/mail.service';
+import { createTransport } from 'nodemailer';
+import { Mail, MailService, withSmtpDefaults } from '../src/notifications/mail.service';
 import { PrismaClient } from '@prisma/client';
 import { categoryId, createApp, invite, PASSWORD, registerCompany, Session, today, uniqueEmail } from './helpers';
 
@@ -35,6 +36,20 @@ describe('Notifications, invite emails and password reset', () => {
       .post('/expenses')
       .send({ expenseDate: today(), merchant, amount: 300, categoryId: food, paymentMode: 'UPI' })
       .expect(201);
+
+  it('gives the mail connection a pool and timeouts, unless the URL sets its own', () => {
+    const transport = createTransport(withSmtpDefaults('smtp://user:p%40ss@mail.test:2525?maxConnections=2'));
+    expect(transport.options).toMatchObject({
+      host: 'mail.test',
+      port: 2525,
+      auth: { user: 'user', pass: 'p@ss' },
+      pool: true,
+      maxConnections: 2,
+      connectionTimeout: 10_000,
+      socketTimeout: 30_000,
+    });
+    transport.close();
+  });
 
   it('emails the invite link, and the emailed link works', async () => {
     const email = uniqueEmail('newbie');

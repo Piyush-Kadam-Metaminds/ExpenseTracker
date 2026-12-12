@@ -6,7 +6,7 @@ import { AuthUser } from '../common/auth-user';
 import { isRealDate, toDateString, todayIn } from '../common/dates';
 import { FILERS } from '../common/roles';
 import { serializable } from '../common/serializable';
-import { delegatorsCoveredBy, hasOtherStep, inForceToday, StepParty } from '../delegations/active-delegations';
+import { cannotCover, delegatorsCoveredBy, hasOtherStep, inForceToday, StepParty } from '../delegations/active-delegations';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateExpenseDto, ExpenseView, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
@@ -50,6 +50,7 @@ const DETAIL_INCLUDE = {
       awaitingRole: true,
       decidedAt: true,
       pendingSince: true,
+      escalatedFrom: true,
       approver: { select: { id: true, name: true } },
       decidedBy: { select: { id: true, name: true } },
     },
@@ -99,12 +100,13 @@ export class ExpensesService {
           status: ExpenseStatus.SUBMITTED,
           userId: { not: actor.id },
           OR: [{ awaitingRole: { in: actor.roles } }, { approverId: { in: covered.map((d) => d.id) } }],
-          // The same rule as hasOtherStep().
+          // The same rule as hasOtherStep() and cannotCover(); role steps are never escalated.
           approvalSteps: {
             none: {
               OR: [
                 { decidedById: actor.id, status: ApprovalStepStatus.APPROVED },
                 { approverId: actor.id, status: ApprovalStepStatus.WAITING },
+                { escalatedFrom: { has: actor.id }, status: ApprovalStepStatus.PENDING },
               ],
             },
           },
@@ -144,6 +146,7 @@ export class ExpensesService {
       status: s.status,
       approverId: s.approver?.id ?? null,
       decidedById: s.decidedBy?.id ?? null,
+      escalatedFrom: s.escalatedFrom,
     }));
     return {
       ...expense,
@@ -155,8 +158,9 @@ export class ExpensesService {
         canDecide:
           expense.status === ExpenseStatus.SUBMITTED &&
           expense.userId !== actor.id &&
-          (this.isCurrentApprover(actor, expense) || covered.some((d) => d.id === expense.approverId)) &&
-          !hasOtherStep(actor.id, steps),
+          (this.isCurrentApprover(actor, expense)
+            ? !hasOtherStep(actor.id, steps)
+            : covered.some((d) => d.id === expense.approverId) && !cannotCover(actor.id, steps)),
         canSchedule: this.canPay(actor, expense) && expense.status === ExpenseStatus.APPROVED,
         canPay:
           this.canPay(actor, expense) &&
@@ -458,11 +462,14 @@ export class ExpensesService {
     tx: Tx,
     actor: AuthUser,
     expense: { userId: string; approverId: string | null; currentStep: number | null },
-    steps: (CoverageStep & { position: number })[],
+    steps: (CoverageStep & StepParty & { position: number })[],
     to: ExpenseStatus,
   ): Promise<string> {
     const delegator = (await delegatorsCoveredBy(tx, actor)).find((d) => d.id === expense.approverId);
     if (!delegator) throw new ForbiddenException('This expense is not waiting for your approval');
+    if (cannotCover(actor.id, steps)) {
+      throw new ForbiddenException(`This claim moved on from you to ${delegator.name}, so you cannot also decide it for them`);
+    }
     // Approving uses up this person for the claim; later finance steps must still have someone.
     if (to === ExpenseStatus.APPROVED) {
       const after = steps.map((s) =>
@@ -484,7 +491,7 @@ export class ExpensesService {
       where: { ...(await inForceToday(this.prisma, expense.tenantId)), delegatorId: expense.approverId },
       select: { endDate: true, delegate: { select: { id: true, name: true } } },
     });
-    if (!row || row.delegate.id === expense.userId || hasOtherStep(row.delegate.id, steps)) return null;
+    if (!row || row.delegate.id === expense.userId || cannotCover(row.delegate.id, steps)) return null;
     return { ...row.delegate, until: toDateString(row.endDate) };
   }
 

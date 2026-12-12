@@ -97,13 +97,23 @@ Run `prisma migrate deploy` before switching to the new API, because it reads th
 
 ### Deploying and rolling back escalation
 
-Run `prisma migrate deploy` before switching to the new API. Claims already waiting start their clock at the migration, so nothing escalates at once. An older API cannot read the rows this adds. To go back, first stop the new API, then run as the owner (with `SET app.system = 'on';` if the owner is not a superuser):
+Run `prisma migrate deploy` before switching to the new API. Claims already waiting start their clock at the migration, so nothing is chased at once. Their reminders do fall due together, half a limit later; mail goes out over at most five connections.
+
+An older API cannot read the rows this adds. To go back, stop the new API, then run this as the owner (first `SET app.system = 'on';` if the owner is not a superuser). It sets the escalation history aside rather than inventing a person who did it:
 
 ```sql
 DELETE FROM "Notification" WHERE "type" IN ('APPROVAL_REMINDER', 'APPROVAL_ESCALATED');
--- Keeps the history line, recorded against the claim's approver.
-UPDATE "ExpenseEvent" v SET "action" = 'UPDATED', "actorId" = COALESCE(v."actorId", e."approverId", e."userId")
-FROM "Expense" e WHERE e."id" = v."expenseId" AND v."action" = 'ESCALATED';
+CREATE TABLE "EscalationHistoryBackup" AS SELECT * FROM "ExpenseEvent" WHERE "action" = 'ESCALATED';
+REVOKE ALL ON "EscalationHistoryBackup" FROM expense_app;
+DELETE FROM "ExpenseEvent" WHERE "action" = 'ESCALATED';
+```
+
+To come forward again, before starting the new API, restore the history and restart the clocks:
+
+```sql
+INSERT INTO "ExpenseEvent" SELECT b.* FROM "EscalationHistoryBackup" b JOIN "Expense" e ON e."id" = b."expenseId";
+DROP TABLE "EscalationHistoryBackup";
+UPDATE "ExpenseApproval" SET "pendingSince" = now() AT TIME ZONE 'UTC', "remindedAt" = NULL, "overdueAt" = NULL WHERE "status" = 'PENDING';
 ```
 
 ## Checks
@@ -157,7 +167,8 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Every employee can see the names and job titles of active colleagues when choosing cover | Needed to pick a delegate; emails and roles stay admin-only |
 | 2026-12-12 | The reminder goes out at half the limit and the claim moves at the limit | The BRD asks for escalation within 48 hours "with reminders"; a reminder at the limit itself would be too late to prevent the move |
 | 2026-12-12 | The limit counts every hour, including weekends and holidays | The BRD says 48 hours and the app has no holiday calendar yet; a longer limit is the workaround |
-| 2026-12-12 | After a move, the new approver gets the full limit and the earlier one can no longer decide | One person is responsible at a time |
+| 2026-12-12 | After a move, the new approver gets the full limit and the earlier one can no longer decide, even while covering for the new one | One person is responsible at a time |
+| 2026-12-12 | A claim never moves until half a limit has passed since its reminder, so lowering the limit or restarting a stopped API can delay a move | Nobody loses a claim without being warned |
 | 2026-12-12 | Finance steps are never moved out of finance | Keeps the finance check independent; admins are told so they can act |
 | 2026-12-12 | One limit per company, not per rule step | Covers the Must; the BRD's data model allows per-step limits later |
 

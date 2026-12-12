@@ -115,3 +115,19 @@ One round, one fresh reviewer (correctness plus a harm check on the migration), 
 | 6 | should-fix | A delegate who became auditor-only was still shown and notified as cover | Fixed; test covers it |
 | 7 | should-fix | Approvals moved by a deactivation did not notify the new approver's delegate | Fixed; test covers it |
 | 8 | harm | Migrate before deploying; an API rollback needs the new notification type removed first | Recorded in DEVELOPMENT.md |
+
+# Review record: approval reminders and escalation (PR #9)
+
+One round, one fresh reviewer (correctness plus a harm check on the migration and the timer), on commit 3362980. Fixes land in the commit that adds this section.
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Someone a claim had moved away from could still decide it by covering for the new approver | Fixed: they are kept out of the list, the decision and the notices; test covers it |
+| 2 | must-fix | A step could move to the named approver of a step someone else had approved for them | Fixed: such people are skipped; test covers it |
+| 3 | should-fix | Lowering the limit, or an API that was off, could move a claim with no reminder | Fixed: nothing moves until half a limit after its reminder; test covers it |
+| 4 | should-fix (harm) | A backlog's reminders fall due together and each email opened its own connection | Fixed: mail uses a pool of five connections; noted in DEVELOPMENT.md |
+| 5 | should-fix (harm) | The rollback steps recorded escalations against the wrong person | Fixed: they are set aside in a backup table and restored on re-upgrade; run on the development database and undone |
+| 6 | should-fix (harm) | After a rollback and re-upgrade, old clocks would escalate claims at once | Fixed: restore steps restart the clocks |
+| 7 | nit | One failed notification stopped the rest | Fixed: each is sent on its own |
+| 8 | nit | With frequent restarts and a long interval the check might never run | Fixed: it also runs 30 seconds after starting |
+| 9 | self-found (from PR #4) | The mail timeouts were passed where nodemailer ignores them | Fixed with finding 4; test covers it |

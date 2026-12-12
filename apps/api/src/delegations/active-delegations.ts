@@ -32,6 +32,8 @@ export async function delegatorsCoveredBy(db: Db, actor: AuthUser): Promise<{ id
 }
 
 export interface StepParty {
+  /** Everyone an escalation moved this step from. */
+  escalatedFrom?: string[];
   status: ApprovalStepStatus;
   approverId: string | null;
   decidedById: string | null;
@@ -46,5 +48,16 @@ export function hasOtherStep(userId: string, steps: StepParty[]): boolean {
     (s) =>
       (s.status === ApprovalStepStatus.APPROVED && s.decidedById === userId) ||
       (s.status === ApprovalStepStatus.WAITING && s.approverId === userId),
+  );
+}
+
+/**
+ * Whether this person may not stand in on the current step: another step is theirs, or the step
+ * was escalated away from them, which covering for the new approver must not undo.
+ */
+export function cannotCover(userId: string, steps: StepParty[]): boolean {
+  return (
+    hasOtherStep(userId, steps) ||
+    steps.some((s) => s.status === ApprovalStepStatus.PENDING && (s.escalatedFrom ?? []).includes(userId))
   );
 }

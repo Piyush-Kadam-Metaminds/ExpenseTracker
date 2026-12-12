@@ -48,7 +48,7 @@ export function ApprovalLimitCard({ canEdit }: { canEdit: boolean }) {
       </p>
       <div className="mt-4 space-y-4">
         <ErrorBanner message={error} />
-        {done && <Notice>Saved. This applies to claims already waiting too.</Notice>}
+        {done && <Notice>Saved. This applies to claims already waiting too. Each approver is reminded before a claim moves on from them.</Notice>}
       </div>
       {canEdit && saved !== null && (
         <form method="post" onSubmit={(e) => void onSubmit(e)} className="mt-2 flex flex-wrap items-end gap-3">

@@ -10,13 +10,14 @@ import { asSystem, asTenant } from '../prisma/tenant-context';
 import { activeFinanceIds, chainCanFinish, CoverageStep } from './finance-coverage';
 
 const HOUR = 3_600_000;
+const FIRST_CHECK_MS = 30_000;
 
 type Outcome = { kind: 'gone' } | { kind: 'overdue' } | { kind: 'moved'; from: { id: string; name: string }; to: { id: string; name: string } };
 
 /**
  * Chases approvals nobody has acted on. Halfway through the company's limit (48 hours by
  * default) the approver gets a reminder. At the limit the step moves to their manager, or
- * further up, or to an admin. A finance step stays with finance, and admins are told.
+ * further up, or to an admin, but never before half a limit has passed since the reminder. A finance step stays with finance, and admins are told.
  * Every change is conditional on the step not having moved, so several API instances can run
  * this at once.
  */
@@ -24,6 +25,7 @@ type Outcome = { kind: 'gone' } | { kind: 'overdue' } | { kind: 'moved'; from: {
 export class EscalationService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(EscalationService.name);
   private timer?: NodeJS.Timeout;
+  private firstRun?: NodeJS.Timeout;
   private running = false;
 
   constructor(
@@ -36,10 +38,14 @@ export class EscalationService implements OnModuleInit, OnModuleDestroy {
     if (this.env.approvalCheckMinutes <= 0) return;
     this.timer = setInterval(() => void this.tick(), this.env.approvalCheckMinutes * 60_000);
     this.timer.unref();
+    // Soon after starting too, so frequent restarts cannot keep it from ever running.
+    this.firstRun = setTimeout(() => void this.tick(), FIRST_CHECK_MS);
+    this.firstRun.unref();
   }
 
   onModuleDestroy() {
     clearInterval(this.timer);
+    clearTimeout(this.firstRun);
   }
 
   private async tick() {
@@ -81,18 +87,19 @@ export class EscalationService implements OnModuleInit, OnModuleDestroy {
         expense: { status: ExpenseStatus.SUBMITTED },
         OR: [
           { pendingSince: { lte: remindBefore }, remindedAt: null },
-          { pendingSince: { lte: overdueBefore }, overdueAt: null },
+          // Nothing moves until its approver has had half the limit since the reminder.
+          { pendingSince: { lte: overdueBefore }, remindedAt: { lte: remindBefore }, overdueAt: null },
           // Still stuck: chase again once per limit.
           { overdueAt: { lte: overdueBefore } },
         ],
       },
-      select: { id: true, expenseId: true, pendingSince: true },
+      select: { id: true, expenseId: true, pendingSince: true, remindedAt: true },
       orderBy: { pendingSince: 'asc' },
     });
     for (const step of steps) {
       try {
-        if (step.pendingSince! <= overdueBefore) await this.escalate(tenantId, step.id, step.expenseId, hours, now, overdueBefore);
-        else await this.remind(tenantId, step.id, step.expenseId, step.pendingSince!, now);
+        if (step.remindedAt === null) await this.remind(tenantId, step.id, step.expenseId, step.pendingSince!, now);
+        else await this.escalate(tenantId, step.id, step.expenseId, hours, now);
       } catch (e) {
         // Usually a decision landing at the same moment; the next run looks again.
         this.logger.warn(`Approval check for expense ${step.expenseId} skipped: ${String(e)}`);
@@ -108,7 +115,9 @@ export class EscalationService implements OnModuleInit, OnModuleDestroy {
     if (res.count === 1) await this.notifications.approvalReminder(tenantId, expenseId);
   }
 
-  private async escalate(tenantId: string, id: string, expenseId: string, hours: number, now: Date, overdueBefore: Date) {
+  private async escalate(tenantId: string, id: string, expenseId: string, hours: number, now: Date) {
+    const overdueBefore = new Date(now.getTime() - hours * HOUR);
+    const remindBefore = new Date(now.getTime() - (hours * HOUR) / 2);
     const outcome = await serializable(this.prisma, async (tx): Promise<Outcome> => {
       const expense = await tx.expense.findFirst({
         where: { id: expenseId, tenantId, status: ExpenseStatus.SUBMITTED },
@@ -119,7 +128,8 @@ export class EscalationService implements OnModuleInit, OnModuleDestroy {
         step?.status === ApprovalStepStatus.PENDING &&
         step.pendingSince !== null &&
         step.pendingSince <= overdueBefore &&
-        (step.overdueAt === null || step.overdueAt <= overdueBefore);
+        step.remindedAt !== null &&
+        (step.overdueAt === null ? step.remindedAt <= remindBefore : step.overdueAt <= overdueBefore);
       if (!expense || !step || !due) return { kind: 'gone' };
 
       const from = expense.approver;
@@ -179,6 +189,8 @@ export class EscalationService implements OnModuleInit, OnModuleDestroy {
     const suitable = (p: { id: string; status: UserStatus; roles: Role[] }) => {
       if (tried.has(p.id) || p.id === claim.userId || p.status !== UserStatus.ACTIVE) return false;
       if (!p.roles.some((r) => FILERS.includes(r)) || hasOtherStep(p.id, claim.steps)) return false;
+      // Named on a step someone approved for them: that level of review would be theirs twice.
+      if (claim.steps.some((s) => s.status === ApprovalStepStatus.APPROVED && s.approverId === p.id)) return false;
       const steps = claim.steps.map((s) => (s.id === step.id ? { ...s, approverId: p.id } : s));
       return chainCanFinish({ userId: claim.userId, steps }, finance);
     };

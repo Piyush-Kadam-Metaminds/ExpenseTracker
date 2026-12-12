@@ -32,6 +32,12 @@ describe('Approval reminders and escalation', () => {
     await admin.agent.patch('/company').send({ approvalSlaHours: 48 }).expect(200);
   });
 
+  /** Lets a whole limit pass, from hour `from`: the reminder, then the move. */
+  const limitPasses = async (from = 0) => {
+    await job.runOnce(inHours(from + 24.5));
+    await prisma.notification.deleteMany({});
+    await job.runOnce(inHours(from + 49));
+  };
   const submitted = async (s: Session) => {
     const res = await s.agent
       .post('/expenses')
@@ -75,14 +81,13 @@ describe('Approval reminders and escalation', () => {
 
   it('gives each new approver the full time, and stops at the top without going back', async () => {
     const id = await submitted(dev);
-    await job.runOnce(inHours(49)); // Lead to Head
+    await limitPasses(); // Lead to Head
     await job.runOnce(inHours(60));
     expect((await claim(id)).approver?.id).toBe(head.id);
-    await job.runOnce(inHours(98)); // Head to Admin
+    await limitPasses(49); // Head to Admin
     expect((await claim(id)).approver?.id).toBe(admin.id);
 
-    await prisma.notification.deleteMany({});
-    await job.runOnce(inHours(147)); // nobody left
+    await limitPasses(98); // nobody left
     await job.runOnce(inHours(148));
     expect((await claim(id)).approver?.id).toBe(admin.id);
     expect(await titles(admin)).toEqual(["Overdue: Dev's expense is waiting for your approval"]);
@@ -94,7 +99,7 @@ describe('Approval reminders and escalation', () => {
     // Lead files; Head is the approver, whose manager is Admin, who is already step 2.
     await rule([{ kind: 'REPORTING_MANAGER' }, { kind: 'SPECIFIC_USER', userId: admin.id }]);
     const id = await submitted(lead);
-    await job.runOnce(inHours(49));
+    await limitPasses();
     expect((await claim(id)).approver?.id).toBe(head.id);
     expect(await titles(head)).toEqual(["Overdue: Lead's expense is waiting for your approval"]);
     expect(await titles(admin)).toEqual(["Lead's expense is overdue for approval"]);
@@ -103,7 +108,7 @@ describe('Approval reminders and escalation', () => {
   it('never moves a step to the only person who could approve a later finance step', async () => {
     await rule([{ kind: 'REPORTING_MANAGER' }, { kind: 'FINANCE' }]);
     const id = await submitted(lead); // Head, then finance (only Admin)
-    await job.runOnce(inHours(49));
+    await limitPasses();
     expect((await claim(id)).approver?.id).toBe(head.id);
     await head.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
     await admin.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
@@ -117,9 +122,48 @@ describe('Approval reminders and escalation', () => {
     await prisma.notification.deleteMany({});
     await job.runOnce(inHours(20));
     expect(await titles(admin)).toEqual([]);
-    await job.runOnce(inHours(49));
+    await limitPasses();
     expect(await claim(id)).toMatchObject({ approver: null, awaitingRole: 'FINANCE' });
     expect(await titles(admin)).toEqual(["Overdue: Dev's expense is waiting for your approval"]);
+  });
+
+  it('never moves a claim whose approver was not reminded first, even when the limit is lowered', async () => {
+    const id = await submitted(dev);
+    await job.runOnce(inHours(10));
+    await admin.agent.patch('/company').send({ approvalSlaHours: 4 }).expect(200);
+    await job.runOnce(inHours(10));
+    expect((await claim(id)).approver?.id).toBe(lead.id);
+    expect(await titles(lead)).toEqual(["Reminder: Dev's expense is waiting for your approval"]);
+    await job.runOnce(inHours(11));
+    expect((await claim(id)).approver?.id).toBe(lead.id);
+    await job.runOnce(inHours(12.1));
+    expect((await claim(id)).approver?.id).toBe(head.id);
+  });
+
+  it('keeps the earlier approver out even when they cover for the new one', async () => {
+    await head.agent.post('/delegations').send({ delegateId: lead.id, startDate: today(), endDate: today() }).expect(201);
+    const id = await submitted(dev);
+    await limitPasses();
+    expect(await titles(lead)).toEqual(["Dev's expense moved to Head"]);
+    const seen = (await lead.agent.get(`/expenses/${id}`).expect(200)).body;
+    expect(seen).toMatchObject({ coveredBy: null, permissions: { canDecide: false } });
+    expect((await lead.agent.get('/expenses?view=approvals').expect(200)).body.items).toEqual([]);
+    const refused = await lead.agent.post(`/expenses/${id}/approve`).send({}).expect(403);
+    expect(refused.body.message).toMatch(/moved on from you to Head/);
+    await head.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+    await prisma.delegation.deleteMany({});
+  });
+
+  it('never moves a step to the named approver of a step someone approved for them', async () => {
+    // Head (approved by Cover for Head), then Lead, whose manager is Head: must skip to Admin.
+    const cover = await invite(app, admin, { name: 'Cover', managerId: admin.id });
+    await rule([{ kind: 'SPECIFIC_USER', userId: head.id }, { kind: 'SPECIFIC_USER', userId: lead.id }]);
+    await head.agent.post('/delegations').send({ delegateId: cover.id, startDate: today(), endDate: today() }).expect(201);
+    const id = await submitted(dev);
+    await cover.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+    await limitPasses();
+    expect((await claim(id)).approver?.id).toBe(admin.id);
+    await prisma.delegation.deleteMany({});
   });
 
   it('starts the clock for a waiting claim that has no start time', async () => {
@@ -127,7 +171,7 @@ describe('Approval reminders and escalation', () => {
     await prisma.expenseApproval.updateMany({ where: { expenseId: id }, data: { pendingSince: null } });
     await job.runOnce(inHours(100));
     expect((await claim(id)).approver?.id).toBe(lead.id);
-    await job.runOnce(inHours(149));
+    await limitPasses(100);
     expect((await claim(id)).approver?.id).toBe(head.id);
   });
 
@@ -157,6 +201,7 @@ describe('Approval reminders and escalation', () => {
     await theirs.agent.post(`/expenses/${made.body.id}/submit`).expect(200);
 
     const id = await submitted(dev);
+    await job.runOnce(inHours(2.5));
     await job.runOnce(inHours(5));
     expect((await claim(id)).approver?.id).toBe(head.id);
     expect((await other.agent.get(`/expenses/${made.body.id}`).expect(200)).body.approver.id).toBe(other.id);

@@ -1,7 +1,8 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ExpenseAction, ExpenseStatus, NotificationType, UserStatus } from '@prisma/client';
+import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, NotificationType, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { APP_ENV, AppEnv } from '../config/env';
+import { hasOtherStep, inForceToday } from '../delegations/active-delegations';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from './mail.service';
 import { renderEmail } from './templates';
@@ -35,7 +36,7 @@ export class NotificationsService {
     try {
       const e = await this.prisma.expense.findFirst({
         where: { id: expenseId, tenantId: actor.tenantId },
-        include: { user: { select: { id: true, name: true } }, category: { select: { name: true } } },
+        include: { user: { select: { id: true, name: true } }, category: { select: { name: true } }, approver: { select: { name: true } } },
       });
       if (!e) return;
       const what = `${e.currency} ${e.amount.toFixed(2)} at ${e.merchant} (${e.category.name})`;
@@ -58,7 +59,15 @@ export class NotificationsService {
           : e.awaitingRole
             ? (
                 await this.prisma.user.findMany({
-                  where: { tenantId: e.tenantId, status: UserStatus.ACTIVE, roles: { has: e.awaitingRole }, id: { not: e.userId } },
+                  where: {
+                    tenantId: e.tenantId,
+                    status: UserStatus.ACTIVE,
+                    roles: { has: e.awaitingRole },
+                    id: { not: e.userId },
+                    // Not the ones who approve another step of this claim.
+                    approvalSteps: { none: { expenseId: e.id, status: ApprovalStepStatus.WAITING } },
+                    stepDecisions: { none: { expenseId: e.id, status: ApprovalStepStatus.APPROVED } },
+                  },
                   select: { id: true },
                 })
               ).map((u) => u.id)
@@ -66,6 +75,11 @@ export class NotificationsService {
         for (const userId of ids) {
           if (userId === actor.id) continue;
           await this.deliver({ tenantId: e.tenantId, userId, type: NotificationType.EXPENSE_SUBMITTED, title, body: [what, ...lines].join('\n'), link, actionLabel: 'Review it' });
+        }
+        const delegateId = e.approverId ? await this.delegateFor(e.tenantId, e.id, e.approverId) : undefined;
+        if (delegateId && delegateId !== e.userId && delegateId !== actor.id) {
+          const body = [what, ...lines, `You are covering approvals for ${e.approver?.name ?? 'a colleague'}.`].join('\n');
+          await this.deliver({ tenantId: e.tenantId, userId: delegateId, type: NotificationType.EXPENSE_SUBMITTED, title, body, link, actionLabel: 'Review it' });
         }
       };
 
@@ -108,18 +122,100 @@ export class NotificationsService {
   /** Tells a manager that approvals moved to them when someone on their team was deactivated. */
   async approvalsReassigned(tenantId: string, toUserId: string, count: number, fromName: string): Promise<void> {
     try {
-      await this.deliver({
+      const notice = {
         tenantId,
-        userId: toUserId,
         type: NotificationType.APPROVALS_REASSIGNED,
-        title: `${count} approval${count === 1 ? '' : 's'} moved to you`,
-        body: `${fromName} was deactivated, so the expenses waiting for their approval now wait for yours.`,
         link: '/approvals',
         actionLabel: 'Open approvals',
+      };
+      const what = `${count} approval${count === 1 ? '' : 's'}`;
+      await this.deliver({
+        ...notice,
+        userId: toUserId,
+        title: `${what} moved to you`,
+        body: `${fromName} was deactivated, so the expenses waiting for their approval now wait for yours.`,
       });
+      const cover = await this.prisma.delegation.findFirst({
+        where: { ...(await inForceToday(this.prisma, tenantId)), delegatorId: toUserId },
+        select: { delegateId: true, delegator: { select: { name: true } } },
+      });
+      if (cover) {
+        await this.deliver({
+          ...notice,
+          userId: cover.delegateId,
+          title: `${what} moved to ${cover.delegator.name}, whom you are covering`,
+          body: `${fromName} was deactivated, so the expenses waiting for their approval moved to ${cover.delegator.name}. You can decide the ones that are not your own.`,
+        });
+      }
     } catch (err) {
       this.logger.error(`Reassignment notification failed: ${String(err)}`);
     }
+  }
+
+  /** Tells the delegate, and the delegator when someone else made the change. */
+  async delegationChanged(
+    actor: AuthUser,
+    d: { startDate: string; endDate: string; delegator: { id: string; name: string }; delegate: { id: string; name: string } },
+    change: 'created' | 'cancelled',
+  ): Promise<void> {
+    const dates = d.startDate === d.endDate ? `on ${d.startDate}` : `from ${d.startDate} to ${d.endDate}`;
+    const created = change === 'created';
+    const base = { tenantId: actor.tenantId, type: NotificationType.DELEGATION_CHANGED };
+    const notices: Notice[] = [
+      {
+        ...base,
+        userId: d.delegate.id,
+        title: created ? `You are covering approvals for ${d.delegator.name}` : `You no longer cover approvals for ${d.delegator.name}`,
+        body: created
+          ? `${d.delegator.name}'s approvals are delegated to you ${dates}.\nClaims waiting on them appear in your Approvals list on those days.`
+          : `The delegation ${dates} was cancelled.`,
+        link: '/approvals',
+        actionLabel: 'Open approvals',
+      },
+      {
+        ...base,
+        userId: d.delegator.id,
+        title: created ? `${d.delegate.name} is covering your approvals` : `${d.delegate.name} no longer covers your approvals`,
+        body: created ? `${actor.name} delegated your approvals ${dates}.` : `The delegation ${dates} was cancelled by ${actor.name}.`,
+        link: '/account',
+        actionLabel: 'See your delegations',
+      },
+    ];
+    try {
+      for (const n of notices) if (n.userId !== actor.id) await this.deliver(n);
+    } catch (err) {
+      this.logger.error(`Delegation notification failed: ${String(err)}`);
+    }
+  }
+
+  /** Tells people relying on someone for cover that this person is now away on some of those days too. */
+  async coverIsAway(tenantId: string, away: { id: string; name: string }, reliantIds: string[]): Promise<void> {
+    try {
+      for (const userId of reliantIds) {
+        await this.deliver({
+          tenantId,
+          userId,
+          type: NotificationType.DELEGATION_CHANGED,
+          title: `${away.name} will also be away while covering your approvals`,
+          body: `${away.name} has delegated their own approvals for some of the same days. They can still decide yours, or you can choose someone else.`,
+          link: '/account',
+          actionLabel: 'See your delegations',
+        });
+      }
+    } catch (err) {
+      this.logger.error(`Delegation notification failed: ${String(err)}`);
+    }
+  }
+
+  /** The person covering this approver today, unless they approve another step of the claim. */
+  private async delegateFor(tenantId: string, expenseId: string, approverId: string): Promise<string | undefined> {
+    const row = await this.prisma.delegation.findFirst({
+      where: { ...(await inForceToday(this.prisma, tenantId)), delegatorId: approverId },
+      select: { delegateId: true },
+    });
+    if (!row) return undefined;
+    const steps = await this.prisma.expenseApproval.findMany({ where: { tenantId, expenseId } });
+    return hasOtherStep(row.delegateId, steps) ? undefined : row.delegateId;
   }
 
   async list(actor: AuthUser, limit: number, unreadOnly: boolean) {

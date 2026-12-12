@@ -212,8 +212,44 @@ describe('Multi-level approval routing', () => {
     await admin.agent.patch(`/users/${spare.id}`).send({ roles: ['EMPLOYEE'] }).expect(200);
     // Admin is now the only one: admin cannot drop Finance.
     const refused = await admin.agent.patch(`/users/${admin.id}`).send({ roles: ['ADMIN', 'EMPLOYEE'] }).expect(409);
-    expect(refused.body.message).toMatch(/waiting for finance approval/);
+    expect(refused.body.message).toMatch(/need finance approval/);
     await admin.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+  });
+
+  it('nobody takes a finance step when a later step is theirs by name', async () => {
+    await rule({ name: 'Finance then admin', priority: 1, categoryId: food, steps: [{ kind: 'FINANCE' }, { kind: 'SPECIFIC_USER', userId: admin.id }] }).expect(201);
+    const id = await claim(dev, 100, food);
+    await dev.agent.post(`/expenses/${id}/submit`).expect(200);
+    await admin.agent.post(`/expenses/${id}/approve`).send({}).expect(403);
+    await fin.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+    await admin.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+  });
+
+  it('skips a finance step it cannot fill with a different person', async () => {
+    await rule({ name: 'Three finance', priority: 1, categoryId: food, steps: [{ kind: 'FINANCE' }, { kind: 'FINANCE' }, { kind: 'FINANCE' }] }).expect(201);
+    const id = await claim(dev, 100, food);
+    await dev.agent.post(`/expenses/${id}/submit`).expect(200);
+    // Only Admin and Fin hold Finance.
+    expect((await steps(dev, id)).map((s) => s.status)).toEqual(['PENDING', 'WAITING', 'SKIPPED']);
+    await admin.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+    await fin.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+    expect((await dev.agent.get(`/expenses/${id}`).expect(200)).body.status).toBe('APPROVED');
+  });
+
+  it('refuses a deactivation that would move a step to the person a later finance step needs', async () => {
+    const solo = await registerCompany(app, 'Solo Finance');
+    const boss = await invite(app, solo, { name: 'Boss', managerId: solo.id });
+    const staff = await invite(app, solo, { name: 'Staff', managerId: boss.id });
+    const cat = await categoryId(staff, 'FOOD_TRANSPORT');
+    await solo.agent
+      .post('/approval-rules')
+      .send({ name: 'Manager then finance', priority: 1, steps: [{ kind: 'REPORTING_MANAGER' }, { kind: 'FINANCE' }] })
+      .expect(201);
+    const id = await claim(staff, 100, cat);
+    await staff.agent.post(`/expenses/${id}/submit`).expect(200);
+    const refused = await solo.agent.post(`/users/${boss.id}/deactivate`).expect(409);
+    expect(refused.body.message).toMatch(/need finance approval/);
+    expect((await steps(staff, id))[0].approver?.id).toBe(boss.id);
   });
 
   it('refuses a deactivation that would give one person two steps of the same chain', async () => {

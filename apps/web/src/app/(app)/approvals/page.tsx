@@ -2,11 +2,13 @@
 
 import { LoadMore } from '@/components/load-more';
 import { ExpenseTable } from '@/components/expense-table';
+import { useSession } from '@/components/session';
 import { Card, EmptyState, ErrorBanner, PageHeader, Spinner } from '@/components/ui';
 import { money } from '@/lib/format';
 import { useExpenseList } from '@/lib/use-expense-list';
 
 export default function ApprovalsPage() {
+  const { me } = useSession();
   const list = useExpenseList('view=approvals');
   const { items, error, total } = list;
   const allLoaded = !!items && items.length === total;
@@ -26,7 +28,7 @@ export default function ApprovalsPage() {
       <Card>
         {!items ? <Spinner /> : items.length === 0 ? <EmptyState title="You are all caught up" /> : (
           <>
-            <ExpenseTable items={items} showOwner />
+            <ExpenseTable items={items} showOwner approverId={me.id} />
             <LoadMore shown={items.length} total={total} busy={list.loadingMore} error={list.moreError} onClick={() => void list.loadMore()} />
           </>
         )}

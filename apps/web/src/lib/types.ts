@@ -13,7 +13,11 @@ export interface Me {
   department: Ref | null;
   manager: Ref | null;
   tenant: { id: string; name: string; baseCurrency: string; timezone: string };
+  /** Whether the Approvals page is of use: by role, by covering someone, or by a claim waiting on them. */
+  approves: boolean;
 }
+
+export interface Delegation { id: string; startDate: string; endDate: string; delegator: Ref; delegate: Ref }
 
 export interface Category { id: string; code: string; name: string; receiptRequiredAbove: string }
 export interface Department { id: string; name: string; code: string; head?: Ref | null }
@@ -107,6 +111,8 @@ export interface Expense {
   user: Ref & { email: string };
   approver: Ref | null;
   awaitingRole: Role | null;
+  /** Who can decide it today because the approver is away. */
+  coveredBy: (Ref & { until: string }) | null;
   approvalSteps: ApprovalStep[];
   receipts: Receipt[];
   events: ExpenseEvent[];

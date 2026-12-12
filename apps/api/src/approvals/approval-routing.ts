@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { ApprovalStepKind, ApprovalStepStatus, Prisma, Role, UserStatus } from '@prisma/client';
+import { activeFinanceIds } from './finance-coverage';
 
 export interface ClaimForRouting {
   tenantId: string;
@@ -41,7 +42,7 @@ type Person = { id: string; name: string; status: UserStatus } | null | undefine
  * Works out who approves a claim, in order. The first active rule (lowest priority number, then
  * oldest) whose conditions all match supplies the steps; with no match, the reporting manager
  * approves. A step is skipped, with the reason kept, when nobody fills it, when it would be the
- * filer, or when that person already approves an earlier step. At least one step must remain.
+ * filer, or when that person already approves another step. At least one step must remain.
  */
 export async function buildChain(tx: Prisma.TransactionClient, claim: ClaimForRouting): Promise<Chain> {
   const owner = await tx.user.findFirstOrThrow({
@@ -86,17 +87,7 @@ export async function buildChain(tx: Prisma.TransactionClient, claim: ClaimForRo
     };
 
     if (spec.kind === ApprovalStepKind.FINANCE) {
-      // Someone in finance who neither filed it nor approves an earlier step.
-      const others = await tx.user.count({
-        where: {
-          tenantId: claim.tenantId,
-          status: UserStatus.ACTIVE,
-          roles: { has: Role.FINANCE },
-          id: { notIn: [owner.id, ...chosen] },
-        },
-      });
-      if (others === 0) skip('No one in finance other than the filer or earlier approvers');
-      else step.awaitingRole = Role.FINANCE;
+      step.awaitingRole = Role.FINANCE;
     } else {
       let person: Person;
       let missing: string;
@@ -136,6 +127,17 @@ export async function buildChain(tx: Prisma.TransactionClient, claim: ClaimForRo
       }
     }
     steps.push(step);
+  }
+
+  // Each finance step needs its own person: not the filer, and not anyone named on another step.
+  const finance = steps.filter((s) => s.awaitingRole === Role.FINANCE);
+  if (finance.length > 0) {
+    const free = (await activeFinanceIds(tx, claim.tenantId)).filter((id) => id !== owner.id && !chosen.has(id)).length;
+    for (const step of finance.slice(free)) {
+      step.awaitingRole = null;
+      step.status = ApprovalStepStatus.SKIPPED;
+      step.note = 'No one in finance other than the filer or other approvers';
+    }
   }
 
   const first = steps.find((s) => s.status === ApprovalStepStatus.WAITING);

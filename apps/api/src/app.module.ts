@@ -5,6 +5,7 @@ import { ApprovalsModule } from './approvals/approvals.module';
 import { AuthModule } from './auth/auth.module';
 import { AuthGuard } from './common/auth.guard';
 import { APP_ENV, AppEnv, loadEnv } from './config/env';
+import { DelegationsModule } from './delegations/delegations.module';
 import { ExpensesModule } from './expenses/expenses.module';
 import { HealthController } from './health/health.controller';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -38,6 +39,7 @@ class EnvModule {}
     OrgModule,
     ExpensesModule,
     ApprovalsModule,
+    DelegationsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],

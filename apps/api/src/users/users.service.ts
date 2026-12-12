@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Inject, Injectable, NotFoundExc
 import { ApprovalStepStatus, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { assertFinanceCoverage } from '../approvals/finance-coverage';
+import { fromDateString, toDateString, todayIn } from '../common/dates';
 import { serializable } from '../common/serializable';
 import { INVITE_TTL_DAYS, newToken } from '../common/security';
 import { APP_ENV, AppEnv } from '../config/env';
@@ -117,6 +118,9 @@ export class UsersService {
     if (user.status === UserStatus.DEACTIVATED) return this.get(actor.tenantId, id);
 
     let moved: { to: string; count: number } | undefined;
+    let ended: Prisma.DelegationGetPayload<{
+      include: { delegator: { select: { id: true; name: true } }; delegate: { select: { id: true; name: true } } };
+    }>[] = [];
     const result = await serializable(this.prisma, async (tx) => {
       const pendingWhere = { tenantId: actor.tenantId, approverId: id, status: ExpenseStatus.SUBMITTED };
       const pending = await tx.expense.findMany({ where: pendingWhere, select: { userId: true } });
@@ -128,7 +132,6 @@ export class UsersService {
         expense: { status: ExpenseStatus.SUBMITTED },
       };
       const later = await tx.expenseApproval.findMany({ where: laterWhere, select: { expense: { select: { userId: true } } } });
-      if (user.roles.includes(Role.FINANCE)) await assertFinanceCoverage(tx, actor.tenantId, id);
       const owners = [...pending.map((e) => e.userId), ...later.map((step) => step.expense.userId)];
       if (owners.length > 0) {
         const target = user.managerId
@@ -156,8 +159,11 @@ export class UsersService {
           where: {
             tenantId: actor.tenantId,
             expenseId: { in: affected.map((step) => step.expenseId) },
-            approverId: target.id,
-            status: { in: [ApprovalStepStatus.PENDING, ApprovalStepStatus.WAITING, ApprovalStepStatus.APPROVED] },
+            OR: [
+              { approverId: target.id, status: { in: [ApprovalStepStatus.PENDING, ApprovalStepStatus.WAITING, ApprovalStepStatus.APPROVED] } },
+              // Approved while covering for someone else.
+              { decidedById: target.id, status: ApprovalStepStatus.APPROVED },
+            ],
           },
         });
         if (clashes > 0) {
@@ -176,7 +182,16 @@ export class UsersService {
           data: { approverId: target.id, note: `Moved from ${user.name}, who was deactivated` },
         });
         if (pending.length > 0) moved = { to: target.id, count: pending.length };
+        // The manager may have been the person a later finance step needed.
+        await assertFinanceCoverage(tx, actor.tenantId, id, affected.map((step) => step.expenseId));
       }
+      if (user.roles.includes(Role.FINANCE)) await assertFinanceCoverage(tx, actor.tenantId, id);
+      const open = { tenantId: actor.tenantId, cancelledAt: null, endDate: { gte: await this.today(tx, actor.tenantId) } };
+      ended = await tx.delegation.findMany({
+        where: { ...open, OR: [{ delegatorId: id }, { delegateId: id }] },
+        include: { delegator: { select: { id: true, name: true } }, delegate: { select: { id: true, name: true } } },
+      });
+      await tx.delegation.updateMany({ where: { tenantId: actor.tenantId, id: { in: ended.map((d) => d.id) } }, data: { cancelledAt: new Date() } });
       return tx.user.update({
         where: { id },
         data: { status: UserStatus.DEACTIVATED, inviteTokenHash: null, inviteExpiresAt: null },
@@ -184,6 +199,13 @@ export class UsersService {
       });
     });
     if (moved && moved.to !== actor.id) await this.notifications.approvalsReassigned(actor.tenantId, moved.to, moved.count, user.name);
+    for (const d of ended) {
+      await this.notifications.delegationChanged(
+        actor,
+        { ...d, startDate: toDateString(d.startDate), endDate: toDateString(d.endDate) },
+        'cancelled',
+      );
+    }
     return result;
   }
 
@@ -228,6 +250,11 @@ export class UsersService {
         throw new BadRequestException('Manager not found or deactivated');
       }
     }
+  }
+
+  private async today(tx: Prisma.TransactionClient, tenantId: string) {
+    const { timezone } = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { timezone: true } });
+    return fromDateString(todayIn(timezone));
   }
 
   private async ensureManagerRole(tx: Prisma.TransactionClient, tenantId: string, managerId: string) {

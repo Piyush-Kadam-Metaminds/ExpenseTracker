@@ -259,3 +259,18 @@ One fresh reviewer compared nodemailer 7 and 10 through the app's own mail code 
 | 2 | should-fix | The 10-second connection limit now also covers the greeting and TLS, so slow servers that used to work would fail | Fixed: 30 seconds |
 | 3 | nit | Mail is lost when a server drops 5 connections in a row; version 7 tried for ever and logged nothing | Recorded: an error in the log is better than silent retries; it is in the deployment steps |
 | 4 | nit | The pull request did not name the advisories or the changes in behaviour | Fixed |
+
+# Review record: simultaneous approvals take turns (PR #18)
+
+One round, one fresh reviewer (correctness plus a harm check, because the helper is shared), on commit 928961c. The fixes are in the commit "Fix review findings on taking turns".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Deactivating and editing people used what was read before the wait: two admins could deactivate each other, and waiting claims could go to a former manager | Fixed: the person and the admin's own access are read again inside the transaction, which also closes the older, narrower form of this; tests cover both |
+| 2 | must-fix | One stuck query refused every change in the company, and the guide's time limits were not true | Fixed: the next may start after 2 seconds, test with a real row lock; the guide says what is limited and what is not |
+| 3 | should-fix | A bulk approval could wait 10 seconds for each claim | Fixed: it stops at the first turn that does not come, or after 18 seconds, and names the claims it left |
+| 4 | should-fix | One busy company could hold up the escalation job for all | Fixed: the job moves on to the next company |
+| 5 | should-fix | One person sending many changes delays colleagues in the same company | Recorded: a turn normally takes a few hundredths of a second, and nothing is lost; sharing turns per person can follow if it happens |
+| 6 | nit | Calling the helper inside itself failed only after 10 seconds, with a misleading message | Fixed: it fails at once |
+| 7 | nit | Giving up on a turn looked like an ordinary clash and was not logged | Fixed: its own message, and a warning in the log |
+| 8 | nit | Receipt uploads stay in memory while they wait | Recorded: at most 10 MB each for at most 10 seconds |

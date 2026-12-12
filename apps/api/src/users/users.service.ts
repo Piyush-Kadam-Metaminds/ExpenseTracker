@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { assertFinanceCoverage } from '../approvals/finance-coverage';
@@ -77,14 +77,16 @@ export class UsersService {
   }
 
   async update(actor: AuthUser, id: string, dto: UpdateUserDto) {
-    const existing = await this.findInTenant(actor.tenantId, id);
+    await this.findInTenant(actor.tenantId, id);
     if (id === actor.id && dto.roles && !dto.roles.includes(Role.ADMIN)) {
       throw new BadRequestException('You cannot remove your own admin role');
     }
-    await this.assertRefs(actor.tenantId, id, dto.departmentId, dto.managerId);
-    const losesFinance = existing.roles.includes(Role.FINANCE) && dto.roles !== undefined && !dto.roles.includes(Role.FINANCE);
     try {
       return await serializable(this.prisma, async (tx) => {
+        await this.assertStillAdmin(tx, actor);
+        const existing = await this.findInTenant(actor.tenantId, id, tx);
+        await this.assertRefs(actor.tenantId, id, dto.departmentId, dto.managerId, tx);
+        const losesFinance = existing.roles.includes(Role.FINANCE) && dto.roles !== undefined && !dto.roles.includes(Role.FINANCE);
         if (losesFinance) await assertFinanceCoverage(tx, actor.tenantId, existing.id);
         const updated = await tx.user.update({
           where: { id: existing.id },
@@ -114,7 +116,7 @@ export class UsersService {
    */
   async deactivate(actor: AuthUser, id: string) {
     if (id === actor.id) throw new BadRequestException('You cannot deactivate your own account');
-    const user = await this.findInTenant(actor.tenantId, id);
+    let user = await this.findInTenant(actor.tenantId, id);
     if (user.status === UserStatus.DEACTIVATED) return this.get(actor.tenantId, id);
 
     let moved: { to: string; count: number } | undefined;
@@ -123,6 +125,10 @@ export class UsersService {
     }>[] = [];
     const result = await serializable(this.prisma, async (tx) => {
       moved = undefined;
+      ended = [];
+      await this.assertStillAdmin(tx, actor);
+      user = await this.findInTenant(actor.tenantId, id, tx);
+      if (user.status === UserStatus.DEACTIVATED) return tx.user.findFirstOrThrow({ where: { id, tenantId: actor.tenantId }, select: USER_SELECT });
       const pendingWhere = { tenantId: actor.tenantId, approverId: id, status: ExpenseStatus.SUBMITTED };
       const pending = await tx.expense.findMany({ where: pendingWhere, select: { userId: true } });
       // Steps later in a chain that this person would have approved.
@@ -238,8 +244,14 @@ export class UsersService {
     return this.prisma.user.findFirstOrThrow({ where: { id, tenantId }, select: USER_SELECT });
   }
 
-  private async findInTenant(tenantId: string, id: string) {
-    const user = await this.prisma.user.findFirst({ where: { id, tenantId } });
+  /** Read again in the transaction: another admin may have removed them while they waited their turn. */
+  private async assertStillAdmin(tx: Prisma.TransactionClient, actor: AuthUser): Promise<void> {
+    const admin = await tx.user.count({ where: { id: actor.id, tenantId: actor.tenantId, status: UserStatus.ACTIVE, roles: { has: Role.ADMIN } } });
+    if (admin === 0) throw new ForbiddenException('You are no longer an admin here');
+  }
+
+  private async findInTenant(tenantId: string, id: string, db: Pick<Prisma.TransactionClient, 'user'> = this.prisma) {
+    const user = await db.user.findFirst({ where: { id, tenantId } });
     if (!user) throw new NotFoundException('Employee not found');
     return user;
   }
@@ -249,14 +261,15 @@ export class UsersService {
     selfId: string | null,
     departmentId?: string | null,
     managerId?: string | null,
+    db: Pick<Prisma.TransactionClient, 'user' | 'department'> = this.prisma,
   ) {
     if (departmentId) {
-      const dept = await this.prisma.department.findFirst({ where: { id: departmentId, tenantId } });
+      const dept = await db.department.findFirst({ where: { id: departmentId, tenantId } });
       if (!dept) throw new BadRequestException('Department not found');
     }
     if (managerId) {
       if (managerId === selfId) throw new BadRequestException('A person cannot be their own manager');
-      const manager = await this.prisma.user.findFirst({ where: { id: managerId, tenantId } });
+      const manager = await db.user.findFirst({ where: { id: managerId, tenantId } });
       if (!manager || manager.status === UserStatus.DEACTIVATED) {
         throw new BadRequestException('Manager not found or deactivated');
       }

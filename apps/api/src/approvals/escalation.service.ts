@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { FILERS } from '../common/roles';
-import { serializable } from '../common/serializable';
+import { QueueTimeout, serializable } from '../common/serializable';
 import { APP_ENV, AppEnv } from '../config/env';
 import { hasOtherStep } from '../delegations/active-delegations';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -102,6 +102,8 @@ export class EscalationService implements OnModuleInit, OnModuleDestroy {
         if (step.remindedAt === null) await this.remind(tenantId, step.id, step.expenseId, step.pendingSince!, now);
         else await this.escalate(tenantId, step.id, step.expenseId, hours, now);
       } catch (e) {
+        // This company is too busy; the others should not wait for it.
+        if (e instanceof QueueTimeout) throw e;
         // Usually a decision landing at the same moment; the next run looks again.
         this.logger.warn(`Approval check for expense ${step.expenseId} skipped: ${String(e)}`);
       }

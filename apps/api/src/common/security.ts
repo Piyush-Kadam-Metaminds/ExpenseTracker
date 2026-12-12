@@ -7,6 +7,8 @@ export const MAX_FAILED_LOGINS = 5;
 export const LOCKOUT_MINUTES = 15;
 export const INVITE_TTL_DAYS = 7;
 export const RESET_TTL_MINUTES = 60;
+/** How long the Approve link in an email works. */
+export const APPROVAL_LINK_DAYS = 3;
 /** One reset email per account per this many seconds, so the form cannot be used to flood an inbox. */
 export const RESET_COOLDOWN_SECONDS = 60;
 const BCRYPT_COST = 12;

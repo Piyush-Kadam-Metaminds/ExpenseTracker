@@ -97,3 +97,10 @@ export const STEP_STATUS_LABEL: Record<string, string> = {
 export function todayIn(timezone: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
 }
+
+/** What being over a budget does to a claim. */
+export const OVER_EFFECT: Record<BudgetControl, string> = {
+  WARN: 'This is a warning only.',
+  EXTRA_APPROVAL: 'Someone in finance must approve it.',
+  BLOCK: 'It cannot be approved until finance raises the budget.',
+};

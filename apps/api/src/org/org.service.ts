@@ -3,7 +3,7 @@ import { Prisma, UserStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateDepartmentDto, CreateProjectDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 
-const COMPANY_SELECT = { id: true, name: true, approvalSlaHours: true } satisfies Prisma.TenantSelect;
+const COMPANY_SELECT = { id: true, name: true, approvalSlaHours: true, emailApprovals: true } satisfies Prisma.TenantSelect;
 
 @Injectable()
 export class OrgService {
@@ -14,7 +14,7 @@ export class OrgService {
   }
 
   updateCompany(tenantId: string, dto: UpdateCompanyDto) {
-    return this.prisma.tenant.update({ where: { id: tenantId }, data: { approvalSlaHours: dto.approvalSlaHours }, select: COMPANY_SELECT });
+    return this.prisma.tenant.update({ where: { id: tenantId }, data: { approvalSlaHours: dto.approvalSlaHours, emailApprovals: dto.emailApprovals }, select: COMPANY_SELECT });
   }
 
   listDepartments(tenantId: string) {

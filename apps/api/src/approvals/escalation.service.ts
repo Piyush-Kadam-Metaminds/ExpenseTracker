@@ -80,6 +80,7 @@ export class EscalationService implements OnModuleInit, OnModuleDestroy {
       where: { tenantId, status: ApprovalStepStatus.PENDING, pendingSince: null },
       data: { pendingSince: now },
     });
+    await this.prisma.approvalLink.deleteMany({ where: { tenantId, expiresAt: { lte: now } } });
     const steps = await this.prisma.expenseApproval.findMany({
       where: {
         tenantId,

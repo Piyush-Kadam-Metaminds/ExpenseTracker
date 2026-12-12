@@ -7,8 +7,8 @@ import { ExpenseForm } from '@/components/expense-form';
 import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, Spinner, StatusBadge, Textarea } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
-import { ACTION_LABEL, dateTime, day, money, PAYMENT_MODE_LABEL, PAYOUT_MODE_LABEL, STEP_STATUS_LABEL } from '@/lib/format';
-import type { ApprovalStep, BudgetControl, Expense } from '@/lib/types';
+import { ACTION_LABEL, dateTime, day, money, OVER_EFFECT, PAYMENT_MODE_LABEL, PAYOUT_MODE_LABEL, STEP_STATUS_LABEL } from '@/lib/format';
+import type { ApprovalStep, Expense } from '@/lib/types';
 
 function ExpenseDetail() {
   const { id } = useParams<{ id: string }>();
@@ -287,12 +287,6 @@ function Receipts({ expense, busy, act }: { expense: Expense; busy: boolean; act
     </Card>
   );
 }
-
-const OVER_EFFECT: Record<BudgetControl, string> = {
-  WARN: 'This is a warning only.',
-  EXTRA_APPROVAL: 'Someone in finance must approve it.',
-  BLOCK: 'It cannot be approved until finance raises the budget.',
-};
 
 /** What approving this claim would leave in each budget it counts towards. */
 function BudgetEffect({ expense }: { expense: Expense }) {

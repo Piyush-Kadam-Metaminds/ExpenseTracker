@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, NotificationType, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
+import { APPROVAL_LINK_DAYS, newToken } from '../common/security';
 import { APP_ENV, AppEnv } from '../config/env';
 import { cannotCover, inForceToday } from '../delegations/active-delegations';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,6 +16,8 @@ interface Notice {
   body: string;
   link: string;
   actionLabel: string;
+  /** The claim this person is asked to approve; their email then carries an Approve link. */
+  approve?: Claim;
 }
 
 const CLAIM_INCLUDE = {
@@ -341,6 +344,7 @@ export class NotificationsService {
         body: [describe(e), ...r.lines].join('\n'),
         link: `/expenses/${e.id}`,
         actionLabel: 'Review it',
+        approve: e,
       });
     }
     return told.map((r) => r.userId);
@@ -463,14 +467,49 @@ export class NotificationsService {
     await this.prisma.notification.create({
       data: { tenantId: n.tenantId, userId: n.userId, type: n.type, title: n.title, body: n.body, link: n.link },
     });
-    await this.email(user.email, n);
+    await this.email(user.email, n, n.approve && (await this.approvalLink(n.userId, n.approve)));
   }
 
-  private async email(to: string, n: Notice) {
+  /**
+   * A link that lets this person approve this step of the claim, as submitted now, without
+   * signing in. Without one the email still goes out and leads to the app.
+   */
+  private async approvalLink(userId: string, e: Claim): Promise<string | undefined> {
+    try {
+      if (e.currentStep === null || e.submittedAt === null) return undefined;
+      const { emailApprovals } = await this.prisma.tenant.findUniqueOrThrow({ where: { id: e.tenantId }, select: { emailApprovals: true } });
+      if (!emailApprovals) return undefined;
+      const { token, hash } = newToken();
+      await this.prisma.approvalLink.create({
+        data: {
+          tenantId: e.tenantId,
+          userId,
+          expenseId: e.id,
+          position: e.currentStep,
+          submittedAt: e.submittedAt,
+          tokenHash: hash,
+          expiresAt: new Date(Date.now() + APPROVAL_LINK_DAYS * 86_400_000),
+        },
+      });
+      // After the #, so the token never reaches a web server's log or another site.
+      return `${this.env.webAppUrl}/approve#${token}`;
+    } catch (err) {
+      this.logger.error(`Approval link for expense ${e.id} failed: ${String(err)}`);
+      return undefined;
+    }
+  }
+
+  private async email(to: string, n: Notice, approveUrl?: string) {
+    const open = { label: n.actionLabel, url: `${this.env.webAppUrl}${n.link}` };
     const { text, html } = renderEmail({
       heading: n.title,
-      lines: n.body.split('\n'),
-      action: { label: n.actionLabel, url: `${this.env.webAppUrl}${n.link}` },
+      lines: [
+        ...n.body.split('\n'),
+        ...(approveUrl
+          ? [`Approve works without signing in for ${APPROVAL_LINK_DAYS} days. Do not forward this email: anyone who has it can approve this claim as you.`]
+          : []),
+      ],
+      ...(approveUrl ? { action: { label: 'Approve', url: approveUrl }, secondary: open } : { action: open }),
     });
     await this.mail.send({ to, subject: n.title, text, html });
   }

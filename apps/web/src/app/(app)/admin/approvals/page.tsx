@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ApprovalLimitCard } from '@/components/approval-limit';
+import { EmailApprovalsCard } from '@/components/email-approvals';
 import { useSession } from '@/components/session';
 import { Button, Card, EmptyState, ErrorBanner, Field, Input, PageHeader, Select, Spinner } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
@@ -187,6 +188,7 @@ export default function ApprovalRulesPage() {
           )}
         </Card>
         <ApprovalLimitCard canEdit={canEdit} />
+        <EmailApprovalsCard canEdit={canEdit} />
       </div>
     </>
   );

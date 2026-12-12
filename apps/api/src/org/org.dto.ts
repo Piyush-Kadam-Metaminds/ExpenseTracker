@@ -40,10 +40,17 @@ export class CreateProjectDto {
   billable?: boolean;
 }
 
+/** Leaves out null, which IsOptional would let through to a column that needs a value. */
+const given = (_o: unknown, value: unknown) => value !== undefined;
+
 export class UpdateCompanyDto {
   /** Hours an approval may wait before it moves up; the reminder goes out at half. */
-  @IsInt() @Min(2) @Max(720)
-  approvalSlaHours: number;
+  @ValidateIf(given) @IsInt() @Min(2) @Max(720)
+  approvalSlaHours?: number;
+
+  /** Whether approval emails carry a link that approves without signing in. Turning it off also stops links already sent. */
+  @ValidateIf(given) @IsBoolean()
+  emailApprovals?: boolean;
 }
 
 export class UpdateProjectDto {

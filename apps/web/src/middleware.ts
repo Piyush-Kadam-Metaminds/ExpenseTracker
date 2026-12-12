@@ -1,11 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-const PUBLIC = ['/login', '/register', '/accept-invite', '/forgot-password', '/reset-password'];
+const PUBLIC = ['/login', '/register', '/accept-invite', '/forgot-password', '/reset-password', '/approve'];
 
 /** Sends visitors without a session cookie to sign-in. The API still checks every request. */
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  if (PUBLIC.some((p) => pathname.startsWith(p))) return NextResponse.next();
+  if (PUBLIC.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return NextResponse.next();
   if (!req.cookies.has('et_session')) {
     const url = req.nextUrl.clone();
     url.pathname = '/login';

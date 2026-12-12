@@ -24,7 +24,27 @@ export interface Me {
 /** The signed-in person's own; never the full account number. */
 export interface BankDetails { holderName: string; ending: string; ifsc: string; updatedAt: string }
 
-export interface Company { id: string; name: string; approvalSlaHours: number }
+export interface Company { id: string; name: string; approvalSlaHours: number; emailApprovals: boolean }
+
+/** What an Approve link from an email shows before the claim is approved. */
+export interface ApprovalLinkView {
+  approver: string;
+  onBehalfOf: string | null;
+  expense: {
+    id: string;
+    filedBy: string;
+    merchant: string;
+    description: string | null;
+    amount: string;
+    currency: string;
+    expenseDate: string;
+    category: string;
+    department: string | null;
+    project: string | null;
+    receipts: number;
+  };
+  overBudget: { name: string; control: BudgetControl; by: string }[];
+}
 export interface Delegation { id: string; startDate: string; endDate: string; delegator: Ref; delegate: Ref }
 
 export interface Category { id: string; code: string; name: string; receiptRequiredAbove: string }

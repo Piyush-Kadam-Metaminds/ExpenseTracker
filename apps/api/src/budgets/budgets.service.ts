@@ -43,6 +43,31 @@ export class BudgetsService {
     });
   }
 
+  /** Budgets whose period overlaps a range, fullest first, optionally for one department, project or category. */
+  async overlapping(actor: AuthUser, q: { from: string; to: string; departmentId?: string; projectId?: string; categoryId?: string }) {
+    const only = (id?: string) => (id === undefined ? undefined : id === 'none' ? null : id);
+    const where: Prisma.BudgetWhereInput = {
+      tenantId: actor.tenantId,
+      startDate: { lte: fromDateString(q.to) },
+      endDate: { gte: fromDateString(q.from) },
+      departmentId: only(q.departmentId),
+      projectId: only(q.projectId),
+      categoryId: q.categoryId,
+      AND: await this.visibleTo(actor),
+    };
+    return this.prisma.$transaction(
+      async (tx) => {
+        // The latest ones, when there are very many; the Budgets page lists them all.
+        const rows = await tx.budget.findMany({ where, include: BUDGET_INCLUDE, orderBy: [{ startDate: 'desc' }, { id: 'asc' }], take: 50 });
+        const usage = await usageOf(tx, actor.tenantId, rows.map((b) => b.id));
+        const share = (b: BudgetRow) => used(usage.get(b.id)!).div(b.allocated);
+        rows.sort((a, b) => share(b).comparedTo(share(a)));
+        return { items: rows.slice(0, 10).map((b) => present(b, usage.get(b.id)!)), total: await tx.budget.count({ where }) };
+      },
+      { timeout: 30_000 },
+    );
+  }
+
   async create(actor: AuthUser, dto: CreateBudgetDto) {
     if (!isRealDate(dto.date)) throw new BadRequestException('date is not a real date');
     await this.assertRefs(actor.tenantId, dto);

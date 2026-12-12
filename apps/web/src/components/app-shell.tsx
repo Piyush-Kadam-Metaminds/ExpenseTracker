@@ -13,6 +13,7 @@ const NAV: { href: string; label: string; roles?: Role[]; only?: 'approves' | 's
   { href: '/approvals', label: 'Approvals', only: 'approves' },
   { href: '/finance', label: 'Payouts', roles: ['FINANCE', 'ADMIN', 'AUDITOR'] },
   { href: '/budgets', label: 'Budgets', only: 'seesBudgets' },
+  { href: '/analytics', label: 'Analytics' },
   { href: '/admin/people', label: 'People', roles: ['ADMIN', 'AUDITOR'] },
   { href: '/admin/organization', label: 'Organization', roles: ['ADMIN'] },
   { href: '/admin/approvals', label: 'Approval rules', roles: ['ADMIN', 'AUDITOR'] },

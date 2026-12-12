@@ -99,6 +99,7 @@ model Tenant {
   bankFileSetup BankFileSetup?
   approvalLinks ApprovalLink[]
   pushDevices   PushDevice[]
+  emailReports  ReportSchedule[]
 }
 
 model User {
@@ -152,6 +153,7 @@ model User {
   bankSetups    BankFileSetup[]
   approvalLinks ApprovalLink[]
   pushDevices   PushDevice[]
+  emailReports  ReportSchedule[]
 
   @@unique([tenantId, employeeCode])
   @@index([tenantId])
@@ -558,23 +560,23 @@ model ExpenseApproval {
 
 // Lets one person approve one step of one submission from an email or a notification, without signing in.
 model ApprovalLink {
-  id          String   @id @default(uuid()) @db.Uuid
-  tenantId    String   @db.Uuid
-  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  userId      String   @db.Uuid
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  expenseId   String   @db.Uuid
-  expense     Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  id           String      @id @default(uuid()) @db.Uuid
+  tenantId     String      @db.Uuid
+  tenant       Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId       String      @db.Uuid
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expenseId    String      @db.Uuid
+  expense      Expense     @relation(fields: [expenseId], references: [id], onDelete: Cascade)
   // What the person was asked to approve. The link is dead once the claim has moved past it.
-  position    Int
-  submittedAt DateTime
+  position     Int
+  submittedAt  DateTime
   // The device whose notification carries the token; null for an email. Removing the device ends the link.
   pushDeviceId String?     @db.Uuid
   pushDevice   PushDevice? @relation(fields: [pushDeviceId], references: [id], onDelete: Cascade)
   // SHA-256 of the token.
-  tokenHash   String   @unique
-  createdAt   DateTime @default(now())
-  expiresAt   DateTime
+  tokenHash    String      @unique
+  createdAt    DateTime    @default(now())
+  expiresAt    DateTime
 
   @@index([tenantId, userId, expiresAt])
   @@index([expenseId])
@@ -599,6 +601,46 @@ model PushDevice {
   approvalLinks ApprovalLink[]
 
   @@index([tenantId, userId])
+}
+
+enum ReportKind {
+  SUMMARY
+  EXPENSES
+  REIMBURSEMENTS
+}
+
+enum ReportFormat {
+  XLSX
+  PDF
+}
+
+enum ReportFrequency {
+  WEEKLY
+  MONTHLY
+}
+
+// A report someone gets by email. Only they can ask for it, and it holds what they may see on the day it is sent.
+model ReportSchedule {
+  id        String          @id @default(uuid()) @db.Uuid
+  tenantId  String          @db.Uuid
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId    String          @db.Uuid
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  report    ReportKind
+  format    ReportFormat
+  frequency ReportFrequency
+  // The next Monday or 1st to send on, in the company's time zone.
+  nextOn    DateTime        @db.Date
+  // Attempts for that date, and when the next one may start. Also keeps two API instances from sending it twice.
+  tries     Int             @default(0)
+  tryAfter  DateTime?
+  sentAt    DateTime?
+  // The sending date that was given up on, until a later one works.
+  missedOn  DateTime?       @db.Date
+  createdAt DateTime        @default(now())
+
+  @@unique([userId, report, format, frequency])
+  @@index([tenantId, nextOn])
 }
 
 // Where one employee is reimbursed. Only they can enter it.

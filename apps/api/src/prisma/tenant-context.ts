@@ -31,7 +31,8 @@ export function setRequestTenant(tenantId: string): void {
 /**
  * Runs fn with row-level security lifted, for flows that must look across tenants before
  * anyone is signed in: register, sign-in, invite acceptance, password reset, and finding an
- * approval link by its token. Also used to list companies for the approval check. Keep it rare.
+ * approval link by its token. Also used to list companies for the approval check
+ * and the emailed reports. Keep it rare.
  */
 export function asSystem<T>(fn: () => Promise<T>): Promise<T> {
   // Awaited inside the context: Prisma queries are lazy and run when awaited, so returning an

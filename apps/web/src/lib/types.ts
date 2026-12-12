@@ -319,3 +319,15 @@ export interface Person {
   department: Ref | null;
   manager: Ref | null;
 }
+
+/** A report this person gets by email. */
+export interface EmailReport {
+  id: string;
+  report: 'SUMMARY' | 'EXPENSES' | 'REIMBURSEMENTS';
+  format: 'XLSX' | 'PDF';
+  frequency: 'WEEKLY' | 'MONTHLY';
+  nextOn: string;
+  sentAt: string | null;
+  /** The last period, if its report could not be sent. */
+  missed: { from: string; to: string } | null;
+}

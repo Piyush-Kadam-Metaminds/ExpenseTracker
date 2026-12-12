@@ -3,6 +3,7 @@ import { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators';
 import { ClaimsQuery, RegisterQuery, SliceQuery } from './analytics.dto';
 import { AnalyticsService } from './analytics.service';
+import { PDF, XLSX } from './file-types';
 import { ReportsService } from './reports.service';
 import { TurnsInterceptor } from './turns';
 
@@ -63,6 +64,4 @@ export class AnalyticsController {
   }
 }
 
-const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const PDF = 'application/pdf';
 const file = (content: Buffer, type: string) => new StreamableFile(content, { type, disposition: 'attachment', length: content.length });

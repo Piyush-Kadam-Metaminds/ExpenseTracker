@@ -77,10 +77,18 @@ export class Turns {
 
 const busy = () => new ServiceUnavailableException('Many reports are being made right now. Try again in a moment.');
 
-/** Makes every analytics request wait for its turn. Two at once leaves connections free even on one processor. */
+/** The turns shared by analytics requests and emailed reports. Two at once leaves connections free even on one processor. */
+@Injectable()
+export class ReportTurns extends Turns {
+  constructor() {
+    super({ atOnce: 2, waitingEach: 8, waitingAll: 100, waitMs: 25_000 });
+  }
+}
+
+/** Makes every analytics request wait for its turn. */
 @Injectable()
 export class TurnsInterceptor implements NestInterceptor {
-  private readonly turns = new Turns({ atOnce: 2, waitingEach: 8, waitingAll: 100, waitMs: 25_000 });
+  constructor(private readonly turns: ReportTurns) {}
 
   intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
     const http = ctx.switchToHttp();

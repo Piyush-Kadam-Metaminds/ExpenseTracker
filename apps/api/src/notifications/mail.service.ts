@@ -7,6 +7,7 @@ export interface Mail {
   subject: string;
   text: string;
   html: string;
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
 }
 
 /**
@@ -22,8 +23,8 @@ export function withSmtpDefaults(smtpUrl: string): string {
 }
 
 /**
- * Sends mail without ever failing or delaying the request that triggered it: a delivery error is logged.
- * In tests (MAIL_TRANSPORT=memory) messages are kept in `sent` for assertions.
+ * `send` never fails or delays the request that triggered it: a delivery error is logged. `deliver`
+ * waits for the mail server's answer, for jobs that try again. In tests (MAIL_TRANSPORT=memory) messages are kept in `sent` for assertions.
  */
 @Injectable()
 export class MailService implements OnModuleDestroy {
@@ -42,18 +43,22 @@ export class MailService implements OnModuleDestroy {
   }
 
   send(mail: Mail): Promise<void> {
-    if (this.env.mailTransport === 'memory') {
-      this.sent.push(mail);
-      return Promise.resolve();
-    }
-    if (this.env.mailTransport === 'log') {
-      this.logger.log(`Mail to ${mail.to}: ${mail.subject}\n${mail.text}`);
-      return Promise.resolve();
-    }
     // Sent in the background: a slow or unreachable mail server never holds up the request.
-    this.transporter!.sendMail({ from: this.env.mailFrom, ...mail }).catch((e: unknown) => {
+    this.deliver(mail).catch((e: unknown) => {
       this.logger.error(`Could not send "${mail.subject}" to ${mail.to}: ${String(e)}`);
     });
     return Promise.resolve();
+  }
+
+  /** Resolves once the mail server has accepted the message, and fails if it does not. */
+  async deliver(mail: Mail): Promise<void> {
+    if (this.env.mailTransport === 'memory') {
+      this.sent.push(mail);
+    } else if (this.env.mailTransport === 'log') {
+      const files = mail.attachments?.map((a) => `\nAttached: ${a.filename}`).join('') ?? '';
+      this.logger.log(`Mail to ${mail.to}: ${mail.subject}\n${mail.text}${files}`);
+    } else {
+      await this.transporter!.sendMail({ from: this.env.mailFrom, ...mail });
+    }
   }
 }

@@ -1,6 +1,6 @@
 /** Today's calendar date in the given time zone, as YYYY-MM-DD. */
-export function todayIn(timezone: string): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
+export function todayIn(timezone: string, now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(now);
 }
 
 /** A date-only column value as YYYY-MM-DD. */

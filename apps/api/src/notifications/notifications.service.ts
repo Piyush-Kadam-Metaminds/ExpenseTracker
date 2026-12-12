@@ -241,6 +241,19 @@ export class NotificationsService {
     }
   }
 
+  /** Sent to the person themselves, so a change they did not make does not go unnoticed. */
+  async bankDetailsChanged(actor: AuthUser, what: string): Promise<void> {
+    await this.deliver({
+      tenantId: actor.tenantId,
+      userId: actor.id,
+      type: NotificationType.BANK_DETAILS_CHANGED,
+      title: 'Your bank details were changed',
+      body: `${what}\nIf you did not do this, change your password and tell your company's admin straight away.`,
+      link: '/account',
+      actionLabel: 'Check your bank details',
+    });
+  }
+
   /** A budget reached one of its alert thresholds. */
   async budgetAlert(tenantId: string, userIds: string[], alert: { title: string; lines: string[] }): Promise<void> {
     for (const userId of userIds) {

@@ -17,7 +17,12 @@ export interface Me {
   approves: boolean;
   /** Whether the Budgets page is of use: by role, or because they answer for a budget. */
   seesBudgets: boolean;
+  /** The company pays by bank file and this person has not added their bank details. */
+  needsBankDetails: boolean;
 }
+
+/** The signed-in person's own; never the full account number. */
+export interface BankDetails { holderName: string; ending: string; ifsc: string; updatedAt: string }
 
 export interface Company { id: string; name: string; approvalSlaHours: number }
 export interface Delegation { id: string; startDate: string; endDate: string; delegator: Ref; delegate: Ref }
@@ -174,7 +179,7 @@ export interface QueueClaim {
 
 /** One employee's approved claims waiting to be paid. */
 export interface QueueGroup {
-  user: Ref & { employeeCode: string | null; status: Person['status'] };
+  user: Ref & { employeeCode: string | null; status: Person['status']; hasBankDetails: boolean };
   /** The reader's own claims, which someone else must pay. */
   own: boolean;
   total: string;
@@ -182,7 +187,28 @@ export interface QueueGroup {
   claims: QueueClaim[];
 }
 
-export interface PayQueue { groups: QueueGroup[]; shown: number; total: number; corporateCard: number }
+export interface PayQueue { groups: QueueGroup[]; shown: number; total: number; corporateCard: number; bankFiles: boolean }
+
+export type BankFileField =
+  | 'NAME' | 'ACCOUNT_NUMBER' | 'IFSC' | 'AMOUNT' | 'MODE' | 'PAY_DATE' | 'DEBIT_ACCOUNT' | 'REFERENCE' | 'NARRATION' | 'SERIAL' | 'EMPLOYEE_CODE' | 'EMAIL' | 'TEXT';
+
+export interface BankFileColumn { field: BankFileField; heading: string; text?: string }
+
+export interface BankFileLayout {
+  delimiter: ',' | ';' | '|' | '#';
+  headingRow: boolean;
+  dateFormat: 'DD/MM/YYYY' | 'DD-MM-YYYY' | 'YYYY-MM-DD' | 'DD-MMM-YYYY' | 'DDMMYYYY';
+  modeText: { NEFT: string; IMPS: string; sameBank: string };
+  columns: BankFileColumn[];
+}
+
+export interface BankFileSetup {
+  saved: boolean;
+  layout: BankFileLayout;
+  account: { ending: string; ifsc: string } | null;
+  updatedAt: string | null;
+  updatedBy: Ref | null;
+}
 
 interface BatchBase {
   id: string;
@@ -208,10 +234,17 @@ export interface PaymentBatch extends BatchBase {
     amount: string;
     reference: string | null;
     user: Ref & { employeeCode: string | null };
+    /** When their bank details last changed; null when there are none. */
+    bankDetailsAt: string | null;
     expenses: { id: string; merchant: string; expenseDate: string; amount: string }[];
   }[];
   /** The reader is paid by this batch, so cannot mark it as paid. */
   paysYou: boolean;
+  /** The company has set up its bank file layout. */
+  bankFiles: boolean;
+  files: { id: string; createdAt: string; people: number; total: string; sha256: string; createdBy: Ref | null }[];
+  /** The last bank file no longer matches the batch. */
+  fileOutdated: boolean;
 }
 
 export interface Person {

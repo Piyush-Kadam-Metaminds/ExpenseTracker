@@ -192,7 +192,14 @@ export class AuthService {
       },
     });
     const actor = { ...user, tenantId };
-    return { ...user, approves: await this.approves(actor), seesBudgets: await this.seesBudgets(actor) };
+    return { ...user, approves: await this.approves(actor), seesBudgets: await this.seesBudgets(actor), needsBankDetails: await this.needsBankDetails(actor) };
+  }
+
+  /** The company pays by bank file and this person, who can file claims, has not said where to pay them. */
+  private async needsBankDetails(user: AuthUser): Promise<boolean> {
+    if (user.roles.every((r) => r === Role.AUDITOR)) return false;
+    if ((await this.prisma.bankFileSetup.count({ where: { tenantId: user.tenantId } })) === 0) return false;
+    return (await this.prisma.bankAccount.count({ where: { tenantId: user.tenantId, userId: user.id } })) === 0;
   }
 
   /** Whether the Budgets page is of use to this person: by role, or because they answer for a budget. */
@@ -278,25 +285,7 @@ export class AuthService {
 
   /** Changes the signed-in user's password. Other sessions end; the caller gets a fresh one. */
   async changePassword(userId: string, tenantId: string, dto: ChangePasswordDto): Promise<SessionResult> {
-    const user = await this.prisma.user.findFirstOrThrow({ where: { id: userId, tenantId } });
-    if (user.lockedUntil && user.lockedUntil > new Date()) {
-      throw new BadRequestException(`Too many wrong attempts. Try again in ${LOCKOUT_MINUTES} minutes.`);
-    }
-    if (!user.passwordHash || !(await verifyPassword(dto.currentPassword, user.passwordHash))) {
-      // Same counter as sign-in, so a stolen session cannot guess the password without limit.
-      const updated = await this.prisma.user.update({
-        where: { id: user.id },
-        data: { failedLoginCount: { increment: 1 } },
-        select: { failedLoginCount: true },
-      });
-      if (updated.failedLoginCount >= MAX_FAILED_LOGINS) {
-        await this.prisma.user.update({
-          where: { id: user.id },
-          data: { lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60_000), failedLoginCount: 0 },
-        });
-      }
-      throw new BadRequestException('Your current password is incorrect');
-    }
+    const user = await this.confirmPassword(userId, tenantId, dto.currentPassword);
     assertPasswordPolicy(dto.newPassword);
     if (await verifyPassword(dto.newPassword, user.passwordHash)) {
       throw new BadRequestException('Choose a password different from your current one');
@@ -312,6 +301,31 @@ export class AuthService {
       },
     });
     return { token: await this.sign(user.id, user.tenantId), userId: user.id };
+  }
+
+  /** Asks for the password again before a sensitive change. Wrong answers count towards the lockout. */
+  async confirmPassword(userId: string, tenantId: string, password: string) {
+    const user = await this.prisma.user.findFirstOrThrow({ where: { id: userId, tenantId } });
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      throw new BadRequestException(`Too many wrong attempts. Try again in ${LOCKOUT_MINUTES} minutes.`);
+    }
+    if (!user.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
+      // Same counter as sign-in, so a stolen session cannot guess the password without limit.
+      const updated = await this.prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginCount: { increment: 1 } },
+        select: { failedLoginCount: true },
+      });
+      if (updated.failedLoginCount >= MAX_FAILED_LOGINS) {
+        await this.prisma.user.update({
+          where: { id: user.id },
+          data: { lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60_000), failedLoginCount: 0 },
+        });
+      }
+      throw new BadRequestException('Your current password is incorrect');
+    }
+    if (user.failedLoginCount > 0) await this.prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 0 } });
+    return { ...user, passwordHash: user.passwordHash };
   }
 
   private sign(userId: string, tenantId: string): Promise<string> {

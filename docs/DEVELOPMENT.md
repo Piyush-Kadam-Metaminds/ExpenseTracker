@@ -21,6 +21,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Reimbursement | The Payouts page groups approved claims by employee. Finance ticks people or single claims and makes a payment batch with a mode (NEFT, IMPS, UPI, cheque or payroll) and an expected date, which the employee sees. Marking the batch as paid takes one reference, or one per person, and tells each employee once. Until then people can be taken out, or the batch cancelled. Single claims can still be paid alone. Nobody pays themselves | REI-01, REI-02, REI-06 |
 | Bank details | Each person enters their own account on the account page, confirmed with their password. Details are stored encrypted, shown only as the last four digits, and every change is emailed to their owner | EMP-02 (bank details) |
 | Bank files | For a batch paid by NEFT or IMPS, finance downloads one file with a line per person to upload to the bank. An admin sets the layout from the bank's own sample (columns and their order, headings, separator, date format, mode codes) with a live preview. Finance and admins are told about every layout change. Every download is recorded with the layout used, and the batch warns when the last file no longer matches it | REI-03 (delimited text only; no fixed-width or Excel formats) |
+| Analytics | The Analytics page shows approved spend for any dates (up to five years) over time and by category, department, project, employee, merchant and client, beside the days just before; what is waiting for approval; the typical time to approve and to pay; who the company pays for cloud, software and hardware; and budgets against actual. Choosing any bar narrows everything, down to the claims. The view is in the address, so it can be bookmarked, and can be shown as tables. The expense and reimbursement registers download as CSV | ANL-01, ANL-02, ANL-03 (no renewals), ANL-04 (no policy violation rate), ANL-05 (no GST report), ANL-06 (CSV only) |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
 
@@ -180,6 +181,19 @@ DELETE FROM "Notification" WHERE "type" IN ('BANK_DETAILS_CHANGED', 'BANK_FILE_L
 
 Bank details stay in the database, encrypted, for when you come forward again.
 
+### Analytics with a lot of data
+
+Analytics needs no migration and reads only existing tables. Measured with one company holding a million claims over three years, 2,000 people and 5,000 merchants, on a laptop:
+
+| View | Time for the figures |
+| --- | --- |
+| This fiscal year (8 months), as admin | 1.3 s |
+| The last 12 months, as admin | 1.9 s |
+| The last 12 months, as a lead over all 2,000 people | 2.7 s |
+| All three years at once | 3.1 to 4.8 s |
+
+The BRD asks for under 3 seconds, so only the whole history at once misses it. Such a company would need a nightly summary table for that view. The queries turn off Postgres's shared plans (`plan_cache_mode`), because one plan for every reader took over seven minutes for a large team.
+
 ## Checks
 
 Run these before opening a pull request; CI runs the same.
@@ -268,11 +282,19 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Finance and admins are told about every bank file layout change, and a layout cannot hold an account number or IFSC as text | A layout decides which account the bank reads, so an admin could use it to redirect payments. A layout can still put columns in the wrong place, so finance has to compare it with the bank's sample |
 | 2026-12-12 | Bank files cover NEFT and IMPS, in INR. UPI, cheque and payroll batches have none | UPI needs a UPI ID, which the app does not collect; payroll export is REI-04 |
 | 2026-12-12 | Bank details of people who have left are kept | They may still be owed money. A retention rule is for the product owner |
+| 2026-12-12 | Spend in analytics is what was approved, paid or not, by expense date. Claims still waiting are shown apart | The same rule as budgets, so the two pages agree |
+| 2026-12-12 | Finance, admins and auditors see everyone's spend. Everyone else sees their own, that of everyone below them in the reporting line, and the departments they head and projects they manage | The BRD says "own spend" and "team or department". A person's role alone does not widen it; their place in the company does |
+| 2026-12-12 | People outside finance see amounts and merchants of their team's claims, but can open only the claims they filed or acted on, and their files leave out descriptions and payment references | Those can be personal, and opening a claim already has its own rule |
+| 2026-12-12 | Typical times are medians. Time to approve runs from the last submission, so days spent fixing a claim that was sent back are not counted; time to pay leaves out corporate cards | One forgotten claim would distort an average, and nobody waits for money the company paid itself |
+| 2026-12-12 | A cloud provider or software vendor is the merchant on the claim. Spelling is matched only for letter case and outer spaces | Claims have no provider field yet, so "AWS" and "Amazon Web Services" show apart |
+| 2026-12-12 | Budgets on the Analytics page always cover their own full period, not the chosen dates | Half a budget's spend against the whole budget would mislead |
+| 2026-12-12 | The registers are CSV, which Excel opens, with at most 50,000 claims each | Excel and PDF files need a new library; left for a later change |
+| 2026-12-12 | A question that takes over 20 seconds is stopped with a message | One person's question must not slow the app for the rest |
 
 ## Known gaps, in planned order
 
 1. One-tap approval from email and push notifications (rest of APR-04).
-2. Analytics (module 9).
+2. Rest of analytics: GST input report (claims have no tax fields), SaaS renewals (no renewal dates), policy violation rate (no policy checks yet), Excel and PDF files, reports by email (ANL-07) and questions in plain language (ANL-08).
 3. Changing the bank details encryption key without asking everyone to enter them again, and a retention rule for people who have left.
 4. Budget changes have no history yet, and there are no transfers between budgets (BUD-05), forecasts (BUD-06) or links to client billing (BUD-07).
 5. Object storage with write-once retention for receipts.

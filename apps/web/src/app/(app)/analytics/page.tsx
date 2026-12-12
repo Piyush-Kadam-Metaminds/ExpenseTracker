@@ -102,7 +102,11 @@ function Analytics() {
     };
   }, [query, complete, me.seesBudgets]);
 
-  const who = spend && { org: 'the whole company', team: 'you, your team, and the departments and projects you run', own: 'you' }[spend.scope];
+  const who = spend && {
+    org: 'Approved spend across the company',
+    team: 'Approved spend by you, your team, and the departments and projects you run',
+    own: 'Your approved spend',
+  }[spend.scope];
   const dimensions = (Object.keys(FILTER) as SpendDimension[]).filter(
     (d) => spend && spend.by[d].top.length > 0 && filtered(d) === null && !(spend.scope === 'own' && d === 'employee'),
   );
@@ -119,7 +123,7 @@ function Analytics() {
     <>
       <PageHeader
         title="Analytics"
-        description={who ? `Approved spend by ${who}, by expense date. Choose any bar to see only its claims.` : 'Approved spend by expense date.'}
+        description={`${who ?? 'Approved spend'}, by expense date. Choose any bar to see only its claims.`}
         action={complete && <Downloads query={query} />}
       />
 
@@ -193,7 +197,7 @@ function Analytics() {
                 <Section title={spend.overTime.unit === 'day' ? 'Spend per day' : 'Spend per month'}>
                   <SpendOverTime {...spend.overTime} currency={spend.currency} asTable={asTable} onPick={(p) => go({ period: 'custom', from: p.from, to: p.to })} />
                 </Section>
-                <div className="grid items-start gap-6 md:grid-cols-2">
+                <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-2">
                   {dimensions.map((d) => (
                     <Section key={d} title={TITLE[d]}>
                       <Ranked data={spend.by[d]} currency={spend.currency} asTable={asTable} onPick={pick(d)} />
@@ -203,7 +207,7 @@ function Analytics() {
                 {spend.it.length > 0 && filtered('merchant') === null && (
                   <section aria-labelledby="it-spend">
                     <h2 id="it-spend" className="mb-3 text-base font-semibold text-slate-900">IT spend</h2>
-                    <div className="grid items-start gap-6 md:grid-cols-3">
+                    <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-3">
                       {spend.it.map((c) => (
                         <Section key={c.id} title={IT_TITLE[c.code] ?? c.name} note={money(c.vendors.total, spend.currency)}>
                           <Ranked data={c.vendors} currency={spend.currency} asTable={asTable} onPick={(key) => go({ categoryId: c.id, merchant: key })} />

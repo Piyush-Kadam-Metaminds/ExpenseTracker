@@ -51,8 +51,9 @@ export function SpendOverTime({ unit, points, currency, asTable, onPick }: { uni
 
   const ticks = ticksFor(Math.max(...points.map((p) => Number(p.total))));
   const top = ticks[ticks.length - 1] || 1;
-  // At most a dozen date labels, so they never run into each other.
+  // At most a dozen date labels, or four on a phone, so they never run into each other.
   const every = Math.ceil(points.length / 12);
+  const everyOnPhone = every * Math.ceil(points.length / every / 4);
   const shown = active === null ? null : points[active];
   return (
     <div className="flex gap-2 text-xs tabular-nums text-slate-500">
@@ -99,7 +100,7 @@ export function SpendOverTime({ unit, points, currency, asTable, onPick }: { uni
           {points.map((p, i) => (
             <span key={p.from} className="relative h-4 min-w-0 flex-1">
               {i % every === 0 && (
-                <span className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap">
+                <span className={`absolute left-1/2 -translate-x-1/2 whitespace-nowrap ${i % everyOnPhone === 0 ? '' : 'hidden sm:inline'}`}>
                   {unit === 'day' ? dayTick(p.from) : points.length > 12 ? monthYear(p.from) : monthTick(p.from)}
                 </span>
               )}
@@ -129,10 +130,13 @@ export function Ranked({ data, currency, asTable, onPick }: { data: SpendBreakdo
     );
   }
 
-  const max = Math.max(...data.top.map((l) => Number(l.total)), 1);
+  // Claims with no project, department or client can dwarf the rest, so they are listed without a bar.
+  const bars = data.top.filter((l) => l.key !== 'none');
+  const without = data.top.filter((l) => l.key === 'none');
+  const max = Math.max(...bars.map((l) => Number(l.total)), 1);
   return (
     <ul className="-mx-2">
-      {data.top.map((l) => (
+      {bars.map((l) => (
         <li key={l.key} className="relative">
           <button
             type="button"
@@ -158,8 +162,21 @@ export function Ranked({ data, currency, asTable, onPick }: { data: SpendBreakdo
           )}
         </li>
       ))}
+      {without.map((l) => (
+        <li key={l.key}>
+          <button
+            type="button"
+            className="flex w-full justify-between gap-4 rounded-md px-2 py-1.5 text-left text-sm text-slate-500 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand-600"
+            aria-label={`${l.name}: ${money(l.total, currency)}, ${claims(l.count)}, ${share(l.total)} of spend. Show only these`}
+            onClick={() => onPick(l.key)}
+          >
+            <span>{l.name}</span>
+            <span className="tabular-nums">{money(l.total, currency)}</span>
+          </button>
+        </li>
+      ))}
       {rest && (
-        <li className="flex justify-between gap-4 px-2 pt-2 text-sm text-slate-500">
+        <li className="flex justify-between gap-4 px-2 py-1.5 text-sm text-slate-500">
           <span>{rest.name}</span>
           <span className="tabular-nums">{money(rest.total, currency)}</span>
         </li>
@@ -170,7 +187,7 @@ export function Ranked({ data, currency, asTable, onPick }: { data: SpendBreakdo
 
 function Table({ head, children }: { head: string[]; children: ReactNode }) {
   return (
-    <div className="max-h-96 overflow-auto">
+    <div className="max-h-[28rem] overflow-auto">
       <table className="min-w-full text-sm">
         <thead className="text-xs text-slate-500">
           <tr>

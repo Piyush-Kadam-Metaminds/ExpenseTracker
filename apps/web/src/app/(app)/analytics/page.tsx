@@ -134,7 +134,7 @@ function Analytics() {
       <PageHeader
         title="Analytics"
         description={`${who ?? 'Approved spend'}, by expense date. Choose any bar to see only its claims.`}
-        action={complete && <Downloads key={query} query={query} />}
+        action={complete && <Downloads query={query} />}
       />
 
       <div ref={filters} tabIndex={-1} role="group" aria-label="Period and filters" className="mb-6 flex flex-wrap items-center gap-2 outline-none">
@@ -287,7 +287,7 @@ function Figures({ spend }: { spend: Spend }) {
     <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <Figure label="Spend" value={money(total, currency)} notes={[claims(count), compared]} />
       <Figure label="Awaiting approval" value={money(awaiting.total, currency)} notes={[claims(awaiting.count), 'Not counted as spend yet']} />
-      <Figure label="Typical time to approve" value={duration(times.approvalHours)} notes={[`Half of ${claims(times.approvals)} were quicker`, 'From the last submission']} />
+      <Figure label="Typical time to approve" value={duration(times.approvalHours)} notes={[times.approvals === 0 ? 'Nothing approved yet' : `Half of ${claims(times.approvals)} were quicker`, 'From the last submission']} />
       <Figure label="Typical time to pay" value={duration(times.paymentHours)} notes={[times.payments === 0 ? 'Nothing paid yet' : `Half of ${claims(times.payments)} were quicker`, 'After approval, without corporate cards']} />
     </dl>
   );
@@ -423,41 +423,71 @@ function Claims({ query, showEmployee }: { query: string; showEmployee: boolean 
   );
 }
 
-/** The same slice as files for a spreadsheet. */
-function Downloads({ query }: { query: string }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+const REPORT = {
+  summary: { label: 'Spend summary', path: 'summary', formats: ['xlsx', 'pdf'] },
+  expenses: { label: 'Expense register', path: 'claims', formats: ['xlsx', 'pdf', 'csv'] },
+  reimbursements: { label: 'Reimbursement register', path: 'claims', formats: ['xlsx', 'pdf', 'csv'] },
+} as const;
+type Report = keyof typeof REPORT;
+const FORMAT = { xlsx: 'Excel', pdf: 'PDF', csv: 'CSV' } as const;
 
-  async function download(report: 'expenses' | 'reimbursements') {
-    setBusy(true);
+/** The same slice as a file. */
+function Downloads({ query }: { query: string }) {
+  const [report, setReport] = useState<Report>('summary');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { label, path, formats } = REPORT[report];
+  useEffect(() => setError(null), [query]);
+
+  async function download(format: keyof typeof FORMAT) {
+    if (busy) return;
+    setBusy(`Preparing the ${label.toLowerCase()} as ${FORMAT[format]}…`);
     setError(null);
     try {
-      const res = await fetch(`/api/analytics/claims.csv?${query}&report=${report}`, { credentials: 'same-origin', cache: 'no-store' });
+      const q = new URLSearchParams(query);
+      if (report !== 'summary') q.set('report', report);
+      const res = await fetch(`/api/analytics/${path}.${format}?${q}`, { credentials: 'same-origin', cache: 'no-store' });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { message?: string | string[] } | null;
         throw new Error(body?.message ? [body.message].flat().join('. ') : `The download failed (${res.status})`);
       }
       const url = URL.createObjectURL(await res.blob());
-      const q = new URLSearchParams(query);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${report}-${q.get('from')}-to-${q.get('to')}.csv`;
+      a.download = `${label.toLowerCase().replace(/ /g, '-')}-${q.get('from')}-to-${q.get('to')}.${format}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) {
-      setError(errorMessage(e));
+      setError(`${label}: ${errorMessage(e)}`);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   return (
     <div>
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="secondary" disabled={busy} title="Approved claims by expense date" onClick={() => void download('expenses')}>Expenses CSV</Button>
-        <Button type="button" variant="secondary" disabled={busy} title="Claims paid back to people, by payment date" onClick={() => void download('reimbursements')}>Reimbursements CSV</Button>
+      <div role="group" aria-label="Download" className="flex flex-wrap items-center gap-2">
+        <Select
+          aria-label="Report to download"
+          className="!w-auto"
+          value={report}
+          onChange={(e) => {
+            setReport(e.target.value as Report);
+            setError(null);
+          }}
+        >
+          {Object.entries(REPORT).map(([key, r]) => <option key={key} value={key}>{r.label}</option>)}
+        </Select>
+        {formats.map((f) => (
+          <Button key={f} type="button" variant="secondary" className={busy ? 'opacity-50' : undefined} aria-disabled={busy !== null} aria-label={`Download ${label.toLowerCase()} as ${FORMAT[f]}`} onClick={() => void download(f)}>
+            {FORMAT[f]}
+          </Button>
+        ))}
       </div>
-      {error && <p role="alert" className="mt-2 max-w-sm text-sm text-red-700">{error}</p>}
+      <p role="status" className="mt-1 text-xs text-slate-500">
+        {busy ?? { summary: 'The figures on this page', expenses: 'Approved claims, by expense date', reimbursements: 'Claims paid back to people, by payment date' }[report]}
+      </p>
+      {error && <p role="alert" className="mt-1 max-w-sm text-sm text-red-700">{error}</p>}
     </div>
   );
 }

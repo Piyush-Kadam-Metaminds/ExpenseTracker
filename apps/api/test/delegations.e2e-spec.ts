@@ -119,11 +119,52 @@ describe('Approval delegation', () => {
     await delegate(lead, admin).expect(201);
     const id = await submitted(dev);
     const refused = await admin.agent.post(`/expenses/${id}/approve`).send({}).expect(403);
-    expect(refused.body.message).toMatch(/only person in finance/);
+    expect(refused.body.message).toMatch(/needed for a finance step/);
     // The later finance step also keeps the admin from dropping Finance.
     await admin.agent.patch(`/users/${admin.id}`).send({ roles: ['ADMIN', 'EMPLOYEE'] }).expect(409);
     await lead.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
     await admin.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+  });
+
+  it('lets a finance delegate approve when the person away can take the finance step', async () => {
+    await admin.agent.patch(`/users/${lead.id}`).send({ roles: ['MANAGER', 'FINANCE'] }).expect(200);
+    await rule([{ kind: 'REPORTING_MANAGER' }, { kind: 'FINANCE' }]);
+    await delegate(lead, admin).expect(201);
+    const id = await submitted(dev);
+    await admin.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+    await admin.agent.post(`/expenses/${id}/approve`).send({}).expect(403);
+    await lead.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+    await admin.agent.patch(`/users/${lead.id}`).send({ roles: ['MANAGER'] }).expect(200);
+  });
+
+  it('counts every finance step still to come, not just one', async () => {
+    await admin.agent.patch(`/users/${cover.id}`).send({ roles: ['EMPLOYEE', 'FINANCE'] }).expect(200);
+    await rule([{ kind: 'REPORTING_MANAGER' }, { kind: 'FINANCE' }, { kind: 'FINANCE' }]);
+    await delegate(lead, cover).expect(201);
+    const id = await submitted(dev); // needs both Admin and Cover for finance
+    await cover.agent.post(`/expenses/${id}/approve`).send({}).expect(403);
+    await admin.agent.patch(`/users/${cover.id}`).send({ roles: ['EMPLOYEE'] }).expect(409);
+    await lead.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+    await admin.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+    await cover.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
+    await admin.agent.patch(`/users/${cover.id}`).send({ roles: ['EMPLOYEE'] }).expect(200);
+  });
+
+  it('stops counting someone as cover once they become a read-only auditor', async () => {
+    const temp = await invite(app, admin, { name: 'Temp Auditor', managerId: admin.id });
+    await delegate(lead, temp).expect(201);
+    const id = await submitted(dev);
+    expect((await dev.agent.get(`/expenses/${id}`).expect(200)).body.coveredBy.id).toBe(temp.id);
+    await admin.agent.patch(`/users/${temp.id}`).send({ roles: ['AUDITOR'] }).expect(200);
+    expect((await dev.agent.get(`/expenses/${id}`).expect(200)).body.coveredBy).toBeNull();
+    await temp.agent.post(`/expenses/${id}/approve`).send({}).expect(403);
+  });
+
+  it('warns the people someone covers when that person goes away too', async () => {
+    await delegate(lead, cover).expect(201);
+    await delegate(cover, dev, plus(1), plus(2)).expect(201);
+    const told = await lead.agent.get('/notifications').expect(200);
+    expect(told.body.items[0].title).toBe('Cover will also be away while covering your approvals');
   });
 
   it('is not passed on to the delegate of a delegate', async () => {
@@ -175,6 +216,16 @@ describe('Approval delegation', () => {
     const other = await registerCompany(app, 'Other Co');
     await other.agent.delete(`/delegations/${made.body.id}`).expect(404);
     await other.agent.post('/delegations').send(body).expect(400);
+  });
+
+  it('tells the delegate when a deactivation moves claims to the person they cover', async () => {
+    const boss = await invite(app, admin, { name: 'Boss', managerId: lead.id });
+    const staff = await invite(app, admin, { name: 'Staff', managerId: boss.id });
+    await submitted(staff);
+    await delegate(lead, cover).expect(201);
+    await admin.agent.post(`/users/${boss.id}/deactivate`).expect(200);
+    const told = await cover.agent.get('/notifications').expect(200);
+    expect(told.body.items[0].title).toBe('1 approval moved to Lead, whom you are covering');
   });
 
   it('ends when either person is deactivated, and tells the other', async () => {

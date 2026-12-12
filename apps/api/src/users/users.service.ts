@@ -132,7 +132,6 @@ export class UsersService {
         expense: { status: ExpenseStatus.SUBMITTED },
       };
       const later = await tx.expenseApproval.findMany({ where: laterWhere, select: { expense: { select: { userId: true } } } });
-      if (user.roles.includes(Role.FINANCE)) await assertFinanceCoverage(tx, actor.tenantId, id);
       const owners = [...pending.map((e) => e.userId), ...later.map((step) => step.expense.userId)];
       if (owners.length > 0) {
         const target = user.managerId
@@ -183,7 +182,10 @@ export class UsersService {
           data: { approverId: target.id, note: `Moved from ${user.name}, who was deactivated` },
         });
         if (pending.length > 0) moved = { to: target.id, count: pending.length };
+        // The manager may have been the person a later finance step needed.
+        await assertFinanceCoverage(tx, actor.tenantId, id, affected.map((step) => step.expenseId));
       }
+      if (user.roles.includes(Role.FINANCE)) await assertFinanceCoverage(tx, actor.tenantId, id);
       const open = { tenantId: actor.tenantId, cancelledAt: null, endDate: { gte: await this.today(tx, actor.tenantId) } };
       ended = await tx.delegation.findMany({
         where: { ...open, OR: [{ delegatorId: id }, { delegateId: id }] },

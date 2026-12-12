@@ -99,6 +99,12 @@ export class DelegationsService {
     });
     const result = view(created);
     await this.notifications.delegationChanged(actor, result, 'created');
+    // Going away while covering others is allowed, but the people relying on them should know.
+    const reliant = await this.prisma.delegation.findMany({
+      where: { tenantId: actor.tenantId, cancelledAt: null, delegateId: delegatorId, startDate: { lte: created.endDate }, endDate: { gte: created.startDate } },
+      select: { delegatorId: true },
+    });
+    await this.notifications.coverIsAway(actor.tenantId, created.delegator, [...new Set(reliant.map((d) => d.delegatorId))]);
     return result;
   }
 

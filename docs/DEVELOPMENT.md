@@ -86,6 +86,10 @@ Then point `DATABASE_URL` back at the owner.
 
 Run `prisma migrate deploy` and switch to the new API together. A claim submitted by the old API after the migration has no approval path, so the new API would refuse to act on it. If there was a gap, run the `INSERT … ExpenseApproval` and `UPDATE "Expense"` statements at the end of `20261211160000_approval_routing/migration.sql` again; they only touch claims that are waiting.
 
+### Deploying and rolling back delegation
+
+Run `prisma migrate deploy` before switching to the new API, because it reads the `Delegation` table on most approval pages. To go back to an older API, first run `DELETE FROM "Notification" WHERE "type" = 'DELEGATION_CHANGED';` as the owner (with `SET app.system = 'on';` if the owner is not a superuser): the older API fails to list notifications of a type it does not know.
+
 ## Checks
 
 Run these before opening a pull request; CI runs the same.
@@ -132,8 +136,8 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Delegation is checked when someone acts; claims are not moved to the delegate | Starts and ends on time without a scheduled job, covers claims already waiting, and leaves the person away able to act |
 | 2026-12-12 | A delegate cannot decide a claim they filed, or one where they approve another step | Keeps "nobody approves their own claim" and "two steps means two people" true while someone is away |
 | 2026-12-12 | Finance steps are not delegated | Anyone in finance can already take them |
-| 2026-12-12 | Delegations are not passed on, and a person who is away on the same days cannot be chosen as cover | Nobody ends up approving for someone who did not choose them |
-| 2026-12-12 | The only person in finance who could approve a later finance step cannot approve an earlier step as a delegate | The claim would otherwise get stuck at finance |
+| 2026-12-12 | Delegations are not passed on, and a person already away on the same days cannot be chosen as cover. Someone who is covering can still go away later; the people they cover are told | Nobody ends up approving for someone who did not choose them, and nobody is stopped from taking leave |
+| 2026-12-12 | Every step of a claim needs a different person. A finance step with nobody left to fill it is skipped at submit, and a delegated approval, role change or deactivation that would leave one unfilled is refused | The claim would otherwise get stuck at finance |
 | 2026-12-12 | Every employee can see the names and job titles of active colleagues when choosing cover | Needed to pick a delegate; emails and roles stay admin-only |
 
 ## Known gaps, in planned order

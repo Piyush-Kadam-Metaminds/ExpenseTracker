@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ExpenseAction, ExpenseStatus, NotificationType, UserStatus } from '@prisma/client';
+import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, NotificationType, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { APP_ENV, AppEnv } from '../config/env';
 import { hasOtherStep, inForceToday } from '../delegations/active-delegations';
@@ -59,7 +59,15 @@ export class NotificationsService {
           : e.awaitingRole
             ? (
                 await this.prisma.user.findMany({
-                  where: { tenantId: e.tenantId, status: UserStatus.ACTIVE, roles: { has: e.awaitingRole }, id: { not: e.userId } },
+                  where: {
+                    tenantId: e.tenantId,
+                    status: UserStatus.ACTIVE,
+                    roles: { has: e.awaitingRole },
+                    id: { not: e.userId },
+                    // Not the ones who approve another step of this claim.
+                    approvalSteps: { none: { expenseId: e.id, status: ApprovalStepStatus.WAITING } },
+                    stepDecisions: { none: { expenseId: e.id, status: ApprovalStepStatus.APPROVED } },
+                  },
                   select: { id: true },
                 })
               ).map((u) => u.id)
@@ -114,15 +122,31 @@ export class NotificationsService {
   /** Tells a manager that approvals moved to them when someone on their team was deactivated. */
   async approvalsReassigned(tenantId: string, toUserId: string, count: number, fromName: string): Promise<void> {
     try {
-      await this.deliver({
+      const notice = {
         tenantId,
-        userId: toUserId,
         type: NotificationType.APPROVALS_REASSIGNED,
-        title: `${count} approval${count === 1 ? '' : 's'} moved to you`,
-        body: `${fromName} was deactivated, so the expenses waiting for their approval now wait for yours.`,
         link: '/approvals',
         actionLabel: 'Open approvals',
+      };
+      const what = `${count} approval${count === 1 ? '' : 's'}`;
+      await this.deliver({
+        ...notice,
+        userId: toUserId,
+        title: `${what} moved to you`,
+        body: `${fromName} was deactivated, so the expenses waiting for their approval now wait for yours.`,
       });
+      const cover = await this.prisma.delegation.findFirst({
+        where: { ...(await inForceToday(this.prisma, tenantId)), delegatorId: toUserId },
+        select: { delegateId: true, delegator: { select: { name: true } } },
+      });
+      if (cover) {
+        await this.deliver({
+          ...notice,
+          userId: cover.delegateId,
+          title: `${what} moved to ${cover.delegator.name}, whom you are covering`,
+          body: `${fromName} was deactivated, so the expenses waiting for their approval moved to ${cover.delegator.name}. You can decide the ones that are not your own.`,
+        });
+      }
     } catch (err) {
       this.logger.error(`Reassignment notification failed: ${String(err)}`);
     }
@@ -159,6 +183,25 @@ export class NotificationsService {
     ];
     try {
       for (const n of notices) if (n.userId !== actor.id) await this.deliver(n);
+    } catch (err) {
+      this.logger.error(`Delegation notification failed: ${String(err)}`);
+    }
+  }
+
+  /** Tells people relying on someone for cover that this person is now away on some of those days too. */
+  async coverIsAway(tenantId: string, away: { id: string; name: string }, reliantIds: string[]): Promise<void> {
+    try {
+      for (const userId of reliantIds) {
+        await this.deliver({
+          tenantId,
+          userId,
+          type: NotificationType.DELEGATION_CHANGED,
+          title: `${away.name} will also be away while covering your approvals`,
+          body: `${away.name} has delegated their own approvals for some of the same days. They can still decide yours, or you can choose someone else.`,
+          link: '/account',
+          actionLabel: 'See your delegations',
+        });
+      }
     } catch (err) {
       this.logger.error(`Delegation notification failed: ${String(err)}`);
     }

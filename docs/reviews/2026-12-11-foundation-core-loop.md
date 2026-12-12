@@ -100,3 +100,18 @@ One round, one fresh reviewer, on commit a09ab77. No must-fix.
 | 4 | nit | Draft detail says "Your reporting manager" even when a rule routes elsewhere or the viewer is not the filer | Recorded: the path is only known at submit; reword when previewing routing before submit |
 | 5 | nit | Clicking another rule's Edit discards unsaved changes in the open editor | Recorded: small loss, rules are short; revisit with an unsaved-changes guard |
 | 6 | nit | Docs did not say auditors see the rules read-only | Fixed |
+
+# Review record: approval delegation (PR #8)
+
+One round, one fresh reviewer (correctness plus a harm check on the migration), on commit 6e1a840. Fixes land in the commit that adds this section.
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Deactivating an approver could move their step to the only person a later finance step needs | Fixed: coverage is checked after the steps move; test covers it |
+| 2 | must-fix | The coverage check looked for one finance person even when several finance steps remained | Fixed: the check now asks whether every open step can go to a different person, and submit skips finance steps it cannot fill; tests cover both |
+| 3 | must-fix (from PR #6) | Someone could take a finance step and then a later step naming them | Fixed: anyone who approved a step, or is named on a later one, cannot take the current step; test covers it |
+| 4 | should-fix | A finance delegate was refused although the person away could take the finance step | Fixed; test covers it |
+| 5 | should-fix | Someone covering for others could go away without anyone being told | Fixed: the people they cover are notified; refusing would block leave; test covers it |
+| 6 | should-fix | A delegate who became auditor-only was still shown and notified as cover | Fixed; test covers it |
+| 7 | should-fix | Approvals moved by a deactivation did not notify the new approver's delegate | Fixed; test covers it |
+| 8 | harm | Migrate before deploying; an API rollback needs the new notification type removed first | Recorded in DEVELOPMENT.md |

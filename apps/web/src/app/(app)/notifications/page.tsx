@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button, Card, EmptyState, ErrorBanner, PageHeader, Spinner } from '@/components/ui';
@@ -52,6 +53,9 @@ export default function NotificationsPage() {
         description={`Claims waiting for you and decisions on your own claims, newest 100 shown. The same updates are emailed to you.${unread ? ` ${unread} unread.` : ''}`}
         action={unread > 0 ? <Button variant="secondary" onClick={() => void readAll()}>Mark all as read</Button> : undefined}
       />
+      <p className="-mt-2 mb-4 text-sm">
+        <Link href="/account#devices" className="font-medium text-brand-700 hover:underline">Get these on your phone or computer</Link>
+      </p>
       <ErrorBanner message={error} />
       <Card>
         {!items ? (

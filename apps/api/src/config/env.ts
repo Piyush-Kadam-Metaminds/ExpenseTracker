@@ -13,8 +13,19 @@ export interface AppEnv {
   mailTransport: 'smtp' | 'log' | 'memory';
   smtpUrl?: string;
   mailFrom: string;
+  /** Keys for notifications on people's devices; without them the feature is off. */
+  push?: PushEnv;
   /** How often to look for approvals that need a reminder or escalation; 0 turns it off. */
   approvalCheckMinutes: number;
+}
+
+export interface PushEnv {
+  publicKey: string;
+  privateKey: string;
+  /** How push services can reach whoever runs this installation: an https or mailto address. */
+  subject: string;
+  /** web really sends; memory keeps messages for tests. */
+  transport: 'web' | 'memory';
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
@@ -38,6 +49,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     mailTransport: mailTransport(source),
     smtpUrl: source.SMTP_URL,
     mailFrom: source.MAIL_FROM ?? 'IT Expense Tracker <no-reply@expense-tracker.local>',
+    push: pushEnv(source),
     approvalCheckMinutes: minutes(source.APPROVAL_CHECK_MINUTES, 15),
   };
 }
@@ -46,6 +58,19 @@ function encryptionKey(value: string): Buffer {
   const key = Buffer.from(value, 'base64');
   if (key.length !== 32) throw new Error('BANK_DETAILS_KEY must be 32 random bytes in base64. Generate one with: openssl rand -base64 32');
   return key;
+}
+
+function pushEnv(source: NodeJS.ProcessEnv): PushEnv | undefined {
+  const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: subject } = source;
+  if (!publicKey && !privateKey) return undefined;
+  const size = (key?: string) => Buffer.from(key ?? '', 'base64url').length;
+  if (size(publicKey) !== 65 || size(privateKey) !== 32) {
+    throw new Error('VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY must be a pair. Generate one with: npx web-push generate-vapid-keys');
+  }
+  if (!subject || !/^(https:\/\/|mailto:)\S+$/.test(subject)) throw new Error('VAPID_SUBJECT must be an https:// or mailto: address');
+  const transport = source.PUSH_TRANSPORT ?? 'web';
+  if (transport !== 'web' && transport !== 'memory') throw new Error('PUSH_TRANSPORT must be web or memory');
+  return { publicKey: publicKey!, privateKey: privateKey!, subject, transport };
 }
 
 function minutes(value: string | undefined, fallback: number): number {

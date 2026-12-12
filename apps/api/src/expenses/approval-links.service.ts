@@ -9,7 +9,7 @@ import { ExpensesService } from './expenses.service';
 import { liveLink } from './live-link';
 
 /**
- * Turns the token in an approval email into the one thing it allows: seeing and approving one
+ * Turns the token in an approval email or notification into the one thing it allows: seeing and approving one
  * step of one submission, as the person it was sent to. It never signs anyone in.
  */
 @Injectable()
@@ -51,7 +51,7 @@ export class ApprovalLinksService {
 
   async approve(token: string) {
     const { actor, link } = await this.open(token);
-    await this.expenses.approveFromEmail(actor, link.expenseId, link).catch(this.hiddenIsNotWaiting);
+    await this.expenses.approveByLink(actor, link.expenseId, link).catch(this.hiddenIsNotWaiting);
     return { approved: true };
   }
 
@@ -90,6 +90,6 @@ export class ApprovalLinksService {
   }
 
   private notWaiting() {
-    return new ConflictException('This claim is no longer waiting for your approval, or it was changed since this email was sent. Sign in to see it.');
+    return new ConflictException('This claim is no longer waiting for your approval, or it was changed since you were asked. Sign in to see it.');
   }
 }

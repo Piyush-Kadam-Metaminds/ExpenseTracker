@@ -268,6 +268,7 @@ export class AuthService {
       },
     });
     if (res.count !== 1) throw invalid;
+    await this.forgetDevices(user.id);
   }
 
   /** Changes the signed-in user's password. Other sessions end; the caller gets a fresh one. */
@@ -287,7 +288,13 @@ export class AuthService {
         failedLoginCount: 0,
       },
     });
+    await this.forgetDevices(user.id);
     return { token: await this.sign(user.id, user.tenantId), userId: user.id };
+  }
+
+  /** A new password also turns notifications off on every device: a lost phone must not keep receiving claims to approve. */
+  private async forgetDevices(userId: string): Promise<void> {
+    await this.prisma.pushDevice.deleteMany({ where: { userId } });
   }
 
   /** Takes one of the allowed password tries before the slow check runs. False when none are left. */

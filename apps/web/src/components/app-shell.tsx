@@ -2,8 +2,9 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { dropOthers, turnOffHere } from '@/lib/push';
 import { useUnreadCount } from '@/lib/notifications';
 import type { Role } from '@/lib/types';
 import { useSession } from './session';
@@ -24,7 +25,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const unread = useUnreadCount(pathname);
 
+  useEffect(() => {
+    void dropOthers();
+  }, [me.id]);
+
   async function signOut() {
+    // Someone else may use this browser next.
+    await turnOffHere();
     await api('/auth/logout', { method: 'POST' });
     window.location.href = '/login';
   }

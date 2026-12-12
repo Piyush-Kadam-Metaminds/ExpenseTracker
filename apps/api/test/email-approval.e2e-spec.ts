@@ -122,7 +122,7 @@ describe('Approving from an email link', () => {
     await dev.agent.patch(`/expenses/${id}`).send({ amount: 450 }).expect(200);
     await dev.agent.post(`/expenses/${id}/submit`).expect(200);
     await call('view', token).expect(409);
-    expect((await call('approve', token).expect(409)).body.message).toMatch(/submitted again since this email/);
+    expect((await call('approve', token).expect(409)).body.message).toMatch(/submitted again since you were asked/);
     // The new email's link works.
     const fresh = tokenIn(lastTo(lead.email))!;
     expect((await call('view', fresh).expect(200)).body.expense.amount).toBe('450');
@@ -249,9 +249,9 @@ describe('Approving from an email link', () => {
   it('checks the link again as it writes the decision', async () => {
     const { id, token } = await waiting();
     const service = app.get(ExpensesService);
-    const real = service.approveFromEmail.bind(service);
+    const real = service.approveByLink.bind(service);
     // The switch goes off after the link was accepted and before the decision is saved.
-    const spy = jest.spyOn(service, 'approveFromEmail').mockImplementation(async (...args) => {
+    const spy = jest.spyOn(service, 'approveByLink').mockImplementation(async (...args) => {
       await prisma.tenant.updateMany({ data: { emailApprovals: false } });
       return real(...args);
     });

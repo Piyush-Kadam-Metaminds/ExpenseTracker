@@ -361,12 +361,13 @@ export class ExpensesService {
     return { approved, failed };
   }
 
-  /** Approves from an email link: only the step and submission the email was about. */
-  approveFromEmail(actor: AuthUser, id: string, link: { id: string; submittedAt: Date; position: number }): Promise<void> {
+  /** Approves with the link in an email or a notification: only the step and submission it was about. */
+  approveByLink(actor: AuthUser, id: string, link: { id: string; submittedAt: Date; position: number; viaPush: boolean }): Promise<void> {
     return this.decide(actor, id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, undefined, {
       submittedAt: link.submittedAt,
       position: link.position,
       linkId: link.id,
+      via: link.viaPush ? 'a notification' : 'an email link',
     });
   }
 
@@ -454,7 +455,7 @@ export class ExpensesService {
     to: ExpenseStatus,
     action: ExpenseAction,
     comment?: string,
-    seen?: { submittedAt: Date; position?: number; linkId?: string },
+    seen?: { submittedAt: Date; position?: number; linkId?: string; via?: string },
   ): Promise<void> {
     const expense = await this.prisma.expense.findFirst({ where: { id, tenantId: actor.tenantId } });
     const covered = await delegatorsCoveredBy(this.prisma, actor);
@@ -469,12 +470,12 @@ export class ExpensesService {
     }
     if (seen && expense.submittedAt?.getTime() !== seen.submittedAt.getTime()) {
       throw new ConflictException(
-        `This expense was changed and submitted again since ${seen.linkId ? 'this email was sent' : 'you loaded the list'}. Open it to review it.`,
+        `This expense was changed and submitted again since ${seen.linkId ? 'you were asked' : 'you loaded the list'}. Open it to review it.`,
       );
     }
     const at = expense.currentStep;
     if (seen?.position !== undefined && seen.position !== at) {
-      throw new ConflictException('This expense has moved to another step since this email was sent. Open it to review it.');
+      throw new ConflictException('This expense has moved to another step since you were asked. Open it to review it.');
     }
     let finished = false;
 
@@ -558,7 +559,7 @@ export class ExpensesService {
         .filter(Boolean)
         .join(', ');
       const budgetNote = over.length > 0 && `Over the ${budgetNames(over)} budget${sentToFinance ? ', so finance must approve it too' : ''}`;
-      const text = [[where, comment].filter(Boolean).join(': '), seen?.linkId && 'Approved from an email link', budgetNote].filter(Boolean).join('\n') || undefined;
+      const text = [[where, comment].filter(Boolean).join(': '), seen?.via && `Approved from ${seen.via}`, budgetNote].filter(Boolean).join('\n') || undefined;
       await this.log(tx, actor, id, action, ExpenseStatus.SUBMITTED, finalStatus, text);
       finished = finalStatus === ExpenseStatus.APPROVED;
     });

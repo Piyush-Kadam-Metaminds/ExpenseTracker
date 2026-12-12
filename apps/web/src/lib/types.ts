@@ -12,7 +12,7 @@ export interface Me {
   designation: string | null;
   department: Ref | null;
   manager: Ref | null;
-  tenant: { id: string; name: string; baseCurrency: string; timezone: string };
+  tenant: { id: string; name: string; baseCurrency: string; timezone: string; fiscalYearStartMonth: number };
   /** Whether the Approvals page is of use: by role, by covering someone, or by a claim waiting on them. */
   approves: boolean;
   /** Whether the Budgets page is of use: by role, or because they answer for a budget. */
@@ -90,6 +90,42 @@ export interface Budget {
   control: BudgetControl;
   thresholds: number[];
   owner: Ref | null;
+}
+
+/** One line of a breakdown. `key` is what to filter by to see only its claims. */
+export interface SpendLine { key: string; name: string; total: string; count: number }
+export interface SpendBreakdown { total: string; top: SpendLine[]; rest: { groups: number; total: string; count: number } | null }
+export interface SpendPoint { from: string; to: string; total: string; count: number }
+export type SpendDimension = 'category' | 'department' | 'project' | 'employee' | 'merchant' | 'client';
+
+export interface Spend {
+  /** Whose claims the figures cover. */
+  scope: 'org' | 'team' | 'own';
+  currency: string;
+  total: string;
+  count: number;
+  /** The same number of days just before. */
+  previous: { from: string; to: string; total: string; count: number };
+  awaiting: { total: string; count: number };
+  times: { approvalHours: number | null; approvals: number; paymentHours: number | null; payments: number };
+  overTime: { unit: 'day' | 'month'; points: SpendPoint[] };
+  by: Record<SpendDimension, SpendBreakdown>;
+  it: { id: string; code: string; name: string; vendors: SpendBreakdown }[];
+}
+
+export interface AnalyticsClaim {
+  id: string;
+  expenseDate: string;
+  merchant: string;
+  amount: string;
+  currency: string;
+  status: ExpenseStatus;
+  employee: string;
+  category: string;
+  department: string | null;
+  project: string | null;
+  /** Whether the reader may open the claim itself. */
+  canOpen: boolean;
 }
 
 /** What approving a waiting claim would do to a budget it counts towards. */

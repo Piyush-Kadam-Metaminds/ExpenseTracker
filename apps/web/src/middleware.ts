@@ -9,7 +9,7 @@ export function middleware(req: NextRequest) {
   if (!req.cookies.has('et_session')) {
     const url = req.nextUrl.clone();
     url.pathname = '/login';
-    url.search = pathname === '/' ? '' : `?next=${encodeURIComponent(pathname)}`;
+    url.search = pathname === '/' ? '' : `?next=${encodeURIComponent(pathname + req.nextUrl.search)}`;
     return NextResponse.redirect(url);
   }
   return NextResponse.next();

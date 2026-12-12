@@ -192,3 +192,23 @@ One round, one fresh reviewer (correctness and security plus a harm check on the
 | 8 | should-fix | The guide did not say to switch the API before the web app | Fixed in the guide |
 | 9 | nit | Saving bank details was not filtered by company in the query | Fixed |
 | 10 | nit | Finance could open the layout page, but had no link to it and its preview failed | Fixed: finance and auditors get a read-only page with the preview, linked from the batch |
+
+# Review record: analytics (PR #14)
+
+One round, one fresh reviewer (correctness and security plus a harm check), on commit cca8914. Fixes land in the commit that adds this section.
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Asking for the last days of the year 9999 never ended and crashed the API for every company | Fixed: dates must lie between 2000 and 2099; test covers it |
+| 2 | must-fix | One person asking for many reports at once used up the database connections, and other people's pages failed | Fixed: each API instance answers two analytics questions at a time, turns go to whoever has the fewest running, and the page gives up questions it no longer needs. With 20 all-history requests from one person on a million claims, another person's pages answered in under 0.1 s. Budgets now have the same time limit. Tests cover it |
+| 3 | must-fix | The reimbursement register took 17 s for a month and failed for a year, on a million claims | Fixed: 0.5 s for a month; a year is refused with the "more than 50,000" message. The cause was a join the planner chose because row-level security hides its statistics |
+| 4 | must-fix | "Fullest first" looked at the 50 latest budgets only, so an overspent one could be missing | Fixed: every budget is ranked, in one pass over the claims; test compares 109 budgets with the Budgets page's figures |
+| 5 | must-fix | Custom dates could not be typed, and each attempt filled the Back button | Fixed: the dates are a small form with a Show button |
+| 6 | must-fix | The guide's speed claim left out the budgets panel and the 500 ms target | Fixed: measured again for all three parts of the page; the guide says which targets are missed |
+| 7 | should-fix | "NONE" in other letter case, a zero byte and the year 0 gave a 500 | Fixed; test covers it |
+| 8 | should-fix | Signing in lost the bookmarked view | Fixed, for every page |
+| 9 | should-fix | Keyboard focus was lost after choosing a bar, and new figures were not announced | Fixed |
+| 10 | should-fix | Budgets could briefly show the previous filter's figures undimmed | Fixed |
+| 11 | should-fix | Time zones written as offsets moved payment dates the wrong way | Fixed; test covers it |
+| 12 | nit | An odd `period` in the address crashed the page; "Last 12 months" skipped 1 March on 29 February; heading levels; an old download error stayed; Escape did not close tooltips | Fixed |
+| 13 | harm | The new web app needs the new API | Recorded in the guide: deploy the API first |

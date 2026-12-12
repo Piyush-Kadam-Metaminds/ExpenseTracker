@@ -10,7 +10,7 @@ export class ApiError extends Error {
 type Body = Record<string, unknown> | FormData | undefined;
 
 /** Calls the API through the same-origin /api proxy. Throws ApiError with the API's message. */
-export async function api<T>(path: string, init: { method?: string; body?: Body } = {}): Promise<T> {
+export async function api<T>(path: string, init: { method?: string; body?: Body; signal?: AbortSignal } = {}): Promise<T> {
   const isForm = init.body instanceof FormData;
   const res = await fetch(`/api${path}`, {
     method: init.method ?? (init.body ? 'POST' : 'GET'),
@@ -18,10 +18,11 @@ export async function api<T>(path: string, init: { method?: string; body?: Body 
     body: init.body ? (isForm ? (init.body as FormData) : JSON.stringify(init.body)) : undefined,
     credentials: 'same-origin',
     cache: 'no-store',
+    signal: init.signal,
   });
 
   if (res.status === 401 && typeof window !== 'undefined' && !path.startsWith('/auth/')) {
-    window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+    window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
   }
   if (!res.ok) {
     let message = `Request failed (${res.status})`;

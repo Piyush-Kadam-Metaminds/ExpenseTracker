@@ -4,6 +4,13 @@ export function money(amount: string | number, currency: string): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(Number(amount));
 }
 
+/** Short amounts for axes: ₹50K, ₹12L, ₹3Cr. The browser's own Indian short form writes thousands as T. */
+export function shortMoney(amount: number, currency: string): string {
+  if (currency !== 'INR') return new Intl.NumberFormat('en', { style: 'currency', currency, notation: 'compact' }).format(amount);
+  const [size, unit] = amount >= 1e7 ? [1e7, 'Cr'] : amount >= 1e5 ? [1e5, 'L'] : amount >= 1e4 ? [1e3, 'K'] : [1, ''];
+  return `₹${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(amount / size)}${unit}`;
+}
+
 export function day(iso: string): string {
   return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(
     new Date(iso.length === 10 ? `${iso}T00:00:00` : iso),

@@ -175,7 +175,7 @@ export class AuthService {
         designation: true,
         department: { select: { id: true, name: true } },
         manager: { select: { id: true, name: true } },
-        tenant: { select: { id: true, name: true, baseCurrency: true, timezone: true } },
+        tenant: { select: { id: true, name: true, baseCurrency: true, timezone: true, fiscalYearStartMonth: true } },
       },
     });
     const actor = { ...user, tenantId };

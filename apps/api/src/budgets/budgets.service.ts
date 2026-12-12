@@ -4,7 +4,7 @@ import { AuthUser } from '../common/auth-user';
 import { fromDateString, isRealDate, toDateString, todayIn } from '../common/dates';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { answersFor, BUDGET_INCLUDE, BudgetRow, budgetName, budgetsFor, ClaimForBudget, levelReached, periodBounds, Usage, usageOf, used } from './budget-usage';
+import { answersFor, BUDGET_INCLUDE, BudgetRow, budgetName, budgetsFor, ClaimForBudget, levelReached, periodBounds, Usage, usageOf, usageOfMany, used } from './budget-usage';
 import { CreateBudgetDto, ListBudgetsQuery, UpdateBudgetDto } from './budgets.dto';
 
 /** Roles that see every budget. */
@@ -41,6 +41,32 @@ export class BudgetsService {
       const usage = await usageOf(tx, actor.tenantId, rows.map((b) => b.id));
       return { items: rows.map((b) => present(b, usage.get(b.id)!)), total: await tx.budget.count({ where }) };
     });
+  }
+
+  /**
+   * The budgets whose period overlaps a range, fullest first, optionally for one department,
+   * project or category. All of them are ranked, so an overspent one is never left out.
+   */
+  async overlapping(tx: Prisma.TransactionClient, actor: AuthUser, q: { from: string; to: string; departmentId?: string; projectId?: string; categoryId?: string }) {
+    const only = (id?: string) => (id === undefined ? undefined : id === 'none' ? null : id);
+    const all = await tx.budget.findMany({
+      where: {
+        tenantId: actor.tenantId,
+        startDate: { lte: fromDateString(q.to) },
+        endDate: { gte: fromDateString(q.from) },
+        departmentId: only(q.departmentId),
+        projectId: only(q.projectId),
+        categoryId: q.categoryId,
+        AND: await this.visibleTo(actor, tx),
+      },
+      orderBy: [{ startDate: 'desc' }, { id: 'asc' }],
+    });
+    const usage = await usageOfMany(tx, actor.tenantId, all);
+    const share = new Map(all.map((b) => [b.id, used(usage.get(b.id)!).div(b.allocated)]));
+    const ids = all.map((b) => b.id).sort((a, b) => share.get(b)!.comparedTo(share.get(a)!)).slice(0, 10);
+    const rows = await tx.budget.findMany({ where: { tenantId: actor.tenantId, id: { in: ids } }, include: BUDGET_INCLUDE });
+    rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+    return { items: rows.map((b) => present(b, usage.get(b.id)!)), total: all.length };
   }
 
   async create(actor: AuthUser, dto: CreateBudgetDto) {
@@ -194,11 +220,11 @@ export class BudgetsService {
    * Finance, admins and auditors see every budget. Everyone else sees the ones they answer for:
    * as owner, department head or project manager, and for managers their own department's.
    */
-  private async visibleTo(actor: AuthUser): Promise<Prisma.BudgetWhereInput> {
+  private async visibleTo(actor: AuthUser, db: Pick<Prisma.TransactionClient, 'user'> = this.prisma): Promise<Prisma.BudgetWhereInput> {
     if (actor.roles.some((r) => ORG_WIDE.includes(r))) return {};
     const mine = answersFor(actor.id);
     if (actor.roles.includes(Role.MANAGER)) {
-      const me = await this.prisma.user.findFirstOrThrow({ where: { id: actor.id, tenantId: actor.tenantId }, select: { departmentId: true } });
+      const me = await db.user.findFirstOrThrow({ where: { id: actor.id, tenantId: actor.tenantId }, select: { departmentId: true } });
       if (me.departmentId) mine.push({ departmentId: me.departmentId });
     }
     return { OR: mine };

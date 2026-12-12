@@ -131,3 +131,14 @@ One round, one fresh reviewer (correctness plus a harm check on the migration an
 | 7 | nit | One failed notification stopped the rest | Fixed: each is sent on its own |
 | 8 | nit | With frequent restarts and a long interval the check might never run | Fixed: it also runs 30 seconds after starting |
 | 9 | self-found (from PR #4) | The mail timeouts were passed where nodemailer ignores them | Fixed with finding 4; test covers it |
+
+# Review record: bulk approval (PR #10)
+
+One round, one fresh reviewer, on commit a4ebfdb. Fixes land in the commit that adds this section.
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Someone deactivated, or who lost the Finance role, partway through a batch kept approving finance steps until it ended | Fixed: each decision reads the person's status and roles again inside its transaction; test covers it |
+| 2 | should-fix | Managers running batches at the same time got false "changed at the same moment" failures | Fixed: a transaction that Postgres rejects as a clash is tried up to six times; test covers it |
+| 3 | should-fix | A batch that failed partway could hide its message or imply unanswered claims were not approved | Fixed: the page says how many got no answer and that some may still be going through |
+| 4 | should-fix | "Show more" running during a reload could leave gaps in the list | Fixed: answers from before a reload are ignored, and the button is off while approving |

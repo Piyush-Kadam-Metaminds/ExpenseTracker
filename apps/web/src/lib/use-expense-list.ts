@@ -17,9 +17,10 @@ export function useExpenseList(query: string) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [version, setVersion] = useState(0);
   const [moreError, setMoreError] = useState<string | null>(null);
-  // The query the screen shows now; answers for any other query are ignored.
-  const live = useRef(query);
-  live.current = query;
+  // What the screen shows now: the query and how often it was reloaded. Answers for anything else are ignored.
+  const shown = `${version}:${query}`;
+  const live = useRef(shown);
+  live.current = shown;
 
   useEffect(() => {
     let current = true;
@@ -44,11 +45,11 @@ export function useExpenseList(query: string) {
 
   const loadMore = useCallback(async () => {
     if (!items) return;
-    const asked = query;
+    const asked = shown;
     setLoadingMore(true);
     setMoreError(null);
     try {
-      const r = await api<{ items: ExpenseListItem[]; total: number }>(`/expenses?${asked}&limit=${PAGE}&offset=${items.length}`);
+      const r = await api<{ items: ExpenseListItem[]; total: number }>(`/expenses?${query}&limit=${PAGE}&offset=${items.length}`);
       if (live.current !== asked) return;
       setItems((prev) => {
         if (!prev) return prev;
@@ -61,7 +62,7 @@ export function useExpenseList(query: string) {
     } finally {
       if (live.current === asked) setLoadingMore(false);
     }
-  }, [items, query]);
+  }, [items, query, shown]);
 
   return { items, total, error, moreError, loadMore, loadingMore, reload, hasMore: !!items && items.length < total };
 }

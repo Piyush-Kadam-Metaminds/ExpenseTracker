@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, Prisma, Role } from '@prisma/client';
+import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { buildChain } from '../approvals/approval-routing';
 import { activeFinanceIds, chainCanFinish, CoverageStep } from '../approvals/finance-coverage';
 import { AuthUser } from '../common/auth-user';
@@ -436,6 +436,13 @@ export class ExpensesService {
 
     // Serializable, so a deactivation moving the next step cannot interleave with this decision.
     await serializable(this.prisma, async (tx) => {
+      // The caller's access is read again here: a bulk approval runs long enough for an admin to
+      // deactivate them or take away a role partway through.
+      const me = await tx.user.findFirst({ where: { id: actor.id, tenantId: actor.tenantId, status: UserStatus.ACTIVE }, select: { roles: true } });
+      if (!me) throw new ForbiddenException('Your account is no longer active');
+      if (ownStep && !this.isCurrentApprover({ ...actor, roles: me.roles }, expense)) {
+        throw new ForbiddenException('This expense is not waiting for your approval');
+      }
       const steps = await tx.expenseApproval.findMany({ where: { expenseId: id, tenantId: actor.tenantId }, orderBy: { position: 'asc' } });
       const current = steps.find((step) => step.position === at);
       if (!current) throw new ConflictException('This expense was changed by someone else. Reload and try again.');

@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
 import { categoryId, createApp, invite, registerCompany, Session, today } from './helpers';
 
 interface Item {
@@ -8,13 +9,14 @@ interface Item {
 
 describe('Bulk approval', () => {
   let app: INestApplication;
+  let prisma: PrismaClient;
   let admin: Session;
   let lead: Session;
   let dev: Session;
   let food: string;
 
   beforeAll(async () => {
-    ({ app } = await createApp());
+    ({ app, prisma } = await createApp());
     admin = await registerCompany(app);
     lead = await invite(app, admin, { name: 'Lead', managerId: admin.id });
     dev = await invite(app, admin, { name: 'Dev', managerId: lead.id });
@@ -91,6 +93,41 @@ describe('Bulk approval', () => {
       expect(events.filter((e) => e.action === 'APPROVED')).toHaveLength(1);
     }
   });
+
+  it('stops approving as soon as the approver loses the role, even partway through', async () => {
+    await admin.agent.post('/approval-rules').send({ name: 'Finance', priority: 1, steps: [{ kind: 'FINANCE' }] }).expect(201);
+    const fin = await invite(app, admin, { name: 'Fin', roles: ['FINANCE'], managerId: admin.id });
+    const items: Item[] = [];
+    for (let i = 0; i < 25; i++) items.push(await submitted(dev));
+    const approvedBy = () => prisma.expenseApproval.count({ where: { decidedById: fin.id } });
+
+    const running = bulk(fin, items).then((r) => r);
+    while ((await approvedBy()) < 3) await new Promise((r) => setTimeout(r, 5));
+    await admin.agent.patch(`/users/${fin.id}`).send({ roles: ['EMPLOYEE'] }).expect(200);
+    const atRemoval = await approvedBy();
+    const res = await running;
+    expect(atRemoval).toBeLessThan(25);
+    expect(await approvedBy()).toBe(atRemoval);
+    expect(res.body.approved).toHaveLength(atRemoval);
+    expect(res.body.failed).toHaveLength(25 - atRemoval);
+    await prisma.approvalRule.deleteMany({});
+  }, 90_000);
+
+  it('approves everything when several managers run large batches at once', async () => {
+    const teams = [];
+    for (const name of ['One', 'Two', 'Three']) {
+      const boss = await invite(app, admin, { name: `Boss ${name}`, managerId: admin.id });
+      const staff = await invite(app, admin, { name: `Staff ${name}`, managerId: boss.id });
+      const items: Item[] = [];
+      for (let i = 0; i < 10; i++) items.push(await submitted(staff));
+      teams.push({ boss, items });
+    }
+    const results = await Promise.all(teams.map((t) => bulk(t.boss, t.items).expect(200)));
+    for (const r of results) {
+      expect(r.body.failed).toEqual([]);
+      expect(r.body.approved).toHaveLength(10);
+    }
+  }, 90_000);
 
   it('validates the request', async () => {
     const item = await submitted(dev);

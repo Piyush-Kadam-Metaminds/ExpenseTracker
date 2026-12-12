@@ -137,6 +137,7 @@ npm run build
 - Only four flows run before a tenant is known: register, sign-in, invite acceptance and password reset. They use `asSystem()`. The approval check also uses it, only to list companies, and then works inside each one with `asTenant()`. Nothing else should.
 - Use `$transaction(async (tx) => …)` only. The batched `$transaction([...])` form would skip the tenant settings, and the type system rejects it.
 - A new table with a `tenantId` needs its own policy migration. The tenancy test fails until it has one.
+- `serializable()` runs its callback again when Postgres reports a clash, so the callback must not send mail, touch files or rely on values left from an earlier try.
 - Status changes are compare-and-set updates inside a transaction that also writes the history event, so two people acting at once cannot both succeed.
 - The browser-supplied file name and type are never trusted for receipts.
 - Every `<form>` has `method="post"` (enforced by lint), so a submit before the page's JavaScript loads never puts passwords or other fields in the URL.

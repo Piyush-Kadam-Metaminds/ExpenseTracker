@@ -37,12 +37,14 @@ export default function ApprovalsPage() {
     setBusy(true);
     setBulkError(null);
     const result: Outcome = { approved: 0, failed: [] };
+    let answered = 0;
     try {
       for (let i = 0; i < chosen.length; i += BATCH) {
         const batch = chosen.slice(i, i + BATCH);
         const res = await api<{ approved: string[]; failed: { id: string; reason: string }[] }>('/expenses/bulk-approve', {
           body: { items: batch.map((c) => ({ id: c.id, submittedAt: c.submittedAt })), comment: comment.trim() || undefined },
         });
+        answered += batch.length;
         result.approved += res.approved.length;
         for (const f of res.failed) {
           const c = batch.find((x) => x.id === f.id);
@@ -50,7 +52,9 @@ export default function ApprovalsPage() {
         }
       }
     } catch (err) {
-      setBulkError(`${errorMessage(err)}. The list below shows what is still waiting.`);
+      setBulkError(
+        `${chosen.length - answered} of ${chosen.length} claims got no answer, and some may still be going through: ${errorMessage(err)}. Reload the page in a minute to see what is still waiting.`,
+      );
     } finally {
       setOutcome(result.approved + result.failed.length > 0 ? result : null);
       setSelected(new Set());
@@ -71,7 +75,8 @@ export default function ApprovalsPage() {
         }
       />
       <div className="space-y-4">
-        <ErrorBanner message={error ?? bulkError} />
+        <ErrorBanner message={bulkError} />
+        <ErrorBanner message={error} />
         {outcome && (
           <Notice>
             <p>
@@ -105,10 +110,10 @@ export default function ApprovalsPage() {
           </Card>
         )}
         <Card>
-          {!items ? <Spinner /> : items.length === 0 ? <EmptyState title="You are all caught up" /> : (
+          {!items ? !error && <Spinner /> : items.length === 0 ? <EmptyState title="You are all caught up" /> : (
             <>
               <ExpenseTable items={items} showOwner approverId={me.id} selection={{ ids: selected, disabled: busy, onChange: setSelected }} />
-              <LoadMore shown={items.length} total={total} busy={list.loadingMore} error={list.moreError} onClick={() => void list.loadMore()} />
+              <LoadMore shown={items.length} total={total} busy={list.loadingMore || busy} error={list.moreError} onClick={() => void list.loadMore()} />
             </>
           )}
         </Card>

@@ -122,6 +122,7 @@ export class UsersService {
       include: { delegator: { select: { id: true; name: true } }; delegate: { select: { id: true; name: true } } };
     }>[] = [];
     const result = await serializable(this.prisma, async (tx) => {
+      moved = undefined;
       const pendingWhere = { tenantId: actor.tenantId, approverId: id, status: ExpenseStatus.SUBMITTED };
       const pending = await tx.expense.findMany({ where: pendingWhere, select: { userId: true } });
       // Steps later in a chain that this person would have approved.

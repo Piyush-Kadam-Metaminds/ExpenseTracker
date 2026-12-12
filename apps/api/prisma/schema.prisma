@@ -58,6 +58,7 @@ enum ExpenseAction {
   SENT_BACK
   SCHEDULED
   PAID
+  ESCALATED
 }
 
 model Tenant {
@@ -68,6 +69,8 @@ model Tenant {
   baseCurrency         String   @default("INR") @db.Char(3)
   fiscalYearStartMonth Int      @default(4)
   timezone             String   @default("Asia/Kolkata")
+  // Hours an approval may wait: a reminder at half, then it moves up.
+  approvalSlaHours     Int      @default(48)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
@@ -256,8 +259,9 @@ model ExpenseEvent {
   tenant     Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   expenseId  String         @db.Uuid
   expense    Expense        @relation(fields: [expenseId], references: [id], onDelete: Cascade)
-  actorId    String         @db.Uuid
-  actor      User           @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  // Null when the app itself acted, such as an escalation.
+  actorId    String?        @db.Uuid
+  actor      User?          @relation(fields: [actorId], references: [id], onDelete: Restrict)
   action     ExpenseAction
   fromStatus ExpenseStatus?
   toStatus   ExpenseStatus?
@@ -297,6 +301,8 @@ enum NotificationType {
   EXPENSE_PAID
   APPROVALS_REASSIGNED
   DELEGATION_CHANGED
+  APPROVAL_REMINDER
+  APPROVAL_ESCALATED
 }
 
 // In-app notification; the same event is also emailed.
@@ -376,24 +382,32 @@ model ApprovalRuleStep {
 // The chain fixed onto a claim when it is submitted. Resubmitting builds a new chain;
 // the history of earlier rounds stays in ExpenseEvent.
 model ExpenseApproval {
-  id           String             @id @default(uuid()) @db.Uuid
-  tenantId     String             @db.Uuid
-  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  expenseId    String             @db.Uuid
-  expense      Expense            @relation(fields: [expenseId], references: [id], onDelete: Cascade)
-  position     Int
-  kind         ApprovalStepKind
-  label        String
-  approverId   String?            @db.Uuid
-  approver     User?              @relation("StepApprover", fields: [approverId], references: [id], onDelete: SetNull)
-  awaitingRole Role?
-  status       ApprovalStepStatus
+  id            String             @id @default(uuid()) @db.Uuid
+  tenantId      String             @db.Uuid
+  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  expenseId     String             @db.Uuid
+  expense       Expense            @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  position      Int
+  kind          ApprovalStepKind
+  label         String
+  approverId    String?            @db.Uuid
+  approver      User?              @relation("StepApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  awaitingRole  Role?
+  status        ApprovalStepStatus
   // Why a step was skipped, or the decision comment.
-  note         String?
-  decidedById  String?            @db.Uuid
-  decidedBy    User?              @relation("StepDecider", fields: [decidedById], references: [id], onDelete: SetNull)
-  decidedAt    DateTime?
+  note          String?
+  decidedById   String?            @db.Uuid
+  decidedBy     User?              @relation("StepDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decidedAt     DateTime?
+  // When the current approver's clock started, and when they were chased.
+  pendingSince  DateTime?
+  remindedAt    DateTime?
+  // Set when the limit passed with nobody to move the step to.
+  overdueAt     DateTime?
+  // Everyone this step has been moved from, so it never goes back to them.
+  escalatedFrom String[]           @db.Uuid
 
   @@unique([expenseId, position])
   @@index([tenantId, approverId, status])
+  @@index([tenantId, status, pendingSince])
 }

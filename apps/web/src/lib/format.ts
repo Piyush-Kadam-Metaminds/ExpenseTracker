@@ -44,6 +44,7 @@ export const ACTION_LABEL: Record<string, string> = {
   SENT_BACK: 'Sent back',
   SCHEDULED: 'Scheduled for payment',
   PAID: 'Paid',
+  ESCALATED: 'Escalated',
 };
 
 export const STEP_KIND_LABEL: Record<string, string> = {

@@ -49,6 +49,7 @@ const DETAIL_INCLUDE = {
       note: true,
       awaitingRole: true,
       decidedAt: true,
+      pendingSince: true,
       approver: { select: { id: true, name: true } },
       decidedBy: { select: { id: true, name: true } },
     },
@@ -270,10 +271,16 @@ export class ExpensesService {
         );
       }
       const chain = await buildChain(tx, expense);
+      const now = new Date();
       // A resubmitted claim gets a fresh chain; earlier rounds stay in the history.
       await tx.expenseApproval.deleteMany({ where: { expenseId: id, tenantId: actor.tenantId } });
       await tx.expenseApproval.createMany({
-        data: chain.steps.map((step) => ({ ...step, tenantId: actor.tenantId, expenseId: id })),
+        data: chain.steps.map((step) => ({
+          ...step,
+          tenantId: actor.tenantId,
+          expenseId: id,
+          pendingSince: step === chain.first ? now : null,
+        })),
       });
       await tx.expense.update({
         where: { id },
@@ -282,7 +289,7 @@ export class ExpensesService {
           approverId: chain.first.approverId,
           awaitingRole: chain.first.awaitingRole,
           currentStep: chain.first.position,
-          submittedAt: new Date(),
+          submittedAt: now,
           decidedAt: null,
         },
       });
@@ -426,7 +433,7 @@ export class ExpensesService {
         where: { id: current.id },
         data: { status: stepStatus, decidedById: actor.id, decidedAt: new Date(), note: comment ?? null },
       });
-      if (next) await tx.expenseApproval.update({ where: { id: next.id }, data: { status: ApprovalStepStatus.PENDING } });
+      if (next) await tx.expenseApproval.update({ where: { id: next.id }, data: { status: ApprovalStepStatus.PENDING, pendingSince: new Date() } });
 
       const counted = steps.filter((step) => step.status !== ApprovalStepStatus.SKIPPED);
       const stepNo = counted.findIndex((step) => step.id === current.id) + 1;
@@ -533,7 +540,7 @@ export class ExpensesService {
 
   private canView(
     actor: AuthUser,
-    expense: { userId: string; approverId: string | null; status: ExpenseStatus; events?: { actorId?: string; actor?: { id: string } }[] },
+    expense: { userId: string; approverId: string | null; status: ExpenseStatus; events?: { actorId?: string | null; actor?: { id: string } | null }[] },
     covered: { id: string }[] = [],
   ) {
     if (expense.userId === actor.id || expense.approverId === actor.id || this.isOrgWide(actor)) return true;

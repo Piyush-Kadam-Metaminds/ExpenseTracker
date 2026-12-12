@@ -17,6 +17,7 @@ export interface Me {
   approves: boolean;
 }
 
+export interface Company { id: string; name: string; approvalSlaHours: number }
 export interface Delegation { id: string; startDate: string; endDate: string; delegator: Ref; delegate: Ref }
 
 export interface Category { id: string; code: string; name: string; receiptRequiredAbove: string }
@@ -42,6 +43,8 @@ export interface ApprovalStep {
   status: ApprovalStepStatus;
   note: string | null;
   awaitingRole: Role | null;
+  /** When the current approver's clock started. */
+  pendingSince: string | null;
   decidedAt: string | null;
   approver: Ref | null;
   decidedBy: Ref | null;
@@ -88,7 +91,8 @@ export interface ExpenseEvent {
   toStatus: ExpenseStatus | null;
   comment: string | null;
   createdAt: string;
-  actor: Ref;
+  /** Null when the app itself acted, such as an escalation. */
+  actor: Ref | null;
 }
 
 export interface Expense {

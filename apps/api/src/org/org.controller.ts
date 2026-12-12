@@ -2,13 +2,24 @@ import { Body, Controller, Get, Param, ParseBoolPipe, ParseUUIDPipe, Patch, Post
 import { Role } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
-import { CreateDepartmentDto, CreateProjectDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
+import { CreateDepartmentDto, CreateProjectDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 import { OrgService } from './org.service';
 
 /** Reference data. Everyone in the company can read it (to fill an expense); admins change it. */
 @Controller()
 export class OrgController {
   constructor(private readonly org: OrgService) {}
+
+  @Get('company')
+  company(@CurrentUser() u: AuthUser) {
+    return this.org.company(u.tenantId);
+  }
+
+  @Patch('company')
+  @Roles(Role.ADMIN)
+  updateCompany(@CurrentUser() u: AuthUser, @Body() dto: UpdateCompanyDto) {
+    return this.org.updateCompany(u.tenantId, dto);
+  }
 
   @Get('departments')
   listDepartments(@CurrentUser() u: AuthUser) {

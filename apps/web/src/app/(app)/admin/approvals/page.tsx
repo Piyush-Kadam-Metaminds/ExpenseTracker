@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ApprovalLimitCard } from '@/components/approval-limit';
 import { useSession } from '@/components/session';
 import { Button, Card, EmptyState, ErrorBanner, Field, Input, PageHeader, Select, Spinner } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
@@ -185,6 +186,7 @@ export default function ApprovalRulesPage() {
             </ol>
           )}
         </Card>
+        <ApprovalLimitCard canEdit={canEdit} />
       </div>
     </>
   );

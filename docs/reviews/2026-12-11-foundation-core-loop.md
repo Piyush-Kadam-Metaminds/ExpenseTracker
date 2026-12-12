@@ -157,3 +157,21 @@ One round, one fresh reviewer (correctness plus a harm check on the migration an
 | 6 | nit | `null` for the control or thresholds gave a server error | Fixed; test covers it |
 | 7 | nit | Budget owners, heads and project managers who are only employees had no link to the page | Fixed; test covers it |
 | 8 | nit | The page could show one percent less than the alert | Fixed |
+
+# Review record: payment batches (PR #12)
+
+One round, one fresh reviewer (correctness plus a harm check on the migration, single payments and the rollback), on commit ccb6fdf. Fixes land in the commit that adds this section.
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Someone taken out while finance had the batch open was silently left unpaid in the record, and could be paid twice | Fixed: the request names everyone finance saw, and a batch that differs is refused; test covers it |
+| 2 | should-fix | An old API running beside the new one could leave a batch stuck, and the rollback steps could miss a batch | Fixed: the guide says to stop the old API first and to check for open batches |
+| 3 | should-fix | Paid notices could be lost if the API stopped | Fixed: in-app notices are saved with the payment; only emails can still be lost, which is recorded as a decision; test covers it |
+| 4 | should-fix | Changing a batch's mode or date left no record | Fixed: it is in each claim's history; test covers it |
+| 5 | should-fix | My expenses had no filter for scheduled claims | Fixed |
+| 6 | should-fix | A claim scheduled alone has no expected date | Recorded: a batch of one claim gives a date; decision added to the guide |
+| 7 | nit | If a claim is scheduled alone at the same instant, its history can name the wrong earlier status | Recorded: affects one label only; the payment is right |
+| 8 | nit | The corporate card notice pointed to one list when claims can be in two | Fixed |
+| 9 | nit | The same claim sent twice in different letter case gave a misleading message | Fixed; test covers it |
+| 10 | nit | Cancelling returns claims to Approved even if they were scheduled before | Recorded as a decision in the guide |
+| 11 | nit | People who acted on a claim keep access to it after losing the finance role | Open question for the product owner; the rule is older than this change |

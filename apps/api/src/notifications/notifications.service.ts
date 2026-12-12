@@ -196,35 +196,48 @@ export class NotificationsService {
     });
   }
 
-  /** Tells each employee in a paid batch once, with their total, however many claims it covers. */
-  async batchPaid(tenantId: string, batchId: string, number: number): Promise<void> {
-    try {
-      const payouts = await this.prisma.payout.findMany({
-        where: { batchId, tenantId },
-        select: {
-          userId: true,
-          amount: true,
-          reference: true,
-          batch: { select: { currency: true, reference: true } },
-          expenses: { include: CLAIM_INCLUDE, orderBy: { expenseDate: 'asc' } },
-        },
-      });
-      for (const p of payouts) {
-        const one = p.expenses.length === 1;
-        const listed = p.expenses.slice(0, 10).map(describe);
-        if (p.expenses.length > listed.length) listed.push(`and ${p.expenses.length - listed.length} more`);
-        await this.deliver({
-          tenantId,
-          userId: p.userId,
-          type: NotificationType.EXPENSE_PAID,
-          title: one ? 'Your expense has been paid' : `${p.expenses.length} of your expenses have been paid`,
-          body: [`${p.batch.currency} ${p.amount.toFixed(2)} in total. Payment reference: ${p.reference ?? p.batch.reference}`, ...listed].join('\n'),
-          link: one ? `/expenses/${p.expenses[0].id}` : '/expenses',
-          actionLabel: one ? 'Open the expense' : 'See your expenses',
-        });
+  /**
+   * Tells each employee in a paid batch once, with their total, however many claims it covers.
+   * The in-app notices are saved with the payment itself; the caller emails what this returns.
+   */
+  async batchPaid(tx: Prisma.TransactionClient, tenantId: string, batchId: string): Promise<Notice[]> {
+    const payouts = await tx.payout.findMany({
+      where: { batchId, tenantId, user: { status: UserStatus.ACTIVE } },
+      select: {
+        userId: true,
+        amount: true,
+        reference: true,
+        batch: { select: { currency: true, reference: true } },
+        expenses: { include: CLAIM_INCLUDE, orderBy: { expenseDate: 'asc' } },
+      },
+    });
+    const notices = payouts.map((p): Notice => {
+      const one = p.expenses.length === 1;
+      const listed = p.expenses.slice(0, 10).map(describe);
+      if (p.expenses.length > listed.length) listed.push(`and ${p.expenses.length - listed.length} more`);
+      return {
+        tenantId,
+        userId: p.userId,
+        type: NotificationType.EXPENSE_PAID,
+        title: one ? 'Your expense has been paid' : `${p.expenses.length} of your expenses have been paid`,
+        body: [`${p.batch.currency} ${p.amount.toFixed(2)} in total. Payment reference: ${p.reference ?? p.batch.reference}`, ...listed].join('\n'),
+        link: one ? `/expenses/${p.expenses[0].id}` : '/expenses',
+        actionLabel: one ? 'Open the expense' : 'See your expenses',
+      };
+    });
+    await tx.notification.createMany({ data: notices.map((n) => ({ tenantId, userId: n.userId, type: n.type, title: n.title, body: n.body, link: n.link })) });
+    return notices;
+  }
+
+  /** Emails notices that are already saved. One that fails does not stop the rest. */
+  async emailAll(notices: Notice[]): Promise<void> {
+    for (const n of notices) {
+      try {
+        const user = await this.prisma.user.findFirst({ where: { id: n.userId, tenantId: n.tenantId, status: UserStatus.ACTIVE } });
+        if (user) await this.email(user.email, n);
+      } catch (err) {
+        this.logger.error(`Email "${n.title}" to user ${n.userId} failed: ${String(err)}`);
       }
-    } catch (err) {
-      this.logger.error(`Notifications for payment batch ${number} failed: ${String(err)}`);
     }
   }
 
@@ -414,11 +427,15 @@ export class NotificationsService {
     await this.prisma.notification.create({
       data: { tenantId: n.tenantId, userId: n.userId, type: n.type, title: n.title, body: n.body, link: n.link },
     });
+    await this.email(user.email, n);
+  }
+
+  private async email(to: string, n: Notice) {
     const { text, html } = renderEmail({
       heading: n.title,
       lines: n.body.split('\n'),
       action: { label: n.actionLabel, url: `${this.env.webAppUrl}${n.link}` },
     });
-    await this.mail.send({ to: user.email, subject: n.title, text, html });
+    await this.mail.send({ to, subject: n.title, text, html });
   }
 }

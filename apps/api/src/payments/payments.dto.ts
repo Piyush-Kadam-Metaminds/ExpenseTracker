@@ -23,8 +23,11 @@ const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? val
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const MAX_CLAIMS_PER_BATCH = 500;
 
+/** One spelling per ID, so the same one cannot be sent twice in different letter case. */
+const ids = ({ value }: { value: unknown }) => (Array.isArray(value) ? value.map((v: unknown) => (typeof v === 'string' ? v.toLowerCase() : v)) : value);
+
 export class CreateBatchDto {
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(MAX_CLAIMS_PER_BATCH) @ArrayUnique() @IsUUID(undefined, { each: true })
+  @Transform(ids) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(MAX_CLAIMS_PER_BATCH) @ArrayUnique() @IsUUID(undefined, { each: true })
   expenseIds: string[];
 
   @IsEnum(PayoutMode)
@@ -52,6 +55,10 @@ export class PayoutReferenceDto {
 }
 
 export class PayBatchDto {
+  /** Everyone finance saw in the batch, so a payment is never recorded for a batch that has changed since. */
+  @Transform(ids) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(MAX_CLAIMS_PER_BATCH) @ArrayUnique() @IsUUID(undefined, { each: true })
+  payoutIds: string[];
+
   /** For the whole batch; used for everyone without a reference of their own. */
   @Transform(trim) @IsString() @IsNotEmpty({ message: 'A payment reference is required' }) @MaxLength(120)
   reference: string;

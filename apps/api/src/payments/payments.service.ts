@@ -173,18 +173,29 @@ export class PaymentsService {
   async update(actor: AuthUser, id: string, dto: UpdateBatchDto) {
     const payDate = dto.payDate === undefined ? undefined : await this.assertPayDate(actor.tenantId, dto.payDate);
     await this.prisma.$transaction(async (tx) => {
-      await this.lockOpen(tx, actor, id);
-      await tx.paymentBatch.update({ where: { id }, data: { mode: dto.mode, payDate } });
-    });
+      const before = await this.lockOpen(tx, actor, id);
+      const after = await tx.paymentBatch.update({ where: { id }, data: { mode: dto.mode, payDate } });
+      if (after.mode === before.mode && after.payDate.getTime() === before.payDate.getTime()) return;
+      // In each claim's history, which is also where auditors and the employee look.
+      const claims = await tx.expense.findMany({ where: { tenantId: actor.tenantId, payout: { batchId: id } }, select: { id: true, status: true } });
+      await this.logAll(tx, actor, claims, ExpenseAction.SCHEDULED, ExpenseStatus.SCHEDULED, () =>
+        `Payment batch ${after.number} changed: by ${MODE_LABEL[after.mode]}, expected ${toDateString(after.payDate)}`,
+      );
+    }, TX);
     return this.get(actor, id);
   }
 
   /** Records that the money went out: every claim in the batch becomes paid. */
   async pay(actor: AuthUser, id: string, dto: PayBatchDto) {
     const { tenantId } = actor;
-    const number = await this.prisma.$transaction(async (tx) => {
+    const notices = await this.prisma.$transaction(async (tx) => {
       const batch = await this.lockOpen(tx, actor, id);
       const payouts = await tx.payout.findMany({ where: { batchId: id, tenantId }, select: { id: true, userId: true } });
+      // Someone taken out after finance sent the money would go back in the queue and be paid twice.
+      const seen = new Set(dto.payoutIds);
+      if (seen.size !== payouts.length || payouts.some((p) => !seen.has(p.id))) {
+        throw new ConflictException('This batch has changed since you opened it, so nothing was recorded. Reload and check who is in it.');
+      }
       if (payouts.some((p) => p.userId === actor.id)) {
         throw new ForbiddenException('This batch pays you too, so someone else must mark it as paid');
       }
@@ -216,10 +227,10 @@ export class PaymentsService {
       await this.logAll(tx, actor, claims, ExpenseAction.PAID, ExpenseStatus.PAID, (c) =>
         `Payment batch ${batch.number}, reference: ${own.get(c.payoutId!) ?? dto.reference}`,
       );
-      return batch.number;
+      return this.notifications.batchPaid(tx, tenantId, id);
     }, TX);
-    // Not awaited: a large batch means many emails, and the payment is already recorded.
-    void this.notifications.batchPaid(tenantId, id, number);
+    // Not awaited: a large batch means many emails, and everyone already has the notice in the app.
+    void this.notifications.emailAll(notices);
     return this.get(actor, id);
   }
 

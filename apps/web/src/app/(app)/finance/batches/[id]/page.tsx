@@ -52,7 +52,7 @@ export default function BatchPage() {
     if (!batch) return;
     if (!window.confirm(`Mark batch ${batch.number} as paid? This records ${money(batch.total, batch.currency)} as paid to ${people(batch)} and tells them. It cannot be undone.`)) return;
     const references = batch.payouts.flatMap((p) => (own[p.id]?.trim() ? [{ payoutId: p.id, reference: own[p.id].trim() }] : []));
-    void act('/pay', { method: 'POST', body: { reference: reference.trim(), references } });
+    void act('/pay', { method: 'POST', body: { payoutIds: batch.payouts.map((p) => p.id), reference: reference.trim(), references } });
   }
 
   return (

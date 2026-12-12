@@ -48,7 +48,8 @@ describe('Payment batches', () => {
   const make = (s: Session, expenseIds: string[], extra: Record<string, unknown> = {}) =>
     s.agent.post('/payment-batches').send({ expenseIds, mode: 'NEFT', payDate: today(), ...extra });
   const batchOf = async (...ids: string[]) => (await make(fin, ids).expect(201)).body as Batch;
-  const pay = (s: Session, id: string, body: Record<string, unknown> = { reference: 'UTR-1' }) => s.agent.post(`/payment-batches/${id}/pay`).send(body);
+  const pay = (s: Session, b: Batch, body: Record<string, unknown> = {}) =>
+    s.agent.post(`/payment-batches/${b.id}/pay`).send({ payoutIds: b.payouts.map((p) => p.id), reference: 'UTR-1', ...body });
   const claim = async (id: string) =>
     (await admin.agent.get(`/expenses/${id}`).expect(200)).body as { status: string; batch: unknown; events: Record<string, unknown>[] };
   const payout = (b: Batch, s: Session) => b.payouts.find((p) => p.user.id === s.id)!;
@@ -82,21 +83,19 @@ describe('Payment batches', () => {
     expect(seen.batch).toMatchObject({ number: batch.number, mode: 'NEFT', payDate: today() });
     expect(seen.events.at(-1)).toMatchObject({ action: 'SCHEDULED', comment: `Payment batch ${batch.number}, by NEFT, expected ${today()}` });
 
-    const paid = (await pay(fin, batch.id, { reference: 'FILE-9', references: [{ payoutId: payout(batch, dana).id, reference: 'UTR-DANA' }] }).expect(200)).body;
+    const paid = (await pay(fin, batch, { reference: 'FILE-9', references: [{ payoutId: payout(batch, dana).id, reference: 'UTR-DANA' }] }).expect(200)).body;
     expect(paid).toMatchObject({ status: 'PAID', reference: 'FILE-9', paidBy: { id: fin.id } });
     expect(await claim(a)).toMatchObject({ status: 'PAID', paymentReference: 'FILE-9' });
     expect(await claim(c)).toMatchObject({ status: 'PAID', paymentReference: 'UTR-DANA' });
     expect((await claim(c)).events.at(-1)).toMatchObject({ action: 'PAID', comment: `Payment batch ${batch.number}, reference: UTR-DANA` });
 
-    // Sent in the background, after the answer.
     const notices = () => prisma.notification.findMany({ where: { type: 'EXPENSE_PAID' }, orderBy: { title: 'asc' } });
-    while ((await notices()).length < 2) await new Promise((r) => setTimeout(r, 20));
     expect((await notices()).map((n) => [n.userId, n.title, n.link])).toEqual([
       [dev.id, '2 of your expenses have been paid', '/expenses'],
       [dana.id, 'Your expense has been paid', `/expenses/${c}`],
     ]);
     expect((await notices())[0].body).toMatch(/^INR 150\.00 in total\. Payment reference: FILE-9/);
-    await pay(fin, batch.id).expect(409);
+    await pay(fin, batch).expect(409);
     await fin.agent.post(`/payment-batches/${batch.id}/cancel`).expect(409);
   });
 
@@ -112,7 +111,7 @@ describe('Payment batches', () => {
     await auditor.agent.get(`/payment-batches/${batch.id}`).expect(200);
     expect((await auditor.agent.get('/payment-batches?status=OPEN').expect(200)).body).toMatchObject({ total: 1, items: [{ number: batch.number, people: 1 }] });
     await make(auditor, [a]).expect(403);
-    await pay(auditor, batch.id).expect(403);
+    await pay(auditor, batch).expect(403);
     await auditor.agent.post(`/payment-batches/${batch.id}/cancel`).expect(403);
     await auditor.agent.patch(`/payment-batches/${batch.id}`).send({ mode: 'UPI' }).expect(403);
     await auditor.agent.delete(`/payment-batches/${batch.id}/payouts/${batch.payouts[0].id}`).expect(403);
@@ -124,9 +123,9 @@ describe('Payment batches', () => {
     await make(fin, [own, other]).expect(403);
     const batch = (await make(admin, [own, other]).expect(201)).body as Batch;
     expect((await fin.agent.get(`/payment-batches/${batch.id}`).expect(200)).body.paysYou).toBe(true);
-    await pay(fin, batch.id).expect(403);
+    await pay(fin, batch).expect(403);
     expect((await claim(other)).status).toBe('SCHEDULED');
-    await pay(admin, batch.id).expect(200);
+    await pay(admin, batch).expect(200);
   });
 
   it('refuses claims that cannot be paid this way, and takes none of them', async () => {
@@ -145,10 +144,11 @@ describe('Payment batches', () => {
     await make(fin, [good], { payDate: '2099-02-30' }).expect(400);
     await make(fin, [good], { mode: 'CASH' }).expect(400);
     await make(fin, []).expect(400);
+    await make(fin, [good, good.toUpperCase()]).expect(400);
     expect((await claim(good)).status).toBe('APPROVED');
 
     await other.agent.get(`/payment-batches/${first.id}`).expect(404);
-    await pay(other, first.id).expect(404);
+    await pay(other, first).expect(404);
     await other.agent.post(`/payment-batches/${first.id}/cancel`).expect(404);
     expect((await make(fin, [good]).expect(201)).body.number).toBe(first.number + 1);
   });
@@ -177,14 +177,28 @@ describe('Payment batches', () => {
     await batchOf(b);
   });
 
+  it('refuses to record a payment for a batch that changed after it was opened', async () => {
+    const [a, b] = [await approved(dev, 100), await approved(dana, 70)];
+    const seen = await batchOf(a, b);
+    const now = (await admin.agent.delete(`/payment-batches/${seen.id}/payouts/${payout(seen, dana).id}`).expect(200)).body as Batch;
+    await pay(fin, seen).expect(409);
+    await pay(fin, seen, { payoutIds: undefined }).expect(400);
+    expect((await claim(a)).status).toBe('SCHEDULED');
+    await pay(fin, now).expect(200);
+  });
+
   it('lets finance change the date and mode until it is paid', async () => {
     const a = await approved(dev, 100);
     const batch = await batchOf(a);
     const changed = await fin.agent.patch(`/payment-batches/${batch.id}`).send({ payDate: '2099-01-31', mode: 'UPI' }).expect(200);
     expect(changed.body).toMatchObject({ payDate: '2099-01-31', mode: 'UPI' });
+    expect((await claim(a)).events.at(-1)).toMatchObject({ actor: { name: 'Fin' }, comment: `Payment batch ${batch.number} changed: by UPI, expected 2099-01-31` });
+    const events = (await claim(a)).events.length;
+    await fin.agent.patch(`/payment-batches/${batch.id}`).send({ mode: 'UPI' }).expect(200); // nothing new to record
+    expect((await claim(a)).events).toHaveLength(events);
     expect((await dev.agent.get(`/expenses/${a}`).expect(200)).body.batch.payDate).toBe('2099-01-31');
-    await pay(fin, batch.id, { reference: 'R', references: [{ payoutId: a, reference: 'X' }] }).expect(400);
-    await pay(fin, batch.id).expect(200);
+    await pay(fin, batch, { reference: 'R', references: [{ payoutId: a, reference: 'X' }] }).expect(400);
+    await pay(fin, batch).expect(200);
     await fin.agent.patch(`/payment-batches/${batch.id}`).send({ mode: 'NEFT' }).expect(409);
   });
 
@@ -207,7 +221,7 @@ describe('Payment batches', () => {
       const [a, b] = [await approved(dev, 10), await approved(dana, 20)];
       const batch = await batchOf(a, b);
       const [paid, changed] = await Promise.all([
-        pay(fin, batch.id).then((r) => r.status),
+        pay(fin, batch).then((r) => r.status),
         i % 2
           ? admin.agent.post(`/payment-batches/${batch.id}/cancel`).then((r) => r.status)
           : admin.agent.delete(`/payment-batches/${batch.id}/payouts/${payout(batch, dana).id}`).then((r) => r.status),
@@ -233,7 +247,7 @@ describe('Payment batches', () => {
     const ids = (await prisma.expense.findMany({ select: { id: true } })).map((e) => e.id);
     const batch = await batchOf(...ids);
     expect(batch).toMatchObject({ total: '500' });
-    await pay(fin, batch.id).expect(200);
+    await pay(fin, batch).expect(200);
     expect(await prisma.expense.count({ where: { status: 'PAID', paymentReference: 'UTR-1' } })).toBe(500);
   }, 60_000);
 });

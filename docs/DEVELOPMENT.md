@@ -130,9 +130,9 @@ DELETE FROM "Notification" WHERE "type" = 'BUDGET_ALERT';
 
 ### Deploying and rolling back payment batches
 
-Run `prisma migrate deploy` before switching to the new API. Claims already scheduled stay scheduled, and show up in the pay queue because they are still unpaid. The new column on `Expense` is nullable, so adding it is quick; building its index and checking the foreign key briefly blocks changes to claims.
+Run `prisma migrate deploy`, stop the old API, then start the new one; do not run both. The old API does not know about batches, so it could pay a claim alone that is already in one, and that batch could then no longer be paid or cancelled. Claims already scheduled stay scheduled, and show up in the pay queue because they are still unpaid. If finance has already sent the money for any of them outside the app, mark those as paid before making the first batch. The new column on `Expense` is nullable, so adding it is quick; building its index and checking the foreign key briefly blocks changes to claims.
 
-An older API does not know about batches, so it would let finance pay a claim alone that a batch is also paying. It also fails to show a claim whose history has an action it does not know. To go back, first pay or cancel every open batch, stop the new API, then run this as the owner (first `SET app.system = 'on';` if the owner is not a superuser):
+An older API does not know about batches, so it would let finance pay a claim alone that a batch is also paying. It also fails to show a claim whose history has an action it does not know. To go back, pay or cancel every open batch, stop the new API, and check that `SELECT count(*) FROM "PaymentBatch" WHERE "status" = 'OPEN';` gives 0 (start the new API again and close them if not). Then run this, and the check, as the owner (first `SET app.system = 'on';` if the owner is not a superuser):
 
 ```sql
 CREATE TABLE "UnscheduledHistoryBackup" AS SELECT * FROM "ExpenseEvent" WHERE "action" = 'UNSCHEDULED';
@@ -221,7 +221,10 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | A paid batch cannot be undone | Paid is the final status of a claim, as it already was for single payments |
 | 2026-12-12 | A cancelled batch keeps its people and amounts; someone taken out of a batch is only kept in their claims' history | Batch numbers never have unexplained gaps |
 | 2026-12-12 | Employees are told when a batch is paid, not when it is scheduled | One email per payment; the expected date is on the claim and in the list |
-| 2026-12-12 | Payment emails are sent after finance gets the answer | A large batch means hundreds of emails. If the API stops midway, the rest are not sent; the claims still show as paid |
+| 2026-12-12 | Notices of a paid batch are saved in the app together with the payment; the emails go out after finance gets the answer | A large batch means hundreds of emails. If the API stops midway, the rest are not emailed, but everyone still has the notice in the app |
+| 2026-12-12 | Marking a batch as paid is refused if anyone was added or taken out since finance opened it | Finance may already have sent the money for the batch they saw |
+| 2026-12-12 | Only a batch carries an expected payment date. Scheduling a single claim does not | A batch can hold one claim, so finance uses that when they want to give a date |
+| 2026-12-12 | Claims from a cancelled batch go back to Approved, even if they had been scheduled alone before | Nothing is scheduled for them any more |
 | 2026-12-12 | A batch holds at most 500 claims, and the queue shows the 1,000 that have waited longest | Keeps each batch quick to save and the page usable |
 
 ## Known gaps, in planned order

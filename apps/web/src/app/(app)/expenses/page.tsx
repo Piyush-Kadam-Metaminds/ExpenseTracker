@@ -9,7 +9,7 @@ import { STATUS_LABEL } from '@/lib/format';
 import type { ExpenseStatus } from '@/lib/types';
 import { useExpenseList } from '@/lib/use-expense-list';
 
-const FILTERS: (ExpenseStatus | 'ALL')[] = ['ALL', 'DRAFT', 'SENT_BACK', 'SUBMITTED', 'APPROVED', 'PAID', 'REJECTED'];
+const FILTERS: (ExpenseStatus | 'ALL')[] = ['ALL', 'DRAFT', 'SENT_BACK', 'SUBMITTED', 'APPROVED', 'SCHEDULED', 'PAID', 'REJECTED'];
 
 export default function MyExpensesPage() {
   const [filter, setFilter] = useState<ExpenseStatus | 'ALL'>('ALL');

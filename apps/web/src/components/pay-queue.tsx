@@ -74,8 +74,8 @@ export function PayQueueView({ canPay }: { canPay: boolean }) {
       <ErrorBanner message={error} />
       {queue.corporateCard > 0 && (
         <Notice>
-          {queue.corporateCard} approved corporate card claim{queue.corporateCard === 1 ? ' is' : 's are'} not listed: the company already paid the card.
-          To close one, open it under Approved claims and give the card statement as its payment reference.
+          {queue.corporateCard} corporate card claim{queue.corporateCard === 1 ? ' is' : 's are'} not listed: the company already paid the card.
+          To close one, open it under Approved claims or Scheduled and give the card statement as its payment reference.
         </Notice>
       )}
       {canPay && all.length > 0 && (

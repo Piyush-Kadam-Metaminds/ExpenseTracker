@@ -45,7 +45,7 @@ describe('Notifications, invite emails and password reset', () => {
       auth: { user: 'user', pass: 'p@ss' },
       pool: true,
       maxConnections: 2,
-      connectionTimeout: 10_000,
+      connectionTimeout: 30_000,
       socketTimeout: 30_000,
     });
     transport.close();

@@ -80,6 +80,16 @@ cd apps/api && npx dotenv -e .env -- npx prisma migrate deploy
 - Run `infra/db/app-role.sql` once with the role name and password changed, before the first `prisma migrate deploy`.
 - Managed Postgres owners are usually not superusers, so forced row-level security applies to migrations too. A data migration that reads or updates rows (a backfill, for example) must start with `SET LOCAL app.system = 'on';`, or the migration owner needs `BYPASSRLS`.
 
+### Deploying the email library upgrade
+
+Run `npm ci`. There is nothing to migrate or set. Then send yourself one email, such as a password reset, because three things changed in how the API connects to the mail server:
+
+- It now uses IPv6 first when both sides have it. A mail server that accepts only known IPv4 senders may refuse it; add `?localAddress=0.0.0.0` to `SMTP_URL` to keep using IPv4.
+- It stops trying after a server drops 5 connections in a row, and logs the error. It used to try for ever without a word.
+- `requireTLS=true` now wins over `ignoreTLS=true` when `SMTP_URL` has both.
+
+To go back, switch the API back and run `npm ci` again.
+
 ### Rolling back row-level security
 
 Reverting the code alone leaves the policies in place. To remove them from a database:

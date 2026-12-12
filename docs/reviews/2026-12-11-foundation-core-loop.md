@@ -227,3 +227,14 @@ One round, one fresh reviewer (correctness and security plus a harm check on the
 | 6 | should-fix | Each person told cost two more queries | Fixed: the setting and budgets are read once per claim |
 | 7 | nit | Keyboard focus was lost; a refused approval kept its button; one message said "Expense not found"; two comments and one sentence in the guide were too broad | Fixed |
 | 8 | nit | `PATCH /company` with nothing in it now answers 200 instead of 400 | Recorded: it changes nothing |
+
+# Review record: email library upgrade (PR #17)
+
+One fresh reviewer compared nodemailer 7 and 10 through the app's own mail code in about 30 situations, with the harm check because existing installations are affected. "Fixed" means fixed in the commit "Fix review findings on the email library upgrade".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | should-fix | Version 10 uses IPv6 first, which a mail server that knows only the IPv4 address may refuse | Fixed: in the deployment steps, with the setting that keeps IPv4 |
+| 2 | should-fix | The 10-second connection limit now also covers the greeting and TLS, so slow servers that used to work would fail | Fixed: 30 seconds |
+| 3 | nit | Mail is lost when a server drops 5 connections in a row; version 7 tried for ever and logged nothing | Recorded: an error in the log is better than silent retries; it is in the deployment steps |
+| 4 | nit | The pull request did not name the advisories or the changes in behaviour | Fixed |

@@ -6,7 +6,7 @@ import { api, errorMessage } from '@/lib/api';
 import { dateTime, day } from '@/lib/format';
 import type { EmailReport } from '@/lib/types';
 import { useSession } from './session';
-import { Button, Card, ErrorBanner, Field, Select } from './ui';
+import { Button, Card, ErrorBanner, Field, Select, Spinner } from './ui';
 
 const REPORT = { SUMMARY: 'Spend summary', EXPENSES: 'Expense register', REIMBURSEMENTS: 'Reimbursement register' } as const;
 const FORMAT = { PDF: 'PDF', XLSX: 'Excel' } as const;
@@ -37,13 +37,14 @@ export function EmailReportsCard() {
       });
   }, [load]);
 
-  async function run(fn: () => Promise<unknown>, done: string) {
+  /** `fn` answers with the list as it is afterwards. */
+  async function run(fn: (rows: EmailReport[]) => Promise<EmailReport[]>, done: string) {
+    if (busy) return;
     setBusy(true);
     setError(null);
     setSaid('');
     try {
-      await fn();
-      await load();
+      setRows(await fn(rows ?? []));
       setSaid(done);
     } catch (e) {
       setError(errorMessage(e));
@@ -54,12 +55,16 @@ export function EmailReportsCard() {
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    void run(() => api('/report-schedules', { body: { report, format, frequency } }), `Added: ${REPORT[report].toLowerCase()}, ${FORMAT[format]}.`);
+    void run(async (before) => [...before, await api<EmailReport>('/report-schedules', { body: { report, format, frequency } })], `Added: ${REPORT[report].toLowerCase()}, ${FORMAT[format]}.`);
   }
 
   function stop(r: EmailReport) {
     // Its button goes away, so the keyboard continues from the heading.
-    void run(() => api(`/report-schedules/${r.id}`, { method: 'DELETE' }), `Stopped: ${REPORT[r.report].toLowerCase()}, ${FORMAT[r.format]}.`).then(() => heading.current?.focus({ preventScroll: true }));
+    heading.current?.focus({ preventScroll: true });
+    void run(async (before) => {
+      await api(`/report-schedules/${r.id}`, { method: 'DELETE' });
+      return before.filter((other) => other.id !== r.id);
+    }, `Stopped: ${REPORT[r.report].toLowerCase()}, ${FORMAT[r.format]}.`);
   }
 
   return (
@@ -71,6 +76,7 @@ export function EmailReportsCard() {
       <div className="mt-4">
         <ErrorBanner message={error} />
       </div>
+      {!rows && !error && <Spinner />}
       {rows && rows.length > 0 && (
         <ul className="mt-2 divide-y divide-slate-100 text-sm">
           {rows.map((r) => (
@@ -90,8 +96,8 @@ export function EmailReportsCard() {
               </span>
               <button
                 type="button"
-                disabled={busy}
-                className="text-red-600 hover:underline disabled:opacity-50"
+                aria-disabled={busy}
+                className={`text-red-600 hover:underline ${busy ? 'opacity-50' : ''}`}
                 aria-label={`Stop ${REPORT[r.report].toLowerCase()}, ${FORMAT[r.format]}, ${r.frequency.toLowerCase()}`}
                 onClick={() => stop(r)}
               >
@@ -119,7 +125,7 @@ export function EmailReportsCard() {
             </Select>
           </Field>
         </div>
-        <Button type="submit" disabled={busy}>Email me this report</Button>
+        <Button type="submit" aria-disabled={busy} className={busy ? 'opacity-50' : undefined}>Email me this report</Button>
       </form>
       <p role="status" className="mt-2 text-sm text-slate-600">{said}</p>
     </Card>

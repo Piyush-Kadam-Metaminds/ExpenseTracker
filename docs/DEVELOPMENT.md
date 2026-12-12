@@ -128,9 +128,9 @@ The API looks for approvals to remind or escalate every `APPROVAL_CHECK_MINUTES`
 
 ### Reports by email
 
-Every `REPORT_CHECK_MINUTES` (15 by default, 0 turns it off) the API looks for reports to send, also inside its own process and safe with several instances. A report that fails is tried again after about 15 minutes, 1, 4 and 12 hours. Then it is given up until the next week or month, the API logs an error, and the person sees it on their account page with a link to download it. When the mail server itself fails, the check stops at the first message and goes on at the next one.
+Every `REPORT_CHECK_MINUTES` (15 by default, 0 turns it off) the API looks for reports to send, also inside its own process and safe with several instances. Reports go out between 7 am and midnight in the company's time zone. One that fails is tried again after about 15 minutes, 1, 4 and 12 hours, or at 7 the next morning if that is at night. Then it is given up until the next week or month, the API logs an error, and the person sees it on their account page with a link to Analytics. When the mail server itself fails twice in a row for one company, the check goes on with the next company, and after four times in a row it ends until the next one.
 
-If the API stops between the mail server accepting a report and the database recording it, that report is sent again. Files over 10 MB, or with too many claims for their format, are replaced by a mail that says so. Check that your mail server accepts messages of 14 MB, because attachments grow by a third on the way.
+A report can arrive more than once: when the API stops or the database fails between the mail server accepting it and the API recording it, or when the mail server accepts it but the connection breaks before it says so. The API waits 10 minutes for that answer. Files over 10 MB, or with too many claims for their format, are replaced by a mail that says so. Check that your mail server accepts messages of 14 MB, because attachments grow by a third on the way.
 
 ### Deploying the approval-routing migration
 
@@ -347,7 +347,7 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Excel and PDF files say "Paid" and "Personal card"; the CSV keeps codes such as `PAID` | People read the first two; other programs read the CSV |
 | 2026-12-12 | People schedule reports only for themselves, and what a report holds is decided when it is sent | Nobody is sent figures they may not see, and a role taken away counts from the next report. Once sent, a file is out of the app's control; the mail says so |
 | 2026-12-12 | Scheduled reports cover the whole of what the person sees, without filters, and leave out CSV | Filters can name a project or person who is gone by then; CSV is for programs. Both can follow if people ask |
-| 2026-12-12 | A report may, rarely, arrive twice, but is not silently lost | Recording it before the mail server has accepted it would lose it when anything fails in between |
+| 2026-12-12 | A report may, rarely, arrive more than once, but is not silently lost: after a long stop the account page names the latest period that was skipped, and the log has every one | Recording it before the mail server has accepted it would lose it when anything fails in between |
 | 2026-12-12 | The fonts for PDFs are in `apps/api/assets/fonts` | No single font has Latin letters, ₹ and the Indian scripts. Arabic, Chinese and emoji show as empty boxes in PDFs; Excel shows them |
 | 2026-12-12 | A question that takes over 20 seconds is stopped with a message, and each API instance answers two at a time | One person's questions must not use up the database connections everyone needs |
 | 2026-12-12 | The Approve link in an email opens a page with one button; opening it approves nothing | Mail scanners open every link they see, so a link that approved on opening would approve claims nobody had read |

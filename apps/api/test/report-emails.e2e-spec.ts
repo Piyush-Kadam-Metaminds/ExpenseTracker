@@ -1,11 +1,14 @@
 import { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { AddressInfo, createServer } from 'node:net';
 import request from 'supertest';
 import { ReportMailerService } from '../src/analytics/report-mailer.service';
 import { ReportsService } from '../src/analytics/reports.service';
 import { latestSending, nextSending, periodBefore } from '../src/analytics/schedule-dates';
 import { PdfText } from '../src/analytics/pdf-text';
-import { MailService } from '../src/notifications/mail.service';
+import { ReportTurns } from '../src/analytics/turns';
+import { AppEnv } from '../src/config/env';
+import { isAboutOneMessage, MailService } from '../src/notifications/mail.service';
 import { categoryId, createApp, invite, registerCompany, Session, today } from './helpers';
 
 type Shown = Record<'id' | 'nextOn', string>;
@@ -102,7 +105,7 @@ describe('Reports by email', () => {
     expect(line.mock.calls.map((c) => c[0])).toContain('₹60.00 in 2 claims');
     expect(sent.text).toContain(`/analytics?period=custom&from=${plus(monday, -7)}&to=${plus(monday, -1)}`);
     expect(sent.html).toContain('Acme &lt;IT&gt;');
-    expect(await listed(dev)).toMatchObject([{ nextOn: plus(monday, 7), sentAt: at(monday).toISOString() }]);
+    expect(await listed(dev)).toMatchObject([{ nextOn: plus(monday, 7), sentAt: expect.stringContaining(at(monday).toISOString().slice(0, 16)) }]);
     await mailer.runOnce(at(plus(monday, 7)));
     expect(reports()).toHaveLength(2);
   });
@@ -152,39 +155,146 @@ describe('Reports by email', () => {
     await ask(dev);
     const later = plus(monday, 23); // a Wednesday, three weeks on
     await mailer.runOnce(at(later, '03:00'));
+    expect(reports()).toEqual([]);
+    await mailer.runOnce(at(later, '08:00'));
     expect(reports().map((m) => m.attachments![0].filename)).toEqual([`expense-register-${plus(monday, 14)}-to-${plus(monday, 20)}.pdf`]);
-    expect(await listed(dev)).toMatchObject([{ nextOn: plus(monday, 28) }]);
+    expect(await listed(dev)).toMatchObject([{ nextOn: plus(monday, 28), missed: { from: plus(monday, 7), to: plus(monday, 13) } }]);
   });
 
   it('tries again after a failure, then says which report was missed', async () => {
     await ask(dev);
     const deliver = jest.spyOn(mail, 'deliver').mockRejectedValue(Object.assign(new Error('mailbox unavailable'), { code: 'EENVELOPE' }));
-    const minute = 60_000;
-    let now = at(monday).getTime();
-    await mailer.runOnce(new Date(now));
-    await mailer.runOnce(new Date(now + 14 * minute));
-    expect(deliver).toHaveBeenCalledTimes(1);
-    for (const wait of [15, 60, 240, 720]) {
-      now += (wait + 1) * minute;
-      await mailer.runOnce(new Date(now));
+    // A check every 15 minutes, as in real life.
+    const tried: string[] = [];
+    for (let t = at(monday).getTime(); t < at(plus(monday, 3)).getTime(); t += 15 * 60_000) {
+      const before = deliver.mock.calls.length;
+      await mailer.runOnce(new Date(t));
+      if (deliver.mock.calls.length > before) tried.push(new Date(t + 5.5 * 60 * 60_000).toISOString().slice(0, 16));
     }
-    expect(deliver).toHaveBeenCalledTimes(5);
-    await mailer.runOnce(new Date(now + 2 * DAY));
-    expect(deliver).toHaveBeenCalledTimes(5);
+    expect(tried).toEqual([`${monday}T07:00`, `${monday}T07:15`, `${monday}T08:15`, `${monday}T12:15`, `${plus(monday, 1)}T07:00`]);
     expect(await listed(dev)).toMatchObject([{ nextOn: plus(monday, 7), sentAt: null, missed: { from: plus(monday, -7), to: plus(monday, -1) } }]);
     deliver.mockRestore();
     await mailer.runOnce(at(plus(monday, 7)));
-    expect(await listed(dev)).toMatchObject([{ missed: null, sentAt: expect.any(String) }]);
+    expect(await listed(dev)).toMatchObject([{ sentAt: expect.any(String), missed: { from: plus(monday, -7) } }]);
+    await mailer.runOnce(at(plus(monday, 14)));
+    expect(await listed(dev)).toMatchObject([{ missed: null }]);
   });
 
-  it('asks a broken mail server once per check, but goes on after one refused address', async () => {
-    for (const s of [admin, dev, fin]) await ask(s);
-    const deliver = jest.spyOn(mail, 'deliver').mockRejectedValue(Object.assign(new Error('refused'), { code: 'ESOCKET' }));
+  it('stops asking a broken mail server, but not because of one company or one refused address', async () => {
+    const fail = (code: string, command?: string, responseCode?: number) => Object.assign(new Error(code), { code, command, responseCode });
+    const others = [];
+    for (let i = 0; i < 3; i++) others.push(await registerCompany(app, `Company ${i}`));
+    const people = [admin, dev, fin, ...others];
+    for (const s of people) await ask(s);
+    const deliver = jest.spyOn(mail, 'deliver').mockRejectedValue(fail('ESOCKET'));
     await mailer.runOnce(at(monday));
-    expect(deliver).toHaveBeenCalledTimes(1);
-    deliver.mockRejectedValueOnce(Object.assign(new Error('no such person'), { code: 'EENVELOPE' })).mockResolvedValue(undefined);
-    await mailer.runOnce(at(monday, '07:05'));
+    expect(deliver).toHaveBeenCalledTimes(4);
+    // Reset: only Acme's messages break the connection; everyone else gets theirs.
+    await prisma.reportSchedule.updateMany({ data: { tries: 0, tryAfter: null } });
+    deliver.mockReset().mockImplementation((m) => (m.text.includes('Acme') ? Promise.reject(fail('ESOCKET')) : Promise.resolve()));
+    await mailer.runOnce(at(monday));
+    expect(await prisma.reportSchedule.count({ where: { sentAt: { not: null } } })).toBe(3);
+    expect(deliver).toHaveBeenCalledTimes(2 + 3);
+    await prisma.reportSchedule.updateMany({ where: { tenantId }, data: { tries: 0, tryAfter: null } });
+    deliver.mockReset().mockRejectedValue(fail('EENVELOPE', 'RCPT TO', 550));
+    await mailer.runOnce(at(monday));
     expect(deliver).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps its claim by the real clock, however long the check has been running', async () => {
+    await ask(dev);
+    await ask(fin);
+    // The first report takes 40 minutes. During the second, another instance checks.
+    const real = Date.now();
+    const clock = jest.spyOn(Date, 'now');
+    let minutes = 0;
+    clock.mockImplementation(() => real + minutes * 60_000);
+    const got: string[] = [];
+    const deliver = jest.spyOn(mail, 'deliver').mockImplementation(async (m) => {
+      got.push(m.to);
+      if (got.length > 2) return;
+      minutes += 40;
+      const other = new Date(at(monday).getTime() + minutes * 60_000);
+      deliver.mockImplementationOnce((x) => Promise.resolve(void got.push(x.to)));
+      if (got.length === 2) await mailer.runOnce(other);
+    });
+    await mailer.runOnce(at(monday));
+    expect(got.sort()).toEqual([dev.email, fin.email].sort());
+  });
+
+  it('does not spend attempts on a busy queue, send again after a database hiccup, or try for ever when cut off', async () => {
+    await ask(dev);
+    const take = jest.spyOn(app.get(ReportTurns), 'take').mockRejectedValueOnce(new Error('busy'));
+    await mailer.runOnce(at(monday));
+    expect(await prisma.reportSchedule.findFirst()).toMatchObject({ tries: 0, tryAfter: null });
+    take.mockRestore();
+
+    // The update after sending fails once.
+    const schedules = (mailer as unknown as { prisma: PrismaClient }).prisma.reportSchedule;
+    const update = schedules.updateMany.bind(schedules);
+    let updates = 0;
+    const flaky = jest.spyOn(schedules, 'updateMany').mockImplementation(((args: never) => (++updates === 2 ? Promise.reject(new Error('connection lost')) : update(args))) as never);
+    await mailer.runOnce(at(monday));
+    flaky.mockRestore();
+    expect(updates).toBe(3);
+    await mailer.runOnce(at(monday, '12:00'));
+    expect(reports()).toHaveLength(1);
+
+    await prisma.reportSchedule.updateMany({ data: { nextOn: new Date(monday), tries: 5, tryAfter: at(monday, '08:00') } });
+    await mailer.runOnce(at(monday, '08:15'));
+    expect(reports()).toHaveLength(1);
+    expect(await listed(dev)).toMatchObject([{ nextOn: plus(monday, 7), missed: { from: plus(monday, -7) } }]);
+  });
+
+  it('starts each period with all its attempts', async () => {
+    await ask(dev);
+    await prisma.reportSchedule.updateMany({ data: { tries: 4, tryAfter: at(monday, '20:00') } });
+    const deliver = jest.spyOn(mail, 'deliver').mockRejectedValueOnce(new Error('no'));
+    await mailer.runOnce(at(plus(monday, 7)));
+    await mailer.runOnce(at(plus(monday, 7), '07:15'));
+    expect(deliver).toHaveBeenCalledTimes(2);
+    expect(await listed(dev)).toMatchObject([{ sentAt: expect.any(String), missed: { from: plus(monday, -7) } }]);
+  });
+
+  it('tells a refused message from a broken server by what a real connection reports', async () => {
+    const answers: Record<string, string | undefined> = {};
+    const server = createServer((socket) => {
+      let data = false;
+      socket.on('error', () => undefined);
+      socket.write('220 test\r\n');
+      socket.on('data', (chunk) => {
+        for (const line of chunk.toString('latin1').split('\r\n').filter(Boolean)) {
+          const step = data ? (line === '.' ? 'END' : undefined) : /^(EHLO|MAIL|RCPT|DATA|QUIT|RSET)/.exec(line)?.[1];
+          if (!step) continue;
+          data = step === 'DATA' && !answers.DATA;
+          const answer = answers[step] ?? (step === 'DATA' ? '354 go on' : '250 ok');
+          if (answer === 'drop') return void socket.destroy();
+          socket.write(`${answer}\r\n`);
+        }
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const env = { mailTransport: 'smtp', smtpUrl: `smtp://127.0.0.1:${(server.address() as AddressInfo).port}`, mailFrom: 'a@example.test' } as AppEnv;
+    const outcome = async (step: string, answer: string) => {
+      for (const key of Object.keys(answers)) delete answers[key];
+      answers[step] = answer;
+      const service = new MailService(env);
+      try {
+        await service.deliver({ to: 'b@example.test', subject: 's', text: 't', html: 'h' }, { patient: true });
+        return 'sent';
+      } catch (e) {
+        return isAboutOneMessage(e) ? 'message' : 'server';
+      } finally {
+        service.onModuleDestroy();
+      }
+    };
+    try {
+      expect(await outcome('EHLO', '250 ok')).toBe('sent');
+      for (const [step, answer] of [['RCPT', '550 no such person'], ['END', '552 too large'], ['END', '554 virus']]) expect([step, answer, await outcome(step, answer)]).toEqual([step, answer, 'message']);
+      for (const [step, answer] of [['MAIL', '452 no room'], ['MAIL', '550 quota'], ['END', '421 closing'], ['END', 'drop']]) expect([step, answer, await outcome(step, answer)]).toEqual([step, answer, 'server']);
+    } finally {
+      server.close();
+    }
   });
 
   it('sends a mail without a file when the report is too large', async () => {

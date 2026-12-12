@@ -83,6 +83,7 @@ export function ExpenseTable({
               </td>
               <td className="px-4 py-3">
                 <StatusBadge status={e.status} />
+                {e.expectedPayDate && <span className="ml-2 whitespace-nowrap text-xs text-slate-500">expected {day(e.expectedPayDate)}</span>}
               </td>
             </tr>
           ))}

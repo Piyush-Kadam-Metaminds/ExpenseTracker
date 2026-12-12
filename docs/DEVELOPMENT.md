@@ -18,7 +18,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Bulk approval | Tick claims in the Approvals list and approve them together, with an optional shared comment. Each is checked, recorded and notified as if approved alone; the ones that could not be approved are listed with the reason | APR-04 (list only; no one-tap approval from email or push yet) |
 | Reminders and escalation | The approver is reminded halfway through the company's limit (48 hours by default, set on the Approval rules page). At the limit the claim moves to their manager, or further up, or to an admin, with the move in its history. Finance steps stay with finance and admins are told. With nobody to move it to, the approver and admins are chased once per limit | APR-06 |
 | Budgets | Finance and admins set budgets for any mix of department, project and category (or the whole company) by month, fiscal quarter or fiscal year. The Budgets page shows allocated, approved but not paid, paid, remaining and awaiting approval, added up live from the claims. Alerts go to the owner and finance at 75%, 90% and 100%, or percentages set per budget. Each budget warns, asks finance to approve too, or blocks; this is checked at submit and again at the last approval. Approvers see a claim's effect on its budgets before deciding | BUD-01, BUD-02, BUD-03, BUD-04 |
-| Reimbursement | Finance schedules and marks claims paid with a reference; finance cannot pay their own claim | REI-01, REI-02 (per claim, no batches yet) |
+| Reimbursement | The Payouts page groups approved claims by employee. Finance ticks people or single claims and makes a payment batch with a mode (NEFT, IMPS, UPI, cheque or payroll) and an expected date, which the employee sees. Marking the batch as paid takes one reference, or one per person, and tells each employee once. Until then people can be taken out, or the batch cancelled. Single claims can still be paid alone. Nobody pays themselves | REI-01, REI-02, REI-06 (no bank file yet) |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
 
@@ -128,6 +128,25 @@ An older API ignores budgets, so going back turns their limits off. Finance step
 DELETE FROM "Notification" WHERE "type" = 'BUDGET_ALERT';
 ```
 
+### Deploying and rolling back payment batches
+
+Run `prisma migrate deploy`, stop the old API, then start the new one; do not run both. The old API does not know about batches, so it could pay a claim alone that is already in one, and that batch could then no longer be paid or cancelled. Claims already scheduled stay scheduled, and show up in the pay queue because they are still unpaid. If finance has already sent the money for any of them outside the app, mark those as paid before making the first batch. The new column on `Expense` is nullable, so adding it is quick; building its index and checking the foreign key briefly blocks changes to claims.
+
+An older API does not know about batches, so it would let finance pay a claim alone that a batch is also paying. It also fails to show a claim whose history has an action it does not know. To go back, pay or cancel every open batch, stop the new API, and check that `SELECT count(*) FROM "PaymentBatch" WHERE "status" = 'OPEN';` gives 0 (start the new API again and close them if not). Then run this, and the check, as the owner (first `SET app.system = 'on';` if the owner is not a superuser):
+
+```sql
+CREATE TABLE "UnscheduledHistoryBackup" AS SELECT * FROM "ExpenseEvent" WHERE "action" = 'UNSCHEDULED';
+REVOKE ALL ON "UnscheduledHistoryBackup" FROM expense_app;
+DELETE FROM "ExpenseEvent" WHERE "action" = 'UNSCHEDULED';
+```
+
+To come forward again:
+
+```sql
+INSERT INTO "ExpenseEvent" SELECT b.* FROM "UnscheduledHistoryBackup" b JOIN "Expense" e ON e."id" = b."expenseId";
+DROP TABLE "UnscheduledHistoryBackup";
+```
+
 ## Checks
 
 Run these before opening a pull request; CI runs the same.
@@ -195,11 +214,23 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Managers see budgets for their own department; owners, department heads and project managers see the ones they answer for | Matches "View own dept" in the BRD, extended to people who get the alerts |
 | 2026-12-12 | Each threshold alerts once. Raising the budget lets it alert again | Avoids an email for every claim near the limit |
 | 2026-12-12 | What a budget covers cannot be edited, only its amount, control, alerts and owner | Changing the scope would rewrite what past alerts meant; delete and create instead |
+| 2026-12-12 | Corporate card claims are kept out of batches and closed one at a time | The company already paid the card, so a batch would pay the employee for money they never spent |
+| 2026-12-12 | Finance cannot put their own claims in a batch, and cannot mark as paid a batch that pays them | Keeps "nobody pays themselves" true for batches |
+| 2026-12-12 | While a claim is in a batch it cannot be scheduled or paid alone | It could otherwise be paid twice |
+| 2026-12-12 | A claim scheduled alone stays in the pay queue and can join a batch | It has not been paid yet |
+| 2026-12-12 | A paid batch cannot be undone | Paid is the final status of a claim, as it already was for single payments |
+| 2026-12-12 | A cancelled batch keeps its people and amounts; someone taken out of a batch is only kept in their claims' history | Batch numbers never have unexplained gaps |
+| 2026-12-12 | Employees are told when a batch is paid, not when it is scheduled | One email per payment; the expected date is on the claim and in the list |
+| 2026-12-12 | Notices of a paid batch are saved in the app together with the payment; the emails go out after finance gets the answer | A large batch means hundreds of emails. If the API stops midway, the rest are not emailed, but everyone still has the notice in the app |
+| 2026-12-12 | Marking a batch as paid is refused if anyone was added or taken out since finance opened it | Finance may already have sent the money for the batch they saw |
+| 2026-12-12 | Only a batch carries an expected payment date. Scheduling a single claim does not | A batch can hold one claim, so finance uses that when they want to give a date |
+| 2026-12-12 | Claims from a cancelled batch go back to Approved, even if they had been scheduled alone before | Nothing is scheduled for them any more |
+| 2026-12-12 | A batch holds at most 500 claims, and the queue shows the 1,000 that have waited longest | Keeps each batch quick to save and the page usable |
 
 ## Known gaps, in planned order
 
 1. One-tap approval from email and push notifications (rest of APR-04).
-2. Analytics (module 9), payment batches and bank files (REI-02, REI-03).
+2. Bank bulk-payment files (REI-03), which need encrypted bank details for employees (rest of EMP-02). Then analytics (module 9).
 3. Budget changes have no history yet, and there are no transfers between budgets (BUD-05), forecasts (BUD-06) or links to client billing (BUD-07).
 4. Object storage with write-once retention for receipts.
 5. AI layer, starting with receipt extraction (AI-01).

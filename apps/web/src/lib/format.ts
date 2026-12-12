@@ -1,4 +1,4 @@
-import type { BudgetControl, BudgetPeriod, ExpenseStatus, PaymentMode } from './types';
+import type { BudgetControl, BudgetPeriod, ExpenseStatus, PaymentBatchStatus, PaymentMode, PayoutMode } from './types';
 
 export function money(amount: string | number, currency: string): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(Number(amount));
@@ -45,7 +45,18 @@ export const ACTION_LABEL: Record<string, string> = {
   SCHEDULED: 'Scheduled for payment',
   PAID: 'Paid',
   ESCALATED: 'Escalated',
+  UNSCHEDULED: 'Back to approved',
 };
+
+export const PAYOUT_MODE_LABEL: Record<PayoutMode, string> = {
+  NEFT: 'NEFT',
+  IMPS: 'IMPS',
+  UPI: 'UPI',
+  CHEQUE: 'Cheque',
+  PAYROLL: 'Payroll',
+};
+
+export const BATCH_STATUS_LABEL: Record<PaymentBatchStatus, string> = { OPEN: 'To be paid', PAID: 'Paid', CANCELLED: 'Cancelled' };
 
 export const BUDGET_CONTROL_LABEL: Record<BudgetControl, string> = {
   WARN: 'Warn only',

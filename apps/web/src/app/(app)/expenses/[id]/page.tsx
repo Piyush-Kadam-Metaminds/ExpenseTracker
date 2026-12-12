@@ -1,19 +1,20 @@
 'use client';
 
+import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ExpenseForm } from '@/components/expense-form';
 import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, Spinner, StatusBadge, Textarea } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
-import { ACTION_LABEL, dateTime, day, money, PAYMENT_MODE_LABEL, STEP_STATUS_LABEL } from '@/lib/format';
+import { ACTION_LABEL, dateTime, day, money, PAYMENT_MODE_LABEL, PAYOUT_MODE_LABEL, STEP_STATUS_LABEL } from '@/lib/format';
 import type { ApprovalStep, BudgetControl, Expense } from '@/lib/types';
 
 function ExpenseDetail() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const receiptFailed = useSearchParams().get('receiptFailed') === '1';
-  const { me } = useSession();
+  const { me, has } = useSession();
   const [expense, setExpense] = useState<Expense | null>(null);
   const [error, setError] = useState<string | null>(
     receiptFailed ? 'The expense was saved, but the receipt could not be uploaded. Try adding it again below.' : null,
@@ -104,6 +105,18 @@ function ExpenseDetail() {
                     {expense.awaitingRole === 'FINANCE' ? 'Finance team' : (expense.approver?.name ?? 'Your reporting manager')}
                     {expense.coveredBy && `, covered by ${expense.coveredBy.id === me.id ? 'you' : expense.coveredBy.name} until ${day(expense.coveredBy.until)}`}
                   </Detail>
+                  {expense.batch && (
+                    <Detail label={expense.status === 'PAID' ? 'Paid in' : 'Expected payment'}>
+                      {expense.status !== 'PAID' && `${day(expense.batch.payDate)} by ${PAYOUT_MODE_LABEL[expense.batch.mode]}, `}
+                      {has('FINANCE', 'ADMIN', 'AUDITOR') ? (
+                        <Link href={`/finance/batches/${expense.batch.id}`} className="text-brand-700 hover:underline">
+                          payment batch {expense.batch.number}
+                        </Link>
+                      ) : (
+                        `payment batch ${expense.batch.number}`
+                      )}
+                    </Detail>
+                  )}
                   {expense.paymentReference && <Detail label="Payment reference">{expense.paymentReference}</Detail>}
                   <div className="sm:col-span-2">
                     <Detail label="Description">{expense.description || '—'}</Detail>

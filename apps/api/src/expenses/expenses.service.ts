@@ -33,6 +33,7 @@ const LIST_SELECT = {
   project: { select: { id: true, code: true, name: true } },
   user: { select: { id: true, name: true } },
   approver: { select: { id: true, name: true } },
+  payout: { select: { batch: { select: { payDate: true } } } },
   _count: { select: { receipts: true } },
 } satisfies Prisma.ExpenseSelect;
 
@@ -42,6 +43,7 @@ const DETAIL_INCLUDE = {
   project: { select: { id: true, code: true, name: true } },
   user: { select: { id: true, name: true, email: true } },
   approver: { select: { id: true, name: true } },
+  payout: { select: { batch: { select: { id: true, number: true, mode: true, payDate: true } } } },
   approvalSteps: {
     select: {
       id: true,
@@ -137,7 +139,14 @@ export class ExpensesService {
         tx.expense.count({ where }),
       ]),
     );
-    return { items: items.map((e) => ({ ...e, expenseDate: toDateString(e.expenseDate) })), total };
+    return {
+      items: items.map(({ payout, ...e }) => ({
+        ...e,
+        expenseDate: toDateString(e.expenseDate),
+        expectedPayDate: e.status === ExpenseStatus.SCHEDULED && payout ? toDateString(payout.batch.payDate) : null,
+      })),
+      total,
+    };
   }
 
   async get(actor: AuthUser, id: string) {
@@ -160,9 +169,12 @@ export class ExpensesService {
       (this.isCurrentApprover(actor, expense)
         ? !hasOtherStep(actor.id, steps)
         : covered.some((d) => d.id === expense.approverId) && !cannotCover(actor.id, steps));
+    const { payout, ...claim } = expense;
+    const payable = this.canPay(actor, expense) && !payout;
     return {
-      ...expense,
+      ...claim,
       expenseDate: toDateString(expense.expenseDate),
+      batch: payout && { ...payout.batch, payDate: toDateString(payout.batch.payDate) },
       coveredBy: await this.coveredBy(expense, steps),
       // Only for a waiting claim, and only to people deciding it or who see every budget anyway.
       budgets: expense.status === ExpenseStatus.SUBMITTED && (canDecide || this.isOrgWide(actor)) ? await this.budgets.impact(expense) : [],
@@ -170,10 +182,8 @@ export class ExpensesService {
         canEdit:
           expense.userId === actor.id && EDITABLE.includes(expense.status) && actor.roles.some((r) => FILERS.includes(r)),
         canDecide,
-        canSchedule: this.canPay(actor, expense) && expense.status === ExpenseStatus.APPROVED,
-        canPay:
-          this.canPay(actor, expense) &&
-          (expense.status === ExpenseStatus.APPROVED || expense.status === ExpenseStatus.SCHEDULED),
+        canSchedule: payable && expense.status === ExpenseStatus.APPROVED,
+        canPay: payable && (expense.status === ExpenseStatus.APPROVED || expense.status === ExpenseStatus.SCHEDULED),
       },
     };
   }
@@ -361,23 +371,25 @@ export class ExpensesService {
   }
 
   async schedule(actor: AuthUser, id: string, comment?: string) {
-    await this.assertNotOwnPayout(actor, id);
+    await this.assertPayableAlone(actor, id);
     await this.transition(actor, id, {
       from: [ExpenseStatus.APPROVED],
       to: ExpenseStatus.SCHEDULED,
       action: ExpenseAction.SCHEDULED,
       comment,
+      guard: { payoutId: null },
     });
     return this.get(actor, id);
   }
 
   async pay(actor: AuthUser, id: string, dto: PayDto) {
-    await this.assertNotOwnPayout(actor, id);
+    await this.assertPayableAlone(actor, id);
     await this.transition(actor, id, {
       from: [ExpenseStatus.APPROVED, ExpenseStatus.SCHEDULED],
       to: ExpenseStatus.PAID,
       action: ExpenseAction.PAID,
       comment: dto.comment ? `${dto.comment} (ref: ${dto.paymentReference})` : `Payment reference: ${dto.paymentReference}`,
+      guard: { payoutId: null },
       data: { paidAt: new Date(), paymentReference: dto.paymentReference },
     });
     return this.get(actor, id);
@@ -630,10 +642,15 @@ export class ExpensesService {
     await this.notifications.expenseChanged(actor, id, opts.action, opts.comment);
   }
 
-  private async assertNotOwnPayout(actor: AuthUser, id: string) {
-    const expense = await this.prisma.expense.findFirst({ where: { id, tenantId: actor.tenantId } });
+  /** Not the caller's own claim, and not one that a payment batch is paying. */
+  private async assertPayableAlone(actor: AuthUser, id: string) {
+    const expense = await this.prisma.expense.findFirst({
+      where: { id, tenantId: actor.tenantId },
+      include: { payout: { select: { batch: { select: { number: true } } } } },
+    });
     if (!expense) throw new NotFoundException('Expense not found');
     if (expense.userId === actor.id) throw new ForbiddenException('You cannot process payment for your own expense');
+    if (expense.payout) throw new ConflictException(`This expense is in payment batch ${expense.payout.batch.number}`);
   }
 
   private canPay(actor: AuthUser, expense: { userId: string }) {

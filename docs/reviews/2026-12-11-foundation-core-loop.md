@@ -248,3 +248,14 @@ One fresh reviewer read the diff against APR-04, ADM-08 and the project rules, w
 | 12 | nit | Two keys that do not belong together were accepted at startup | Fixed: refused |
 | 13 | nit | One push host missing from the guide; wording that mentioned only email; focus lost after turning a device off; one tab undoing another | Fixed |
 | 14 | nit | Two browsers of the same kind have the same name in the list | Recorded: the date and "this device" tell most apart; naming devices can follow if people ask |
+
+# Review record: email library upgrade (PR #17)
+
+One fresh reviewer compared nodemailer 7 and 10 through the app's own mail code in about 30 situations, with the harm check because existing installations are affected. "Fixed" means fixed in the commit "Fix review findings on the email library upgrade".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | should-fix | Version 10 uses IPv6 first, which a mail server that knows only the IPv4 address may refuse | Fixed: in the deployment steps, with the setting that keeps IPv4 |
+| 2 | should-fix | The 10-second connection limit now also covers the greeting and TLS, so slow servers that used to work would fail | Fixed: 30 seconds |
+| 3 | nit | Mail is lost when a server drops 5 connections in a row; version 7 tried for ever and logged nothing | Recorded: an error in the log is better than silent retries; it is in the deployment steps |
+| 4 | nit | The pull request did not name the advisories or the changes in behaviour | Fixed |

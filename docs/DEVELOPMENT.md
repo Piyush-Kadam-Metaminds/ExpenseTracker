@@ -81,6 +81,16 @@ cd apps/api && npx dotenv -e .env -- npx prisma migrate deploy
 - Run `infra/db/app-role.sql` once with the role name and password changed, before the first `prisma migrate deploy`.
 - Managed Postgres owners are usually not superusers, so forced row-level security applies to migrations too. A data migration that reads or updates rows (a backfill, for example) must start with `SET LOCAL app.system = 'on';`, or the migration owner needs `BYPASSRLS`.
 
+### Deploying the email library upgrade
+
+Run `npm ci`. There is nothing to migrate or set. Then send yourself one email, such as a password reset, because three things changed in how the API connects to the mail server:
+
+- It now uses IPv6 first when both sides have it. A mail server that accepts only known IPv4 senders may refuse it; add `?localAddress=0.0.0.0` to `SMTP_URL` to keep using IPv4.
+- It stops trying after a server drops 5 connections in a row, and logs the error. It used to try for ever without a word.
+- `requireTLS=true` now wins over `ignoreTLS=true` when `SMTP_URL` has both.
+
+To go back, switch the API back and run `npm ci` again.
+
 ### Rolling back row-level security
 
 Reverting the code alone leaves the policies in place. To remove them from a database:
@@ -334,12 +344,11 @@ These were settled by the working session and can be overruled.
 
 ## Known gaps, in planned order
 
-1. The email library (nodemailer 7) has published security problems that version 10 fixes; `npm audit` lists them.
-2. Rest of analytics: GST input report (claims have no tax fields), SaaS renewals (no renewal dates), policy violation rate (no policy checks yet), Excel and PDF files, reports by email (ANL-07) and questions in plain language (ANL-08).
-3. Changing the bank details encryption key without asking everyone to enter them again, and a retention rule for people who have left.
-4. Budget changes have no history yet, and there are no transfers between budgets (BUD-05), forecasts (BUD-06) or links to client billing (BUD-07).
-5. Object storage with write-once retention for receipts.
-6. AI layer, starting with receipt extraction (AI-01).
-7. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
-8. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.
-9. When several people approve against one budget at the same instant, an approval can run out of retries and answer "Someone else changed this at the same moment. Please try again." It happened once in 14 runs of the test for it. Nothing is lost, but it should wait its turn instead.
+1. Rest of analytics: GST input report (claims have no tax fields), SaaS renewals (no renewal dates), policy violation rate (no policy checks yet), Excel and PDF files, reports by email (ANL-07) and questions in plain language (ANL-08).
+2. Changing the bank details encryption key without asking everyone to enter them again, and a retention rule for people who have left.
+3. Budget changes have no history yet, and there are no transfers between budgets (BUD-05), forecasts (BUD-06) or links to client billing (BUD-07).
+4. Object storage with write-once retention for receipts.
+5. AI layer, starting with receipt extraction (AI-01).
+6. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
+7. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.
+8. When several people approve against one budget at the same instant, an approval can run out of retries and answer "Someone else changed this at the same moment. Please try again." It happened once in 14 runs of the test for it. Nothing is lost, but it should wait its turn instead.

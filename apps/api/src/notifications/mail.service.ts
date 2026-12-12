@@ -12,10 +12,11 @@ export interface Mail {
 /**
  * Adds timeouts and a small connection pool, so a batch of reminders queues instead of opening
  * a connection each. nodemailer reads these from the URL; anything already there wins.
+ * connectionTimeout covers everything up to the end of TLS, so it is longer than greetingTimeout.
  */
 export function withSmtpDefaults(smtpUrl: string): string {
   const url = new URL(smtpUrl);
-  const defaults = { pool: 'true', maxConnections: '5', connectionTimeout: '10000', greetingTimeout: '10000', socketTimeout: '30000' };
+  const defaults = { pool: 'true', maxConnections: '5', connectionTimeout: '30000', greetingTimeout: '10000', socketTimeout: '30000' };
   for (const [key, value] of Object.entries(defaults)) if (!url.searchParams.has(key)) url.searchParams.set(key, value);
   return url.toString();
 }

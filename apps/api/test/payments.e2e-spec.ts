@@ -227,9 +227,9 @@ describe('Payment batches', () => {
           : admin.agent.delete(`/payment-batches/${batch.id}/payouts/${payout(batch, dana).id}`).then((r) => r.status),
       ]);
       const statuses = [(await claim(a)).status, (await claim(b)).status];
-      if (paid === 200 && changed === 200) expect(statuses).toEqual(['PAID', 'APPROVED']); // taken out first, then paid
-      else if (paid === 200) expect(statuses).toEqual(['PAID', 'PAID']);
-      else expect(statuses).toEqual(['APPROVED', 'APPROVED']);
+      expect([paid, changed].sort()).toEqual([200, 409]);
+      if (paid === 200) expect(statuses).toEqual(['PAID', 'PAID']);
+      else expect(statuses).toEqual([i % 2 ? 'APPROVED' : 'SCHEDULED', 'APPROVED']);
     }
   });
 

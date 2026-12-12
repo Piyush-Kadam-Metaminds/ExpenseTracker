@@ -212,7 +212,7 @@ describe('Multi-level approval routing', () => {
     await admin.agent.patch(`/users/${spare.id}`).send({ roles: ['EMPLOYEE'] }).expect(200);
     // Admin is now the only one: admin cannot drop Finance.
     const refused = await admin.agent.patch(`/users/${admin.id}`).send({ roles: ['ADMIN', 'EMPLOYEE'] }).expect(409);
-    expect(refused.body.message).toMatch(/waiting for finance approval/);
+    expect(refused.body.message).toMatch(/need finance approval/);
     await admin.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
   });
 

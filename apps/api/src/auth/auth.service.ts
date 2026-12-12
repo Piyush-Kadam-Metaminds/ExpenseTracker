@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Prisma, Role, UserStatus } from '@prisma/client';
-import { JwtPayload } from '../common/auth-user';
+import { ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
+import { AuthUser, JwtPayload } from '../common/auth-user';
 import {
   assertPasswordPolicy,
   hashPassword,
@@ -13,6 +13,7 @@ import {
   sha256Hex,
   verifyPassword,
 } from '../common/security';
+import { delegatorsCoveredBy } from '../delegations/active-delegations';
 import { PrismaService } from '../prisma/prisma.service';
 import { asSystem } from '../prisma/tenant-context';
 import {
@@ -189,7 +190,15 @@ export class AuthService {
         tenant: { select: { id: true, name: true, baseCurrency: true, timezone: true } },
       },
     });
-    return user;
+    return { ...user, approves: await this.approves({ ...user, tenantId }) };
+  }
+
+  /** Whether the Approvals page is of use to this person: by role, by covering someone, or by a claim waiting on them. */
+  private async approves(user: AuthUser): Promise<boolean> {
+    if (user.roles.some((r) => r === Role.MANAGER || r === Role.ADMIN || r === Role.FINANCE)) return true;
+    if ((await delegatorsCoveredBy(this.prisma, user)).length > 0) return true;
+    const waiting = await this.prisma.expense.count({ where: { tenantId: user.tenantId, approverId: user.id, status: ExpenseStatus.SUBMITTED } });
+    return waiting > 0;
   }
 
   /**

@@ -102,6 +102,7 @@ function ExpenseDetail() {
                   <Detail label="Billable">{expense.billable ? 'Yes' : 'No'}</Detail>
                   <Detail label={expense.status === 'SUBMITTED' ? 'Waiting on' : 'Approver'}>
                     {expense.awaitingRole === 'FINANCE' ? 'Finance team' : (expense.approver?.name ?? 'Your reporting manager')}
+                    {expense.coveredBy && `, covered by ${expense.coveredBy.id === me.id ? 'you' : expense.coveredBy.name} until ${day(expense.coveredBy.until)}`}
                   </Detail>
                   {expense.paymentReference && <Detail label="Payment reference">{expense.paymentReference}</Detail>}
                   <div className="sm:col-span-2">
@@ -188,7 +189,8 @@ function ApprovalChain({ steps }: { steps: ApprovalStep[] }) {
       <h2 className="text-sm font-semibold text-slate-900">Approval path</h2>
       <ol className="mt-4 space-y-4">
         {steps.map((s) => {
-          const who = s.decidedBy?.name ?? s.approver?.name ?? (s.awaitingRole === 'FINANCE' ? 'Anyone in finance' : null);
+          const standIn = s.decidedBy && s.approver && s.decidedBy.id !== s.approver.id ? `${s.decidedBy.name} for ${s.approver.name}` : null;
+          const who = standIn ?? s.decidedBy?.name ?? s.approver?.name ?? (s.awaitingRole === 'FINANCE' ? 'Anyone in finance' : null);
           return (
             <li key={s.id} className={`flex gap-3 ${s.status === 'SKIPPED' ? 'opacity-60' : ''}`}>
               <span aria-hidden className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${STEP_DOT[s.status]}`} />
@@ -272,6 +274,7 @@ function Receipts({ expense, busy, act }: { expense: Expense; busy: boolean; act
 }
 
 function ApproverActions({ expense, busy, act }: { expense: Expense; busy: boolean; act: Act }) {
+  const { me } = useSession();
   const [comment, setComment] = useState('');
   const post = (path: string) => () => api<Expense>(`/expenses/${expense.id}/${path}`, { body: { comment: comment.trim() || undefined } });
 
@@ -280,6 +283,7 @@ function ApproverActions({ expense, busy, act }: { expense: Expense; busy: boole
       <h2 className="text-sm font-semibold text-slate-900">Your decision</h2>
       <p className="mt-1 text-sm text-slate-600">
         {expense.user.name} is asking for {money(expense.amount, expense.currency)}.
+        {expense.approver && expense.approver.id !== me.id && ` You are deciding for ${expense.approver.name}.`}
       </p>
       <Field label="Comment" hint="Required to send back or reject." className="mt-4">
         <Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000} />

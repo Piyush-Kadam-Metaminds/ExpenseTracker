@@ -1,12 +1,13 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { DelegationsCard } from '@/components/delegations';
 import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, PageHeader } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 
 export default function AccountPage() {
-  const { me } = useSession();
+  const { me, has } = useSession();
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,6 +37,8 @@ export default function AccountPage() {
   return (
     <>
       <PageHeader title="Your account" description={`${me.name} · ${me.email}`} />
+      <div className="space-y-6">
+      {has('EMPLOYEE', 'MANAGER', 'FINANCE', 'ADMIN') && <DelegationsCard />}
       <Card className="max-w-lg p-6">
         <h2 className="text-base font-semibold text-slate-900">Change password</h2>
         <p className="mt-1 text-sm text-slate-600">You stay signed in here. Every other device is signed out.</p>
@@ -56,6 +59,7 @@ export default function AccountPage() {
           </Button>
         </form>
       </Card>
+      </div>
     </>
   );
 }

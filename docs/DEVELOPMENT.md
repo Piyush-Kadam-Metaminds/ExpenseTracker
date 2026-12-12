@@ -14,6 +14,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Expenses | Create and delete drafts, edit drafts and sent-back claims, submit, status tracking, full history (a submitted claim can no longer be deleted) | EXP-01, EXP-03, EXP-11, EXP-12 |
 | Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default 500 in the company's base currency) | RCP-01, RCP-07 (local disk, not write-once yet) |
 | Approvals | Multi-level chains from admin rules matched on amount, category, department, project and grade; steps are reporting manager, project manager, department head, finance or a named person. Steps nobody fills, the filer, or a repeat approver are skipped with the reason shown. Without a matching rule the reporting manager approves. Approve, send back or reject (comment required for the last two); nobody approves their own claim. Admins manage rules on the Approval rules page (auditors see it read-only) and set department heads and project managers on Organization; each claim shows its approval path | APR-01, APR-02, APR-03, APR-09 |
+| Delegation | From the account page, an approver hands their approvals to a colleague between two dates; admins can do it for anyone. The delegate sees and decides claims waiting on that person by name, marked "for X", and the history says who they acted for. Cancelled or ended delegations give no access | APR-05 |
 | Reimbursement | Finance schedules and marks claims paid with a reference; finance cannot pay their own claim | REI-01, REI-02 (per claim, no batches yet) |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
@@ -128,10 +129,16 @@ These were settled by the working session and can be overruled.
 | 2026-12-11 | A finance step can be approved by anyone with the Finance role except the filer | Finance works as a team queue; naming one person would create a bottleneck |
 | 2026-12-11 | A rule's amount condition means "at least" this amount | Clearer for admins than a strict "over"; set 50,000.01 for a strict threshold |
 | 2026-12-11 | Approvers further down the chain cannot see the claim until it reaches them | Keeps the 404-for-what-you-cannot-see rule simple; they are notified when it is their turn |
+| 2026-12-12 | Delegation is checked when someone acts; claims are not moved to the delegate | Starts and ends on time without a scheduled job, covers claims already waiting, and leaves the person away able to act |
+| 2026-12-12 | A delegate cannot decide a claim they filed, or one where they approve another step | Keeps "nobody approves their own claim" and "two steps means two people" true while someone is away |
+| 2026-12-12 | Finance steps are not delegated | Anyone in finance can already take them |
+| 2026-12-12 | Delegations are not passed on, and a person who is away on the same days cannot be chosen as cover | Nobody ends up approving for someone who did not choose them |
+| 2026-12-12 | The only person in finance who could approve a later finance step cannot approve an earlier step as a delegate | The claim would otherwise get stuck at finance |
+| 2026-12-12 | Every employee can see the names and job titles of active colleagues when choosing cover | Needed to pick a delegate; emails and roles stay admin-only |
 
 ## Known gaps, in planned order
 
-1. Delegation and escalation (APR-05, APR-06), bulk approval (APR-04).
+1. Reminders and escalation (APR-06), bulk approval (APR-04).
 2. Budgets (module 7), analytics (module 9), payment batches and bank files (REI-02, REI-03).
 3. Object storage with write-once retention for receipts.
 4. AI layer, starting with receipt extraction (AI-01).

@@ -1,9 +1,12 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, Prisma, Role } from '@prisma/client';
 import { buildChain } from '../approvals/approval-routing';
+import { financeCanDecide, financeIdsWithout } from '../approvals/finance-coverage';
 import { AuthUser } from '../common/auth-user';
+import { isRealDate, toDateString, todayIn } from '../common/dates';
 import { FILERS } from '../common/roles';
 import { serializable } from '../common/serializable';
+import { delegatorsCoveredBy, hasOtherStep, inForceToday, StepParty } from '../delegations/active-delegations';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateExpenseDto, ExpenseView, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
@@ -86,13 +89,29 @@ export class ExpensesService {
       where.userId = actor.id;
       if (q.status) where.status = q.status;
     } else if (view === 'approvals') {
-      // Waiting on me by name, or on a role I hold (a finance step), never my own claims.
+      // Waiting on me by name, on a role I hold (a finance step), or on someone I am covering
+      // for. Never my own claims.
+      const covered = await delegatorsCoveredBy(this.prisma, actor);
       where.OR = [
         { approverId: actor.id },
         {
           awaitingRole: { in: actor.roles },
           userId: { not: actor.id },
           approvalSteps: { none: { decidedById: actor.id, status: ApprovalStepStatus.APPROVED } },
+        },
+        {
+          status: ExpenseStatus.SUBMITTED,
+          approverId: { in: covered.map((d) => d.id) },
+          userId: { not: actor.id },
+          // The same rule as hasOtherStep().
+          approvalSteps: {
+            none: {
+              OR: [
+                { decidedById: actor.id, status: ApprovalStepStatus.APPROVED },
+                { approverId: actor.id, status: ApprovalStepStatus.WAITING },
+              ],
+            },
+          },
         },
       ];
       where.status = q.status ?? ExpenseStatus.SUBMITTED;
@@ -122,19 +141,27 @@ export class ExpensesService {
       where: { id, tenantId: actor.tenantId },
       include: DETAIL_INCLUDE,
     });
-    if (!expense || !this.canView(actor, expense)) throw new NotFoundException('Expense not found');
+    const covered = await delegatorsCoveredBy(this.prisma, actor);
+    if (!expense || !this.canView(actor, expense, covered)) throw new NotFoundException('Expense not found');
 
+    const steps = expense.approvalSteps.map((s) => ({
+      status: s.status,
+      approverId: s.approver?.id ?? null,
+      decidedById: s.decidedBy?.id ?? null,
+    }));
     return {
       ...expense,
       expenseDate: toDateString(expense.expenseDate),
+      coveredBy: await this.coveredBy(expense, steps),
       permissions: {
         canEdit:
           expense.userId === actor.id && EDITABLE.includes(expense.status) && actor.roles.some((r) => FILERS.includes(r)),
         canDecide:
           expense.status === ExpenseStatus.SUBMITTED &&
-          this.isCurrentApprover(actor, expense) &&
           expense.userId !== actor.id &&
-          !this.approvedEarlierRoleStep(actor, expense.awaitingRole, expense.approvalSteps.map((s) => ({ status: s.status, decidedById: s.decidedBy?.id ?? null }))),
+          (this.isCurrentApprover(actor, expense)
+            ? !this.approvedEarlierRoleStep(actor, expense.awaitingRole, steps)
+            : covered.some((d) => d.id === expense.approverId) && !hasOtherStep(actor.id, steps)),
         canSchedule: this.canPay(actor, expense) && expense.status === ExpenseStatus.APPROVED,
         canPay:
           this.canPay(actor, expense) &&
@@ -329,7 +356,8 @@ export class ExpensesService {
       where: { id: expenseId, tenantId: actor.tenantId },
       include: { events: { select: { actorId: true } } },
     });
-    if (!expense || !this.canView(actor, expense)) throw new NotFoundException('Expense not found');
+    const covered = await delegatorsCoveredBy(this.prisma, actor);
+    if (!expense || !this.canView(actor, expense, covered)) throw new NotFoundException('Expense not found');
     return expense;
   }
 
@@ -348,18 +376,20 @@ export class ExpensesService {
   }
 
   /**
-   * Records the current approver's decision. Approving moves the claim to the next step, or
-   * approves it when no step is left. Rejecting or sending back at any step ends the chain.
+   * Records the decision of the current approver, or of the person covering for them while they
+   * are away. Approving moves the claim to the next step, or approves it when no step is left. Rejecting or sending back at any step ends the chain.
    * The update is compare-and-set on the step and approver, so two decisions cannot both land.
    */
   private async decide(actor: AuthUser, id: string, to: ExpenseStatus, action: ExpenseAction, comment?: string) {
     const expense = await this.prisma.expense.findFirst({ where: { id, tenantId: actor.tenantId } });
-    if (!expense || !this.canView(actor, expense)) throw new NotFoundException('Expense not found');
+    const covered = await delegatorsCoveredBy(this.prisma, actor);
+    if (!expense || !this.canView(actor, expense, covered)) throw new NotFoundException('Expense not found');
     if (expense.userId === actor.id) throw new ForbiddenException('You cannot approve or reject your own expense');
     if (expense.status !== ExpenseStatus.SUBMITTED) {
       throw new ConflictException(`This expense is ${humanStatus(expense.status)} and cannot be changed this way`);
     }
-    if (!this.isCurrentApprover(actor, expense) || expense.currentStep === null) {
+    const ownStep = this.isCurrentApprover(actor, expense);
+    if ((!ownStep && !covered.some((d) => d.id === expense.approverId)) || expense.currentStep === null) {
       throw new ForbiddenException('This expense is not waiting for your approval');
     }
     const at = expense.currentStep;
@@ -372,6 +402,7 @@ export class ExpensesService {
       if (this.approvedEarlierRoleStep(actor, expense.awaitingRole, steps)) {
         throw new ForbiddenException('You already approved an earlier step of this claim, so someone else in finance must decide this one');
       }
+      const onBehalfOf = ownStep ? undefined : await this.assertCanCover(tx, actor, expense, steps, to);
       const next = to === ExpenseStatus.APPROVED ? steps.find((step) => step.position > at && step.status === ApprovalStepStatus.WAITING) : undefined;
       const finalStatus = next ? ExpenseStatus.SUBMITTED : to;
 
@@ -405,7 +436,12 @@ export class ExpensesService {
 
       const counted = steps.filter((step) => step.status !== ApprovalStepStatus.SKIPPED);
       const stepNo = counted.findIndex((step) => step.id === current.id) + 1;
-      const where = counted.length > 1 ? `${current.label}, step ${stepNo} of ${counted.length}` : undefined;
+      const where = [
+        counted.length > 1 && `${current.label}, step ${stepNo} of ${counted.length}`,
+        onBehalfOf && `on behalf of ${onBehalfOf}`,
+      ]
+        .filter(Boolean)
+        .join(', ');
       const text = [where, comment].filter(Boolean).join(': ') || undefined;
       await this.log(tx, actor, id, action, ExpenseStatus.SUBMITTED, finalStatus, text);
     });
@@ -416,6 +452,46 @@ export class ExpensesService {
   /** A role step (finance) needs someone who did not already approve this claim at an earlier step. */
   private approvedEarlierRoleStep(actor: AuthUser, awaitingRole: Role | null, steps: { status: ApprovalStepStatus; decidedById: string | null }[]) {
     return awaitingRole !== null && steps.some((s) => s.status === ApprovalStepStatus.APPROVED && s.decidedById === actor.id);
+  }
+
+  /**
+   * Checks, inside the decision's transaction, that the caller is still covering for the current
+   * approver and may act on this claim. Returns the name of the person they act for.
+   */
+  private async assertCanCover(
+    tx: Tx,
+    actor: AuthUser,
+    expense: { userId: string; approverId: string | null },
+    steps: (StepParty & { awaitingRole: Role | null })[],
+    to: ExpenseStatus,
+  ): Promise<string> {
+    const delegator = (await delegatorsCoveredBy(tx, actor)).find((d) => d.id === expense.approverId);
+    if (!delegator) throw new ForbiddenException('This expense is not waiting for your approval');
+    if (hasOtherStep(actor.id, steps)) {
+      throw new ForbiddenException(`You approve another step of this claim, so you cannot also decide it for ${delegator.name}`);
+    }
+    // Approving uses up this person for the claim; a later finance step must still have someone.
+    const financeLater = steps.some((s) => s.status === ApprovalStepStatus.WAITING && s.awaitingRole === Role.FINANCE);
+    if (to === ExpenseStatus.APPROVED && financeLater) {
+      const others = await financeIdsWithout(tx, actor.tenantId, actor.id);
+      if (!financeCanDecide({ userId: expense.userId, steps }, others)) {
+        throw new ForbiddenException(
+          `You are the only person in finance who can approve the finance step of this claim, so you cannot also approve it for ${delegator.name}`,
+        );
+      }
+    }
+    return delegator.name;
+  }
+
+  /** Who can decide a waiting claim while its approver is away, if anyone; shown on the claim. */
+  private async coveredBy(expense: { tenantId: string; userId: string; status: ExpenseStatus; approverId: string | null }, steps: StepParty[]) {
+    if (expense.status !== ExpenseStatus.SUBMITTED || !expense.approverId) return null;
+    const row = await this.prisma.delegation.findFirst({
+      where: { ...(await inForceToday(this.prisma, expense.tenantId)), delegatorId: expense.approverId },
+      select: { endDate: true, delegate: { select: { id: true, name: true } } },
+    });
+    if (!row || row.delegate.id === expense.userId || hasOtherStep(row.delegate.id, steps)) return null;
+    return { ...row.delegate, until: toDateString(row.endDate) };
   }
 
   private isCurrentApprover(actor: AuthUser, expense: { approverId: string | null; awaitingRole: Role | null }) {
@@ -470,9 +546,12 @@ export class ExpensesService {
 
   private canView(
     actor: AuthUser,
-    expense: { userId: string; approverId: string | null; events?: { actorId?: string; actor?: { id: string } }[] },
+    expense: { userId: string; approverId: string | null; status: ExpenseStatus; events?: { actorId?: string; actor?: { id: string } }[] },
+    covered: { id: string }[] = [],
   ) {
     if (expense.userId === actor.id || expense.approverId === actor.id || this.isOrgWide(actor)) return true;
+    // Covering for the approver: only while the claim is waiting on them.
+    if (expense.status === ExpenseStatus.SUBMITTED && covered.some((d) => d.id === expense.approverId)) return true;
     // Someone who acted on it earlier (a past approver) keeps read access.
     return (expense.events ?? []).some((e) => (e.actorId ?? e.actor?.id) === actor.id);
   }
@@ -494,18 +573,10 @@ export class ExpensesService {
   }
 }
 
-function toDateString(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
 /** Rejects impossible dates (2026-02-30) and dates after today in the company's time zone. */
 function assertExpenseDate(date: string, timezone: string) {
-  const parsed = new Date(`${date}T00:00:00Z`);
-  if (Number.isNaN(parsed.getTime()) || toDateString(parsed) !== date) {
-    throw new BadRequestException('expenseDate is not a real date');
-  }
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
-  if (date > today) throw new BadRequestException('An expense cannot be dated in the future');
+  if (!isRealDate(date)) throw new BadRequestException('expenseDate is not a real date');
+  if (date > todayIn(timezone)) throw new BadRequestException('An expense cannot be dated in the future');
 }
 
 function humanStatus(s: ExpenseStatus): string {

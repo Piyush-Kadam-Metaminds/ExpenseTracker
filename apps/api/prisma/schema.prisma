@@ -82,6 +82,7 @@ model Tenant {
   approvalRules ApprovalRule[]
   ruleSteps     ApprovalRuleStep[]
   approvalSteps ExpenseApproval[]
+  delegations   Delegation[]
 }
 
 model User {
@@ -123,6 +124,9 @@ model User {
   ruleSteps     ApprovalRuleStep[]
   approvalSteps ExpenseApproval[]  @relation("StepApprover")
   stepDecisions ExpenseApproval[]  @relation("StepDecider")
+  delegated     Delegation[]       @relation("Delegator")
+  covering      Delegation[]       @relation("Delegate")
+  delegationsBy Delegation[]       @relation("DelegationCreator")
 
   @@unique([tenantId, employeeCode])
   @@index([tenantId])
@@ -263,6 +267,28 @@ model ExpenseEvent {
   @@index([tenantId, expenseId, createdAt])
 }
 
+// While active, the delegate may decide claims waiting on the delegator by name. Dates are
+// inclusive and read in the company's time zone. Cancelled rows are kept as a record.
+model Delegation {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @db.Uuid
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  delegatorId String    @db.Uuid
+  delegator   User      @relation("Delegator", fields: [delegatorId], references: [id], onDelete: Cascade)
+  delegateId  String    @db.Uuid
+  delegate    User      @relation("Delegate", fields: [delegateId], references: [id], onDelete: Cascade)
+  startDate   DateTime  @db.Date
+  endDate     DateTime  @db.Date
+  // The delegator, or the admin who set it up for them.
+  createdById String?   @db.Uuid
+  createdBy   User?     @relation("DelegationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  cancelledAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([tenantId, delegateId, endDate])
+  @@index([tenantId, delegatorId, endDate])
+}
+
 enum NotificationType {
   EXPENSE_SUBMITTED
   EXPENSE_APPROVED
@@ -270,6 +296,7 @@ enum NotificationType {
   EXPENSE_SENT_BACK
   EXPENSE_PAID
   APPROVALS_REASSIGNED
+  DELEGATION_CHANGED
 }
 
 // In-app notification; the same event is also emailed.

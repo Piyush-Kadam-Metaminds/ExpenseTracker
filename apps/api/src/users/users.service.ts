@@ -181,6 +181,16 @@ export class UsersService {
           },
           data: { approverId: target.id, note: `Moved from ${user.name}, who was deactivated` },
         });
+        // The new approver gets the full time to decide.
+        await tx.expenseApproval.updateMany({
+          where: {
+            tenantId: actor.tenantId,
+            approverId: target.id,
+            status: ApprovalStepStatus.PENDING,
+            expenseId: { in: affected.map((step) => step.expenseId) },
+          },
+          data: { pendingSince: new Date(), remindedAt: null, overdueAt: null },
+        });
         if (pending.length > 0) moved = { to: target.id, count: pending.length };
         // The manager may have been the person a later finance step needed.
         await assertFinanceCoverage(tx, actor.tenantId, id, affected.map((step) => step.expenseId));

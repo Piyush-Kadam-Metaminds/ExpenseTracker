@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { createTransport, type Transporter } from 'nodemailer';
 import { APP_ENV, AppEnv } from '../config/env';
 
@@ -10,19 +10,34 @@ export interface Mail {
 }
 
 /**
+ * Adds timeouts and a small connection pool, so a batch of reminders queues instead of opening
+ * a connection each. nodemailer reads these from the URL; anything already there wins.
+ */
+export function withSmtpDefaults(smtpUrl: string): string {
+  const url = new URL(smtpUrl);
+  const defaults = { pool: 'true', maxConnections: '5', connectionTimeout: '10000', greetingTimeout: '10000', socketTimeout: '30000' };
+  for (const [key, value] of Object.entries(defaults)) if (!url.searchParams.has(key)) url.searchParams.set(key, value);
+  return url.toString();
+}
+
+/**
  * Sends mail without ever failing or delaying the request that triggered it: a delivery error is logged.
  * In tests (MAIL_TRANSPORT=memory) messages are kept in `sent` for assertions.
  */
 @Injectable()
-export class MailService {
+export class MailService implements OnModuleDestroy {
   private readonly logger = new Logger(MailService.name);
   private readonly transporter?: Transporter;
   readonly sent: Mail[] = [];
 
   constructor(@Inject(APP_ENV) private readonly env: AppEnv) {
     if (env.mailTransport === 'smtp') {
-      this.transporter = createTransport(env.smtpUrl, { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 30_000 });
+      this.transporter = createTransport(withSmtpDefaults(env.smtpUrl!));
     }
+  }
+
+  onModuleDestroy() {
+    this.transporter?.close();
   }
 
   send(mail: Mail): Promise<void> {

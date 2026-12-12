@@ -11,6 +11,8 @@ export interface AppEnv {
   mailTransport: 'smtp' | 'log' | 'memory';
   smtpUrl?: string;
   mailFrom: string;
+  /** How often to look for approvals that need a reminder or escalation; 0 turns it off. */
+  approvalCheckMinutes: number;
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
@@ -33,7 +35,15 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     mailTransport: mailTransport(source),
     smtpUrl: source.SMTP_URL,
     mailFrom: source.MAIL_FROM ?? 'IT Expense Tracker <no-reply@expense-tracker.local>',
+    approvalCheckMinutes: minutes(source.APPROVAL_CHECK_MINUTES, 15),
   };
+}
+
+function minutes(value: string | undefined, fallback: number): number {
+  const n = value === undefined || value === '' ? fallback : Number(value);
+  // A day at most: longer would overflow the timer or miss deadlines.
+  if (!Number.isFinite(n) || n < 0 || n > 1440) throw new Error('APPROVAL_CHECK_MINUTES must be a number from 0 to 1440');
+  return n;
 }
 
 function mailTransport(source: NodeJS.ProcessEnv): AppEnv['mailTransport'] {

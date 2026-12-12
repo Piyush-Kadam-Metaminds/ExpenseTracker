@@ -160,7 +160,7 @@ function ExpenseDetail() {
               <li key={ev.id} className="relative border-l-2 border-slate-200 pl-4">
                 <p className="text-sm font-medium text-slate-900">{ACTION_LABEL[ev.action] ?? ev.action}</p>
                 <p className="text-xs text-slate-500">
-                  {ev.actor.name} · {dateTime(ev.createdAt)}
+                  {ev.actor?.name ?? 'Automatic'} · {dateTime(ev.createdAt)}
                 </p>
                 {ev.comment && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{ev.comment}</p>}
               </li>
@@ -202,6 +202,7 @@ function ApprovalChain({ steps }: { steps: ApprovalStep[] }) {
                 <p className="text-xs text-slate-500">
                   {STEP_STATUS_LABEL[s.status]}
                   {s.decidedAt && ` · ${dateTime(s.decidedAt)}`}
+                  {s.status === 'PENDING' && s.pendingSince && ` since ${dateTime(s.pendingSince)}`}
                 </p>
                 {s.note && <p className="mt-1 text-sm text-slate-700">{s.note}</p>}
               </div>

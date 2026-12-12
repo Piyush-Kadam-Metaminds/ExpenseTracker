@@ -15,6 +15,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default 500 in the company's base currency) | RCP-01, RCP-07 (local disk, not write-once yet) |
 | Approvals | Multi-level chains from admin rules matched on amount, category, department, project and grade; steps are reporting manager, project manager, department head, finance or a named person. Steps nobody fills, the filer, or a repeat approver are skipped with the reason shown. Without a matching rule the reporting manager approves. Approve, send back or reject (comment required for the last two); nobody approves their own claim. Admins manage rules on the Approval rules page (auditors see it read-only) and set department heads and project managers on Organization; each claim shows its approval path | APR-01, APR-02, APR-03, APR-09 |
 | Delegation | From the account page, an approver hands their approvals to a colleague between two dates; admins can do it for anyone. The delegate sees and decides claims waiting on that person by name, marked "for X", and the history says who they acted for. Cancelled or ended delegations give no access | APR-05 |
+| Reminders and escalation | The approver is reminded halfway through the company's limit (48 hours by default, set on the Approval rules page). At the limit the claim moves to their manager, or further up, or to an admin, with the move in its history. Finance steps stay with finance and admins are told. With nobody to move it to, the approver and admins are chased once per limit | APR-06 |
 | Reimbursement | Finance schedules and marks claims paid with a reference; finance cannot pay their own claim | REI-01, REI-02 (per claim, no batches yet) |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
@@ -82,6 +83,10 @@ DELETE FROM _prisma_migrations WHERE migration_name = '20261211140000_row_level_
 
 Then point `DATABASE_URL` back at the owner.
 
+### The approval check
+
+The API looks for approvals to remind or escalate every `APPROVAL_CHECK_MINUTES` (15 by default, 0 turns it off). It runs inside the API process, so at least one instance must be running. Several instances are safe: each change applies only if the step has not moved.
+
 ### Deploying the approval-routing migration
 
 Run `prisma migrate deploy` and switch to the new API together. A claim submitted by the old API after the migration has no approval path, so the new API would refuse to act on it. If there was a gap, run the `INSERT … ExpenseApproval` and `UPDATE "Expense"` statements at the end of `20261211160000_approval_routing/migration.sql` again; they only touch claims that are waiting.
@@ -89,6 +94,27 @@ Run `prisma migrate deploy` and switch to the new API together. A claim submitte
 ### Deploying and rolling back delegation
 
 Run `prisma migrate deploy` before switching to the new API, because it reads the `Delegation` table on most approval pages. To go back to an older API, first run `DELETE FROM "Notification" WHERE "type" = 'DELEGATION_CHANGED';` as the owner (with `SET app.system = 'on';` if the owner is not a superuser): the older API fails to list notifications of a type it does not know.
+
+### Deploying and rolling back escalation
+
+Run `prisma migrate deploy` before switching to the new API. Claims already waiting start their clock at the migration, so nothing is chased at once. Their reminders do fall due together, half a limit later; mail goes out over at most five connections.
+
+An older API cannot read the rows this adds. To go back, stop the new API, then run this as the owner (first `SET app.system = 'on';` if the owner is not a superuser). It sets the escalation history aside rather than inventing a person who did it:
+
+```sql
+DELETE FROM "Notification" WHERE "type" IN ('APPROVAL_REMINDER', 'APPROVAL_ESCALATED');
+CREATE TABLE "EscalationHistoryBackup" AS SELECT * FROM "ExpenseEvent" WHERE "action" = 'ESCALATED';
+REVOKE ALL ON "EscalationHistoryBackup" FROM expense_app;
+DELETE FROM "ExpenseEvent" WHERE "action" = 'ESCALATED';
+```
+
+To come forward again, before starting the new API, restore the history and restart the clocks:
+
+```sql
+INSERT INTO "ExpenseEvent" SELECT b.* FROM "EscalationHistoryBackup" b JOIN "Expense" e ON e."id" = b."expenseId";
+DROP TABLE "EscalationHistoryBackup";
+UPDATE "ExpenseApproval" SET "pendingSince" = now() AT TIME ZONE 'UTC', "remindedAt" = NULL, "overdueAt" = NULL WHERE "status" = 'PENDING';
+```
 
 ## Checks
 
@@ -107,7 +133,7 @@ npm run build
 
 - Every query is scoped by the caller's `tenantId`. A record from another company returns 404, never 403, so IDs do not leak.
 - Postgres row-level security enforces the same rule underneath. The API connects as `expense_app`, a role that is not a superuser and cannot bypass the policies. Before each model query, and at the start of each transaction, it sets the tenant from the verified session. With no tenant set, every table returns no rows. Raw `$queryRaw` calls carry no tenant, so on tenant tables they return nothing.
-- Only four flows run before a tenant is known: register, sign-in, invite acceptance and password reset. They use `asSystem()`; nothing else should.
+- Only four flows run before a tenant is known: register, sign-in, invite acceptance and password reset. They use `asSystem()`. The approval check also uses it, only to list companies, and then works inside each one with `asTenant()`. Nothing else should.
 - Use `$transaction(async (tx) => …)` only. The batched `$transaction([...])` form would skip the tenant settings, and the type system rejects it.
 - A new table with a `tenantId` needs its own policy migration. The tenancy test fails until it has one.
 - Status changes are compare-and-set updates inside a transaction that also writes the history event, so two people acting at once cannot both succeed.
@@ -139,10 +165,16 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Delegations are not passed on, and a person already away on the same days cannot be chosen as cover. Someone who is covering can still go away later; the people they cover are told | Nobody ends up approving for someone who did not choose them, and nobody is stopped from taking leave |
 | 2026-12-12 | Every step of a claim needs a different person. A finance step with nobody left to fill it is skipped at submit, and a delegated approval, role change or deactivation that would leave one unfilled is refused | The claim would otherwise get stuck at finance |
 | 2026-12-12 | Every employee can see the names and job titles of active colleagues when choosing cover | Needed to pick a delegate; emails and roles stay admin-only |
+| 2026-12-12 | The reminder goes out at half the limit and the claim moves at the limit | The BRD asks for escalation within 48 hours "with reminders"; a reminder at the limit itself would be too late to prevent the move |
+| 2026-12-12 | The limit counts every hour, including weekends and holidays | The BRD says 48 hours and the app has no holiday calendar yet; a longer limit is the workaround |
+| 2026-12-12 | After a move, the new approver gets the full limit and the earlier one can no longer decide, even while covering for the new one | One person is responsible at a time |
+| 2026-12-12 | A claim never moves until half a limit has passed since its reminder, so lowering the limit or restarting a stopped API can delay a move | Nobody loses a claim without being warned |
+| 2026-12-12 | Finance steps are never moved out of finance | Keeps the finance check independent; admins are told so they can act |
+| 2026-12-12 | One limit per company, not per rule step | Covers the Must; the BRD's data model allows per-step limits later |
 
 ## Known gaps, in planned order
 
-1. Reminders and escalation (APR-06), bulk approval (APR-04).
+1. Bulk approval (APR-04).
 2. Budgets (module 7), analytics (module 9), payment batches and bank files (REI-02, REI-03).
 3. Object storage with write-once retention for receipts.
 4. AI layer, starting with receipt extraction (AI-01).

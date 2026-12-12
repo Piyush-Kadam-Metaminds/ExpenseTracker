@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsNotEmpty, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf } from 'class-validator';
+import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const upperTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() : value);
@@ -38,6 +38,12 @@ export class CreateProjectDto {
 
   @IsOptional() @IsBoolean()
   billable?: boolean;
+}
+
+export class UpdateCompanyDto {
+  /** Hours an approval may wait before it moves up; the reminder goes out at half. */
+  @IsInt() @Min(2) @Max(720)
+  approvalSlaHours: number;
 }
 
 export class UpdateProjectDto {

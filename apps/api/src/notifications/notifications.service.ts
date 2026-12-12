@@ -1,8 +1,8 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, NotificationType, UserStatus } from '@prisma/client';
+import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, NotificationType, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { APP_ENV, AppEnv } from '../config/env';
-import { hasOtherStep, inForceToday } from '../delegations/active-delegations';
+import { cannotCover, inForceToday } from '../delegations/active-delegations';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from './mail.service';
 import { renderEmail } from './templates';
@@ -16,6 +16,15 @@ interface Notice {
   link: string;
   actionLabel: string;
 }
+
+const CLAIM_INCLUDE = {
+  user: { select: { id: true, name: true } },
+  category: { select: { name: true } },
+  approver: { select: { name: true } },
+} satisfies Prisma.ExpenseInclude;
+type Claim = Prisma.ExpenseGetPayload<{ include: typeof CLAIM_INCLUDE }>;
+
+const describe = (e: Claim) => `${e.currency} ${e.amount.toFixed(2)} at ${e.merchant} (${e.category.name})`;
 
 /**
  * Tells people when something needs them or has happened to their claim: an in-app entry and
@@ -36,10 +45,10 @@ export class NotificationsService {
     try {
       const e = await this.prisma.expense.findFirst({
         where: { id: expenseId, tenantId: actor.tenantId },
-        include: { user: { select: { id: true, name: true } }, category: { select: { name: true } }, approver: { select: { name: true } } },
+        include: CLAIM_INCLUDE,
       });
       if (!e) return;
-      const what = `${e.currency} ${e.amount.toFixed(2)} at ${e.merchant} (${e.category.name})`;
+      const what = describe(e);
       const link = `/expenses/${e.id}`;
       const note = comment ? [`Comment from ${actor.name}: ${comment}`] : [];
       const toOwner = (type: NotificationType, title: string, lines: string[]): Notice => ({
@@ -52,36 +61,8 @@ export class NotificationsService {
         actionLabel: 'Open the expense',
       });
 
-      // Everyone who can decide the step the claim is waiting on: one person, or a role.
-      const toApprovers = async (title: string, lines: string[]) => {
-        const ids = e.approverId
-          ? [e.approverId]
-          : e.awaitingRole
-            ? (
-                await this.prisma.user.findMany({
-                  where: {
-                    tenantId: e.tenantId,
-                    status: UserStatus.ACTIVE,
-                    roles: { has: e.awaitingRole },
-                    id: { not: e.userId },
-                    // Not the ones who approve another step of this claim.
-                    approvalSteps: { none: { expenseId: e.id, status: ApprovalStepStatus.WAITING } },
-                    stepDecisions: { none: { expenseId: e.id, status: ApprovalStepStatus.APPROVED } },
-                  },
-                  select: { id: true },
-                })
-              ).map((u) => u.id)
-            : [];
-        for (const userId of ids) {
-          if (userId === actor.id) continue;
-          await this.deliver({ tenantId: e.tenantId, userId, type: NotificationType.EXPENSE_SUBMITTED, title, body: [what, ...lines].join('\n'), link, actionLabel: 'Review it' });
-        }
-        const delegateId = e.approverId ? await this.delegateFor(e.tenantId, e.id, e.approverId) : undefined;
-        if (delegateId && delegateId !== e.userId && delegateId !== actor.id) {
-          const body = [what, ...lines, `You are covering approvals for ${e.approver?.name ?? 'a colleague'}.`].join('\n');
-          await this.deliver({ tenantId: e.tenantId, userId: delegateId, type: NotificationType.EXPENSE_SUBMITTED, title, body, link, actionLabel: 'Review it' });
-        }
-      };
+      const toApprovers = (title: string, lines: string[]) =>
+        this.notifyApprovers(e, { type: NotificationType.EXPENSE_SUBMITTED, title, lines }, actor.id);
 
       let notice: Notice | undefined;
       switch (action) {
@@ -152,6 +133,123 @@ export class NotificationsService {
     }
   }
 
+  /** Halfway to the limit: nudges whoever can decide the waiting step. */
+  approvalReminder(tenantId: string, expenseId: string): Promise<void> {
+    return this.aboutWaitingClaim(tenantId, expenseId, async (e) => {
+      await this.notifyApprovers(e, {
+        type: NotificationType.APPROVAL_REMINDER,
+        title: `Reminder: ${e.user.name}'s expense is waiting for your approval`,
+        lines: [],
+      });
+    });
+  }
+
+  /** Past the limit and moved on: tells the new approver and the person it moved from. */
+  approvalEscalated(
+    tenantId: string,
+    expenseId: string,
+    from: { id: string; name: string },
+    to: { id: string; name: string },
+    hours: number,
+  ): Promise<void> {
+    return this.aboutWaitingClaim(tenantId, expenseId, async (e) => {
+      await this.notifyApprovers(e, {
+        type: NotificationType.APPROVAL_ESCALATED,
+        title: `${e.user.name}'s expense moved to you for approval`,
+        lines: [`${from.name} did not decide it within ${hours} hours.`],
+      });
+      await this.deliver({
+        tenantId,
+        userId: from.id,
+        type: NotificationType.APPROVAL_ESCALATED,
+        title: `${e.user.name}'s expense moved to ${to.name}`,
+        body: [describe(e), `It waited more than ${hours} hours for your decision.`].join('\n'),
+        link: '/approvals',
+        actionLabel: 'Open approvals',
+      });
+    });
+  }
+
+  /** Past the limit with nobody to move it to: chases the approvers and tells the admins. */
+  approvalOverdue(tenantId: string, expenseId: string, hours: number): Promise<void> {
+    return this.aboutWaitingClaim(tenantId, expenseId, async (e) => {
+      const chased = await this.notifyApprovers(e, {
+        type: NotificationType.APPROVAL_REMINDER,
+        title: `Overdue: ${e.user.name}'s expense is waiting for your approval`,
+        lines: [`It has waited more than ${hours} hours.`],
+      });
+      const admins = await this.prisma.user.findMany({
+        where: { tenantId, status: UserStatus.ACTIVE, roles: { has: Role.ADMIN }, id: { notIn: [e.userId, ...chased] } },
+        select: { id: true },
+      });
+      for (const admin of admins) {
+        await this.deliver({
+          tenantId,
+          userId: admin.id,
+          type: NotificationType.APPROVAL_REMINDER,
+          title: `${e.user.name}'s expense is overdue for approval`,
+          body: [describe(e), `Waiting on ${e.approver?.name ?? 'the finance team'} for more than ${hours} hours, with nobody to move it to.`].join('\n'),
+          link: `/expenses/${e.id}`,
+          actionLabel: 'Open the expense',
+        });
+      }
+    });
+  }
+
+  private async aboutWaitingClaim(tenantId: string, expenseId: string, fn: (e: Claim) => Promise<void>): Promise<void> {
+    try {
+      const e = await this.prisma.expense.findFirst({ where: { id: expenseId, tenantId, status: ExpenseStatus.SUBMITTED }, include: CLAIM_INCLUDE });
+      if (e) await fn(e);
+    } catch (err) {
+      this.logger.error(`Approval notification for expense ${expenseId} failed: ${String(err)}`);
+    }
+  }
+
+  /**
+   * Notifies everyone who can decide the step a claim is waiting on: one person and whoever is
+   * covering for them, or a role. Returns who was told.
+   */
+  private async notifyApprovers(
+    e: Claim,
+    notice: { type: NotificationType; title: string; lines: string[] },
+    exceptId?: string,
+  ): Promise<string[]> {
+    const recipients: { userId: string; lines: string[] }[] = [];
+    if (e.approverId) {
+      recipients.push({ userId: e.approverId, lines: notice.lines });
+      const delegateId = await this.delegateFor(e.tenantId, e.id, e.approverId);
+      if (delegateId) {
+        recipients.push({ userId: delegateId, lines: [...notice.lines, `You are covering approvals for ${e.approver?.name ?? 'a colleague'}.`] });
+      }
+    } else if (e.awaitingRole) {
+      const holders = await this.prisma.user.findMany({
+        where: {
+          tenantId: e.tenantId,
+          status: UserStatus.ACTIVE,
+          roles: { has: e.awaitingRole },
+          // Not the ones who approve another step of this claim.
+          approvalSteps: { none: { expenseId: e.id, status: ApprovalStepStatus.WAITING } },
+          stepDecisions: { none: { expenseId: e.id, status: ApprovalStepStatus.APPROVED } },
+        },
+        select: { id: true },
+      });
+      recipients.push(...holders.map((u) => ({ userId: u.id, lines: notice.lines })));
+    }
+    const told = recipients.filter((r) => r.userId !== e.userId && r.userId !== exceptId);
+    for (const r of told) {
+      await this.deliver({
+        tenantId: e.tenantId,
+        userId: r.userId,
+        type: notice.type,
+        title: notice.title,
+        body: [describe(e), ...r.lines].join('\n'),
+        link: `/expenses/${e.id}`,
+        actionLabel: 'Review it',
+      });
+    }
+    return told.map((r) => r.userId);
+  }
+
   /** Tells the delegate, and the delegator when someone else made the change. */
   async delegationChanged(
     actor: AuthUser,
@@ -215,7 +313,7 @@ export class NotificationsService {
     });
     if (!row) return undefined;
     const steps = await this.prisma.expenseApproval.findMany({ where: { tenantId, expenseId } });
-    return hasOtherStep(row.delegateId, steps) ? undefined : row.delegateId;
+    return cannotCover(row.delegateId, steps) ? undefined : row.delegateId;
   }
 
   async list(actor: AuthUser, limit: number, unreadOnly: boolean) {
@@ -254,7 +352,16 @@ export class NotificationsService {
     });
   }
 
+  /** One person's notification failing must not stop the next person's. */
   private async deliver(n: Notice) {
+    try {
+      await this.deliverOrThrow(n);
+    } catch (err) {
+      this.logger.error(`Notification "${n.title}" to user ${n.userId} failed: ${String(err)}`);
+    }
+  }
+
+  private async deliverOrThrow(n: Notice) {
     const user = await this.prisma.user.findFirst({ where: { id: n.userId, tenantId: n.tenantId } });
     if (!user || user.status !== UserStatus.ACTIVE) return;
     await this.prisma.notification.create({

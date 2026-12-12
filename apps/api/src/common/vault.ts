@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import { APP_ENV, AppEnv } from '../config/env';
 
 const VERSION = 'v1';
@@ -13,7 +13,19 @@ const VERSION = 'v1';
 export class Vault {
   private readonly logger = new Logger(Vault.name);
 
-  constructor(@Inject(APP_ENV) private readonly env: AppEnv) {}
+  private readonly fingerprintKey: Buffer;
+
+  constructor(@Inject(APP_ENV) private readonly env: AppEnv) {
+    this.fingerprintKey = Buffer.from(hkdfSync('sha256', env.bankDetailsKey, '', 'bank-file-fingerprint', 32));
+  }
+
+  /**
+   * Tells whether a text is still the same without storing it. Keyed, because a plain hash of a
+   * file with one person in it could be matched by trying account numbers.
+   */
+  fingerprint(text: string): string {
+    return createHmac('sha256', this.fingerprintKey).update(text).digest('hex');
+  }
 
   seal(owner: string, value: object): string {
     const iv = randomBytes(12);

@@ -20,7 +20,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Budgets | Finance and admins set budgets for any mix of department, project and category (or the whole company) by month, fiscal quarter or fiscal year. The Budgets page shows allocated, approved but not paid, paid, remaining and awaiting approval, added up live from the claims. Alerts go to the owner and finance at 75%, 90% and 100%, or percentages set per budget. Each budget warns, asks finance to approve too, or blocks; this is checked at submit and again at the last approval. Approvers see a claim's effect on its budgets before deciding | BUD-01, BUD-02, BUD-03, BUD-04 |
 | Reimbursement | The Payouts page groups approved claims by employee. Finance ticks people or single claims and makes a payment batch with a mode (NEFT, IMPS, UPI, cheque or payroll) and an expected date, which the employee sees. Marking the batch as paid takes one reference, or one per person, and tells each employee once. Until then people can be taken out, or the batch cancelled. Single claims can still be paid alone. Nobody pays themselves | REI-01, REI-02, REI-06 |
 | Bank details | Each person enters their own account on the account page, confirmed with their password. Details are stored encrypted, shown only as the last four digits, and every change is emailed to their owner | EMP-02 (bank details) |
-| Bank files | For a batch paid by NEFT or IMPS, finance downloads one file with a line per person to upload to the bank. An admin sets the layout from the bank's own sample (columns and their order, headings, separator, date format, mode codes) with a live preview. Every download is recorded, and the batch warns when the last file no longer matches it | REI-03 (delimited text only; no fixed-width or Excel formats) |
+| Bank files | For a batch paid by NEFT or IMPS, finance downloads one file with a line per person to upload to the bank. An admin sets the layout from the bank's own sample (columns and their order, headings, separator, date format, mode codes) with a live preview. Finance and admins are told about every layout change. Every download is recorded with the layout used, and the batch warns when the last file no longer matches it | REI-03 (delimited text only; no fixed-width or Excel formats) |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
 
@@ -160,14 +160,22 @@ DROP TABLE "UnscheduledHistoryBackup";
 
 ### Deploying and rolling back bank files
 
-Set `BANK_DETAILS_KEY` on every API instance first (`openssl rand -base64 32`, the same value everywhere, different from `JWT_SECRET`). The API does not start without it. Then run `prisma migrate deploy` and switch to the new API. The migration only adds tables.
+Set `BANK_DETAILS_KEY` on every API instance first (`openssl rand -base64 32`, the same value everywhere, different from `JWT_SECRET`). The API does not start without it. Then run `prisma migrate deploy`, switch to the new API, and only then to the new web app: its batch page needs fields that an older API does not send. To go back, switch the web app first. The migration only adds tables.
 
-Keep the key in the secrets vault, separate from database backups: a backup and the key together reveal everyone's bank details. If the key is lost, saved details cannot be read. The app then treats them as missing, so people enter them again; run `DELETE FROM "BankAccount";` so they are asked to, and `UPDATE "BankFileSetup" SET "sealedAccount" = NULL;`. There is no way to change the key yet without doing the same.
+Keep the key in the secrets vault, separate from database backups: a backup and the key together reveal everyone's bank details. If the key is lost, saved details cannot be read. The app then treats them as missing, so people enter them again. Run this as the owner so they are asked to; the first line matters when the owner is not a superuser, because without it nothing is changed and no error is shown:
+
+```sql
+SET app.system = 'on';
+DELETE FROM "BankAccount";
+UPDATE "BankFileSetup" SET "sealedAccount" = NULL;
+```
+
+There is no way to change the key yet without doing the same.
 
 An older API ignores the new tables but fails to list notifications of a type it does not know. To go back, stop the new API, then run this as the owner (with `SET app.system = 'on';` first if the owner is not a superuser):
 
 ```sql
-DELETE FROM "Notification" WHERE "type" = 'BANK_DETAILS_CHANGED';
+DELETE FROM "Notification" WHERE "type" IN ('BANK_DETAILS_CHANGED', 'BANK_FILE_LAYOUT_CHANGED');
 ```
 
 Bank details stay in the database, encrypted, for when you come forward again.
@@ -256,7 +264,8 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Finance sees when someone's bank details were saved in the last week | A recent change is worth a call before sending money |
 | 2026-12-12 | No file is made while anyone in the batch has no bank details | Leaving people out silently would end with the batch marked as paid for them too |
 | 2026-12-12 | Someone paid by a batch cannot download its file | Keeps "nobody pays themselves" true |
-| 2026-12-12 | Files are not kept, only who downloaded one, when, for how many people and how much, and its SHA-256 | A stored file would be a list of everyone's account numbers. The fingerprint still proves whether a file was altered |
+| 2026-12-12 | Files are not kept, only who downloaded one, when, for how many people and how much, the layout used and a keyed fingerprint | A stored file would be a list of everyone's account numbers. A plain hash could be matched by trying account numbers, so the fingerprint needs the encryption key |
+| 2026-12-12 | Finance and admins are told about every bank file layout change, and a layout cannot hold an account number or IFSC as text | A layout decides which account the bank reads, so an admin could use it to redirect payments. A layout can still put columns in the wrong place, so finance has to compare it with the bank's sample |
 | 2026-12-12 | Bank files cover NEFT and IMPS, in INR. UPI, cheque and payroll batches have none | UPI needs a UPI ID, which the app does not collect; payroll export is REI-04 |
 | 2026-12-12 | Bank details of people who have left are kept | They may still be owed money. A retention rule is for the product owner |
 

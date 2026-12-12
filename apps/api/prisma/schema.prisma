@@ -436,6 +436,7 @@ enum NotificationType {
   APPROVAL_ESCALATED
   BUDGET_ALERT
   BANK_DETAILS_CHANGED
+  BANK_FILE_LAYOUT_CHANGED
 }
 
 // In-app notification; the same event is also emailed.
@@ -576,19 +577,23 @@ model BankFileSetup {
   updatedAt     DateTime @updatedAt
 }
 
-// One download of a batch's bank file. The file itself is not kept, only its fingerprint.
+// One download of a batch's bank file. The file itself is not kept, only its keyed fingerprint and
+// the layout it was made with, so a tampered layout can be traced after it has been put back.
 model BankFile {
-  id          String       @id @default(uuid()) @db.Uuid
-  tenantId    String       @db.Uuid
-  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  batchId     String       @db.Uuid
-  batch       PaymentBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
-  people      Int
-  total       Decimal      @db.Decimal(16, 2)
-  sha256      String
-  createdById String?      @db.Uuid
-  createdBy   User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
-  createdAt   DateTime     @default(now())
+  id            String       @id @default(uuid()) @db.Uuid
+  tenantId      String       @db.Uuid
+  tenant        Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  batchId       String       @db.Uuid
+  batch         PaymentBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  people        Int
+  total         Decimal      @db.Decimal(16, 2)
+  fingerprint   String
+  layout        Json
+  // The company account at the time, encrypted like BankFileSetup.sealedAccount.
+  sealedAccount String?
+  createdById   String?      @db.Uuid
+  createdBy     User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt     DateTime     @default(now())
 
   @@index([batchId, createdAt])
   @@index([tenantId])

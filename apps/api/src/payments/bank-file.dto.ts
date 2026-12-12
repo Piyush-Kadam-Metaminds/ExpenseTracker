@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDefined, IsIn, IsNotEmpty, IsString, Matches, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsNotEmpty, IsObject, IsString, Matches, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
 import { BankAccountDto } from '../bank-details/bank-details.dto';
 import { BANK_FILE_FIELDS, BankFileField, BankFileLayout, DATE_FORMATS, DELIMITERS } from './bank-file';
 
@@ -9,6 +9,7 @@ const given = (_o: unknown, v: unknown) => v !== undefined;
 const SAFE = /^(?![=+\-@])[ !$-~]*$/;
 const unsafe = (what: string) => ({ message: `${what} can use English letters, digits and common punctuation, and cannot start with = + - @` });
 
+// @IsObject next to each @ValidateNested: on its own that also accepts a list.
 export class ColumnDto {
   @IsIn(BANK_FILE_FIELDS)
   field: BankFileField;
@@ -41,23 +42,23 @@ export class LayoutDto implements BankFileLayout {
   @IsIn(DATE_FORMATS)
   dateFormat: BankFileLayout['dateFormat'];
 
-  @IsDefined() @ValidateNested() @Type(() => ModeTextDto)
+  @IsObject() @ValidateNested() @Type(() => ModeTextDto)
   modeText: ModeTextDto;
 
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(40) @ValidateNested({ each: true }) @Type(() => ColumnDto)
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(40) @IsObject({ each: true }) @ValidateNested({ each: true }) @Type(() => ColumnDto)
   columns: ColumnDto[];
 }
 
 export class SaveSetupDto {
-  @IsDefined() @ValidateNested() @Type(() => LayoutDto)
+  @IsObject() @ValidateNested() @Type(() => LayoutDto)
   layout: LayoutDto;
 
   /** The company account the money leaves from. Leave out to keep the saved one, null to remove it. */
-  @ValidateIf((_o, v) => v !== undefined && v !== null) @ValidateNested() @Type(() => BankAccountDto)
+  @ValidateIf((_o, v) => v !== undefined && v !== null) @IsObject() @ValidateNested() @Type(() => BankAccountDto)
   account?: BankAccountDto | null;
 }
 
 export class PreviewDto {
-  @IsDefined() @ValidateNested() @Type(() => LayoutDto)
+  @IsObject() @ValidateNested() @Type(() => LayoutDto)
   layout: LayoutDto;
 }

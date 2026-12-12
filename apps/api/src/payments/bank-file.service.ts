@@ -1,19 +1,40 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { PayoutMode, Prisma } from '@prisma/client';
+import { isDeepStrictEqual } from 'node:util';
 import { BankAccountDto } from '../bank-details/bank-details.dto';
 import { BankDetails } from '../bank-details/bank-details.service';
 import { AuthUser } from '../common/auth-user';
 import { toDateString, todayIn } from '../common/dates';
-import { sha256Hex } from '../common/security';
 import { ownedBy, Vault } from '../common/vault';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { BankFileLayout, BankFilePayment, DEFAULT_LAYOUT, renderBankFile, REQUIRED_FIELDS } from './bank-file';
+import { BankFileField, BankFileLayout, BankFilePayment, DEFAULT_LAYOUT, renderBankFile, REQUIRED_FIELDS } from './bank-file';
 import { SaveSetupDto } from './bank-file.dto';
 
 type Tx = Prisma.TransactionClient;
 type CompanyAccount = Pick<BankAccountDto, 'accountNumber' | 'ifsc'>;
 
-const FIELD_LABEL: Partial<Record<string, string>> = { NAME: 'account holder name', ACCOUNT_NUMBER: 'account number', IFSC: 'IFSC', AMOUNT: 'amount' };
+const FIELD_LABEL: Record<BankFileField, string> = {
+  NAME: 'account holder name',
+  ACCOUNT_NUMBER: 'account number',
+  IFSC: 'IFSC',
+  AMOUNT: 'amount',
+  MODE: 'payment mode',
+  PAY_DATE: 'payment date',
+  DEBIT_ACCOUNT: 'company account',
+  REFERENCE: 'reference',
+  NARRATION: 'narration',
+  SERIAL: 'line number',
+  EMPLOYEE_CODE: 'employee ID',
+  EMAIL: 'email',
+  TEXT: 'fixed text',
+};
+
+/** Would let one account stand in for everyone's: a run of digits as long as an account number, or an IFSC. */
+function looksLikeAccount(text: string): boolean {
+  const plain = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return plain.replace(/[^0-9]/g, '').length >= 8 || /^[A-Z]{4}0[A-Z0-9]{6}$/.test(plain);
+}
 
 /** The company's bank file layout, and the files made from it. */
 @Injectable()
@@ -21,6 +42,7 @@ export class BankFileService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly vault: Vault,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async getSetup(actor: AuthUser) {
@@ -43,15 +65,26 @@ export class BankFileService {
     this.assertLayout(dto.layout);
     const account = dto.account && { accountNumber: dto.account.accountNumber, ifsc: dto.account.ifsc };
     const sealedAccount = dto.account === undefined ? undefined : account ? this.vault.seal(ownedBy.company(tenantId), account) : null;
-    await this.prisma.$transaction(async (tx) => {
+    const layout = JSON.parse(JSON.stringify(dto.layout)) as BankFileLayout;
+    const notices = await this.prisma.$transaction(async (tx) => {
       const current = await tx.bankFileSetup.findFirst({ where: { tenantId } });
-      const hasAccount = sealedAccount === undefined ? this.companyAccount(tenantId, current?.sealedAccount ?? null) !== null : sealedAccount !== null;
+      const savedAccount = this.companyAccount(tenantId, current?.sealedAccount ?? null);
+      const hasAccount = sealedAccount === undefined ? savedAccount !== null : sealedAccount !== null;
       if (!hasAccount && (dto.layout.modeText.sameBank || dto.layout.columns.some((c) => c.field === 'DEBIT_ACCOUNT'))) {
         throw new BadRequestException("This layout uses your company's account, so enter its account number and IFSC");
       }
-      const data = { layout: dto.layout as unknown as Prisma.InputJsonValue, sealedAccount, updatedById: actor.id };
+      const layoutChanged = !current || !isDeepStrictEqual(current.layout, layout);
+      const accountChanged = sealedAccount !== undefined && !isDeepStrictEqual(savedAccount, account);
+      if (!layoutChanged && !accountChanged) return [];
+      const data = { layout: layout as unknown as Prisma.InputJsonValue, sealedAccount, updatedById: actor.id };
       await tx.bankFileSetup.upsert({ where: { tenantId }, create: { tenantId, ...data }, update: data });
+      // A layout decides which account the bank reads, so a change is never silent.
+      return this.notifications.bankFileLayoutChanged(tx, actor, [
+        ...(layoutChanged ? [`Columns now: ${layout.columns.map(describeColumn).join(', ')}.`] : []),
+        ...(accountChanged ? [account ? `Company account now: ending ${account.accountNumber.slice(-4)}.` : 'The company account was removed.'] : []),
+      ]);
     });
+    void this.notifications.emailAll(notices);
     return this.getSetup(actor);
   }
 
@@ -108,7 +141,16 @@ export class BankFileService {
       throw new ConflictException(`No bank details yet: ${names}. Ask them to add their account, or take them out of the batch.`);
     }
     const content = renderBankFile({ layout, company, number: batch.number, mode: batch.mode, payDate: toDateString(batch.payDate), payments });
-    return { content, sha256: sha256Hex(content), people: payments.length, total: payments.reduce((acc, p) => acc.add(p.amount), new Prisma.Decimal(0)) };
+    return {
+      content,
+      record: {
+        people: payments.length,
+        total: payments.reduce((acc, p) => acc.add(p.amount), new Prisma.Decimal(0)),
+        fingerprint: this.vault.fingerprint(content),
+        layout: setup.layout as Prisma.InputJsonValue,
+        sealedAccount: setup.sealedAccount,
+      },
+    };
   }
 
   /** Banks refuse a payment date that has passed. */
@@ -128,7 +170,12 @@ export class BankFileService {
     if (texts.some((t) => t.includes(layout.delimiter))) {
       throw new BadRequestException(`Headings, fixed text and mode codes cannot contain the separator (${layout.delimiter})`);
     }
+    if (texts.some(looksLikeAccount)) {
+      throw new BadRequestException('Headings, fixed text and mode codes cannot hold an account number or IFSC. For the account the money leaves from, use the company account column.');
+    }
   }
 }
+
+const describeColumn = (c: BankFileLayout['columns'][number]) => `${FIELD_LABEL[c.field]}${c.text ? ` "${c.text}"` : ''}${c.heading ? ` (${c.heading})` : ''}`;
 
 const layoutOf = (setup: { layout: Prisma.JsonValue }) => setup.layout as unknown as BankFileLayout;

@@ -1,5 +1,6 @@
 -- AlterEnum
 ALTER TYPE "NotificationType" ADD VALUE 'BANK_DETAILS_CHANGED';
+ALTER TYPE "NotificationType" ADD VALUE 'BANK_FILE_LAYOUT_CHANGED';
 
 -- CreateTable
 CREATE TABLE "BankAccount" (
@@ -31,7 +32,9 @@ CREATE TABLE "BankFile" (
     "batchId" UUID NOT NULL,
     "people" INTEGER NOT NULL,
     "total" DECIMAL(16,2) NOT NULL,
-    "sha256" TEXT NOT NULL,
+    "fingerprint" TEXT NOT NULL,
+    "layout" JSONB NOT NULL,
+    "sealedAccount" TEXT,
     "createdById" UUID,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 

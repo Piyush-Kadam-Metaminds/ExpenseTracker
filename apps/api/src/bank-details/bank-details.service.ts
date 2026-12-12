@@ -38,11 +38,11 @@ export class BankDetailsService {
     const details: BankDetails = { holderName: dto.holderName, accountNumber: dto.accountNumber, ifsc: dto.ifsc };
     const sealed = this.vault.seal(ownedBy.person(actor.tenantId, actor.id), details);
     await this.prisma.bankAccount.upsert({
-      where: { userId: actor.id },
+      where: { userId: actor.id, tenantId: actor.tenantId },
       create: { tenantId: actor.tenantId, userId: actor.id, sealed },
       update: { sealed },
     });
-    await this.notifications.bankDetailsChanged(actor, `Reimbursements will go to the account ending ${dto.accountNumber.slice(-4)} (${dto.ifsc}).`);
+    await this.notifications.bankDetailsChanged(actor, `Reimbursements will go to the account ending ${dto.accountNumber.slice(-4)}.`);
     return this.get(actor);
   }
 

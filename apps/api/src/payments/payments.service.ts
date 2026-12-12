@@ -117,12 +117,16 @@ export class PaymentsService {
           orderBy: { user: { name: 'asc' } },
         },
         files: {
-          select: { id: true, createdAt: true, people: true, total: true, sha256: true, createdBy: { select: { id: true, name: true } } },
+          select: { id: true, createdAt: true, people: true, total: true, createdBy: { select: { id: true, name: true } } },
           orderBy: { createdAt: 'desc' },
         },
       },
     });
     if (!batch) throw new NotFoundException('Payment batch not found');
+    const setup = await this.prisma.bankFileSetup.findFirst({
+      where: { tenantId: actor.tenantId },
+      select: { updatedAt: true, updatedBy: { select: { id: true, name: true } } },
+    });
     return {
       ...batch,
       payDate: toDateString(batch.payDate),
@@ -133,9 +137,11 @@ export class PaymentsService {
         bankDetailsAt: bankAccount?.updatedAt ?? null,
         expenses: p.expenses.map((e) => ({ ...e, expenseDate: toDateString(e.expenseDate) })),
       })),
-      bankFiles: (await this.prisma.bankFileSetup.count({ where: { tenantId: actor.tenantId } })) > 0,
+      bankFiles: setup !== null,
+      // Who last changed what the bank reads from which column, for finance to check before uploading.
+      layoutChange: setup && { at: setup.updatedAt, by: setup.updatedBy },
       // The last file no longer matches the batch, the bank details or the layout.
-      fileOutdated: batch.status === PaymentBatchStatus.OPEN && batch.files.length > 0 && (await this.fileChanged(actor.tenantId, id, batch.files[0].sha256)),
+      fileOutdated: batch.status === PaymentBatchStatus.OPEN && batch.files.length > 0 && (await this.fileChanged(actor.tenantId, id)),
       // Nobody records a payment to themselves.
       paysYou: batch.payouts.some((p) => p.user.id === actor.id),
     };
@@ -262,15 +268,18 @@ export class PaymentsService {
         throw new ForbiddenException('This batch pays you too, so someone else must download its bank file');
       }
       await this.bankFiles.assertPayDateAhead(tx, tenantId, batch.payDate);
-      const { content, sha256, people, total } = await this.bankFiles.compose(tx, tenantId, id);
-      await tx.bankFile.create({ data: { tenantId, batchId: id, people, total, sha256, createdById: actor.id } });
-      return { filename: `payment-batch-${batch.number}.csv`, content, sha256 };
+      const { content, record } = await this.bankFiles.compose(tx, tenantId, id);
+      await tx.bankFile.create({ data: { ...record, tenantId, batchId: id, createdById: actor.id } });
+      return { filename: `payment-batch-${batch.number}.csv`, content };
     }, TX);
   }
 
-  private async fileChanged(tenantId: string, id: string, sha256: string): Promise<boolean> {
+  private async fileChanged(tenantId: string, id: string): Promise<boolean> {
     try {
-      return (await this.prisma.$transaction((tx) => this.bankFiles.compose(tx, tenantId, id), TX)).sha256 !== sha256;
+      return await this.prisma.$transaction(async (tx) => {
+        const last = await tx.bankFile.findFirstOrThrow({ where: { batchId: id, tenantId }, orderBy: { createdAt: 'desc' }, select: { fingerprint: true } });
+        return (await this.bankFiles.compose(tx, tenantId, id)).record.fingerprint !== last.fingerprint;
+      }, TX);
     } catch (e) {
       // No file can be made any more, for example because someone removed their bank details.
       if (e instanceof HttpException) return true;

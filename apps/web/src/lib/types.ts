@@ -242,7 +242,9 @@ export interface PaymentBatch extends BatchBase {
   paysYou: boolean;
   /** The company has set up its bank file layout. */
   bankFiles: boolean;
-  files: { id: string; createdAt: string; people: number; total: string; sha256: string; createdBy: Ref | null }[];
+  files: { id: string; createdAt: string; people: number; total: string; createdBy: Ref | null }[];
+  /** When the bank file layout last changed, and who changed it. */
+  layoutChange: { at: string; by: Ref | null } | null;
   /** The last bank file no longer matches the batch. */
   fileOutdated: boolean;
 }

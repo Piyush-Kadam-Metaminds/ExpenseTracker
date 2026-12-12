@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
+import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, PageHeader, Select, Spinner } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { dateTime } from '@/lib/format';
@@ -31,6 +32,9 @@ const DATE_FORMATS: Record<BankFileLayout['dateFormat'], string> = {
 };
 
 export default function BankFilePage() {
+  const { has } = useSession();
+  // Finance and auditors check the layout; only admins change it.
+  const canEdit = has('ADMIN');
   const [setup, setSetup] = useState<BankFileSetup | null>(null);
   const [layout, setLayout] = useState<BankFileLayout | null>(null);
   const [accountNumber, setAccountNumber] = useState('');
@@ -39,7 +43,8 @@ export default function BankFilePage() {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const busy = saving || !canEdit;
 
   useEffect(() => {
     api<BankFileSetup>('/bank-file-setup')
@@ -85,7 +90,7 @@ export default function BankFilePage() {
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
+    setSaving(true);
     setError(null);
     setSaved(false);
     try {
@@ -99,7 +104,7 @@ export default function BankFilePage() {
     } catch (err) {
       setError(errorMessage(err));
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   }
 
@@ -107,7 +112,11 @@ export default function BankFilePage() {
     <>
       <PageHeader
         title="Bank file layout"
-        description="Every bank wants its bulk payment file laid out differently. Copy the layout from the sample file your bank gives you, then compare the preview with it."
+        description={
+          canEdit
+            ? 'Every bank wants its bulk payment file laid out differently. Copy the layout from the sample file your bank gives you, then compare the preview with it. Finance and admins are told about every change.'
+            : 'Compare the preview with the sample file from your bank: the account number and IFSC must be in the places the bank reads them from. Only an admin can change the layout.'
+        }
       />
       <form method="post" onSubmit={(e) => void save(e)} className="space-y-6">
         <Card className="p-6">
@@ -133,17 +142,19 @@ export default function BankFilePage() {
                 {c.field === 'TEXT' && (
                   <Input aria-label={`Column ${i + 1} fixed text`} className="!w-40" placeholder="Text, or empty" maxLength={60} value={c.text ?? ''} disabled={busy} onChange={(e) => setColumn(i, { text: e.target.value })} />
                 )}
-                <span className="flex gap-3 text-xs">
+                {canEdit && <span className="flex gap-3 text-xs">
                   <button type="button" className="text-brand-700 hover:underline disabled:text-slate-300" disabled={busy || i === 0} aria-label={`Move column ${i + 1} up`} onClick={() => move(i, -1)}>Up</button>
                   <button type="button" className="text-brand-700 hover:underline disabled:text-slate-300" disabled={busy || i === layout.columns.length - 1} aria-label={`Move column ${i + 1} down`} onClick={() => move(i, 1)}>Down</button>
                   <button type="button" className="text-red-600 hover:underline disabled:text-slate-300" disabled={busy || layout.columns.length === 1} aria-label={`Remove column ${i + 1}`} onClick={() => change({ columns: layout.columns.filter((_c, j) => j !== i) })}>Remove</button>
-                </span>
+                </span>}
               </li>
             ))}
           </ol>
-          <Button type="button" variant="secondary" className="mt-4" disabled={busy || layout.columns.length >= 40} onClick={() => change({ columns: [...layout.columns, { field: 'TEXT', heading: '' }] })}>
-            Add column
-          </Button>
+          {canEdit && (
+            <Button type="button" variant="secondary" className="mt-4" disabled={busy || layout.columns.length >= 40} onClick={() => change({ columns: [...layout.columns, { field: 'TEXT', heading: '' }] })}>
+              Add column
+            </Button>
+          )}
         </Card>
 
         <Card className="p-6">
@@ -179,26 +190,28 @@ export default function BankFilePage() {
           <h2 className="text-sm font-semibold text-slate-900">Your company account</h2>
           <p className="mt-1 text-sm text-slate-600">
             {setup.account
-              ? `Saved: account ending ${setup.account.ending}, ${setup.account.ifsc}. Fill these in only to change it.`
+              ? `Saved: account ending ${setup.account.ending}, ${setup.account.ifsc}.${canEdit ? ' Fill these in only to change it.' : ''}`
               : 'Needed only if the file includes it, or if your bank has a separate code for its own accounts. Stored encrypted.'}
           </p>
-          <div className="mt-4 grid gap-4 sm:grid-cols-3">
+          {canEdit && <div className="mt-4 grid gap-4 sm:grid-cols-3">
             <Field label="Account number">
               <Input inputMode="numeric" autoComplete="off" maxLength={32} value={accountNumber} disabled={busy} onChange={(e) => setAccountNumber(e.target.value)} />
             </Field>
             <Field label="IFSC">
               <Input maxLength={14} className="uppercase" autoComplete="off" value={ifsc} disabled={busy} onChange={(e) => setIfsc(e.target.value)} />
             </Field>
-          </div>
+          </div>}
         </Card>
 
         <ErrorBanner message={error} />
         {saved && <Notice>Saved. Try a small batch with your bank before you rely on it.</Notice>}
 
         <div className="flex items-center gap-4">
-          <Button type="submit" disabled={busy || previewError !== null}>
-            {busy ? 'Saving…' : 'Save layout'}
-          </Button>
+          {canEdit && (
+            <Button type="submit" disabled={busy || previewError !== null}>
+              {busy ? 'Saving…' : 'Save layout'}
+            </Button>
+          )}
           {setup.updatedAt && (
             <span className="text-sm text-slate-500">
               Last saved{setup.updatedBy && ` by ${setup.updatedBy.name}`}, {dateTime(setup.updatedAt)}

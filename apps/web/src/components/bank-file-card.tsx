@@ -5,12 +5,10 @@ import { useState } from 'react';
 import { api, errorMessage } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import type { PaymentBatch } from '@/lib/types';
-import { useSession } from './session';
 import { Button, Card, ErrorBanner } from './ui';
 
 /** Downloads the file finance uploads to the bank, and lists earlier downloads. */
 export function BankFileCard({ batch, canDownload, onDownloaded }: { batch: PaymentBatch; canDownload: boolean; onDownloaded: () => Promise<void> }) {
-  const { has } = useSession();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -36,6 +34,13 @@ export function BankFileCard({ batch, canDownload, onDownloaded }: { batch: Paym
   return (
     <Card className="p-6">
       <h2 className="text-sm font-semibold text-slate-900">Bank file</h2>
+      {batch.fileOutdated && (
+        <div role="status" className="mt-3 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
+          <p className="font-medium">The last file no longer matches this batch, the bank details or the layout.</p>
+          <p className="mt-1">If it has not gone to your bank, do not upload it.{canDownload && ' Download it again.'}</p>
+          <p className="mt-1">If it has, people may already be paid. Check with your bank before you {canDownload ? 'upload another file' : 'pay anyone another way'}.</p>
+        </div>
+      )}
       {canDownload && (
         <>
           <p className="mt-1 text-sm text-slate-600">
@@ -44,20 +49,19 @@ export function BankFileCard({ batch, canDownload, onDownloaded }: { batch: Paym
           </p>
           <div className="mt-4 space-y-4">
             <ErrorBanner message={error} />
-            {batch.fileOutdated && (
-              <div role="status" className="rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
-                Something changed after the last download: the batch, someone&apos;s bank details or the layout. Do not upload the old file. Download it again.
-              </div>
+            {batch.layoutChange && (
+              <p className="text-sm text-slate-600">
+                The layout decides which account the bank pays. It was last changed
+                {batch.layoutChange.by && ` by ${batch.layoutChange.by.name}`}, {dateTime(batch.layoutChange.at)}. If you did not expect that, check it before you upload.
+              </p>
             )}
             <div className="flex flex-wrap items-center gap-4">
               <Button type="button" variant="secondary" disabled={busy} onClick={() => void download()}>
                 {busy ? 'Preparing…' : 'Download bank file'}
               </Button>
-              {has('ADMIN') && (
-                <Link href="/admin/bank-file" className="text-sm text-brand-700 hover:underline">
-                  Bank file layout
-                </Link>
-              )}
+              <Link href="/admin/bank-file" className="text-sm text-brand-700 hover:underline">
+                Bank file layout
+              </Link>
             </div>
           </div>
         </>

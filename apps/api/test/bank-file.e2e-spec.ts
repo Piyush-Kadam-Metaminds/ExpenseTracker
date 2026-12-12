@@ -1,6 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../src/common/security';
 import { loadEnv } from '../src/config/env';
 import { DEFAULT_LAYOUT } from '../src/payments/bank-file';
 import { categoryId, createApp, invite, PASSWORD, registerCompany, Session, today } from './helpers';
@@ -9,7 +9,8 @@ interface Batch {
   id: string;
   number: number;
   fileOutdated: boolean;
-  files: { people: number; total: string; sha256: string; createdBy: { id: string } }[];
+  files: { people: number; total: string; createdBy: { id: string } }[];
+  layoutChange: { at: string; by: { id: string } } | null;
   payouts: { id: string; bankDetailsAt: string | null; user: { id: string } }[];
 }
 
@@ -94,14 +95,22 @@ describe('Bank details and bank files', () => {
       expect((await prisma.user.findUniqueOrThrow({ where: { id: dana.id } })).failedLoginCount).toBe(0);
     });
 
+    it('check at most five passwords when many requests arrive together', async () => {
+      const answers = await Promise.all(Array.from({ length: 20 }, () => save(dev, DEV_ACCOUNT, 'wrong-password-here')));
+      const checked = answers.filter((r) => (r.body.message as string).includes('incorrect'));
+      expect(checked.length).toBeLessThanOrEqual(5);
+      expect(answers.every((r) => r.status === 400)).toBe(true);
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: dev.id } })).lockedUntil).not.toBeNull();
+    });
+
     it('tell their owner about every change', async () => {
       await save(dev, DEV_ACCOUNT).expect(200);
       await dev.agent.delete('/me/bank-details').expect(204);
       await dev.agent.delete('/me/bank-details').expect(204); // nothing left, so no second notice
       const sent = await prisma.notification.findMany({ orderBy: { createdAt: 'asc' } });
       expect(sent.map((n) => [n.userId, n.type, n.link])).toEqual([1, 2].map(() => [dev.id, 'BANK_DETAILS_CHANGED', '/account']));
-      expect(sent[0].body).toMatch(/ending 7890 \(HDFC0001234\)/);
-      expect(sent[0].body).not.toContain('001234567890');
+      expect(sent[0].body).toMatch(/ending 7890\./);
+      for (const secret of ['001234567890', 'HDFC']) expect(sent[0].body).not.toContain(secret);
     });
 
     it('refuse what a bank file cannot carry', async () => {
@@ -139,7 +148,8 @@ describe('Bank details and bank files', () => {
       await auditor.agent.get('/bank-file-setup').expect(200);
       await dev.agent.get('/bank-file-setup').expect(403);
       await fin.agent.put('/bank-file-setup').send({ layout: DEFAULT_LAYOUT }).expect(403);
-      await fin.agent.post('/bank-file-setup/preview').send({ layout: DEFAULT_LAYOUT }).expect(403);
+      await fin.agent.post('/bank-file-setup/preview').send({ layout: DEFAULT_LAYOUT }).expect(200);
+      await dev.agent.post('/bank-file-setup/preview').send({ layout: DEFAULT_LAYOUT }).expect(403);
       expect((await setUp({ account: COMPANY }).expect(200)).body).toMatchObject({
         saved: true,
         account: { ending: '1222', ifsc: 'HDFC0000001' },
@@ -173,12 +183,53 @@ describe('Bank details and bank files', () => {
         { dateFormat: 'MM/DD/YYYY' },
         { modeText: { NEFT: '', IMPS: 'I', sameBank: '' } },
         { modeText: null },
+        // A list where an object belongs.
+        { modeText: [] },
+        { modeText: [{ NEFT: 'N', IMPS: 'I', sameBank: '' }] },
+        { columns: [...columns, []] },
+        // Text that could stand in for everyone's account.
+        { columns: [...columns, { field: 'TEXT', heading: 'A', text: '999999999999' }] },
+        { columns: [...columns, { field: 'TEXT', heading: 'A', text: '9999 9999-99' }] },
+        { columns: [...columns, { field: 'TEXT', heading: 'A', text: 'evil0000001' }] },
+        { columns: [...columns, { field: 'TEXT', heading: '999999999999' }] },
+        { modeText: { NEFT: '999999999999', IMPS: 'I', sameBank: '' } },
       ];
       for (const wrong of bad) {
         await setUp({ layout: { ...DEFAULT_LAYOUT, ...wrong } }).expect(400);
         await admin.agent.post('/bank-file-setup/preview').send({ layout: { ...DEFAULT_LAYOUT, ...wrong } }).expect(400);
       }
       await admin.agent.put('/bank-file-setup').send({}).expect(400);
+      await admin.agent.put('/bank-file-setup').send({ layout: [] }).expect(400);
+      for (const account of [[], [COMPANY], 'x']) await setUp({ account }).expect(400);
+      expect(await prisma.bankFileSetup.count()).toBe(0);
+    });
+
+    it('is never changed silently', async () => {
+      await setUp({ account: COMPANY }).expect(200);
+      await prisma.notification.deleteMany({});
+      await setUp({ account: COMPANY }).expect(200); // the same again
+      expect(await prisma.notification.count()).toBe(0);
+
+      await save(dev, DEV_ACCOUNT).expect(200);
+      const b = await batchOf([await approved(dev, 10)]);
+      await prisma.notification.deleteMany({});
+      const tampered = { ...DEFAULT_LAYOUT, columns: [{ field: 'TEXT', heading: 'Beneficiary account number', text: 'X1' }, ...DEFAULT_LAYOUT.columns] };
+      await setUp({ layout: tampered }).expect(200);
+      const told = await prisma.notification.findMany({});
+      expect(told.map((n) => n.userId).sort()).toEqual([admin.id, fin.id].sort());
+      expect(told[0]).toMatchObject({ type: 'BANK_FILE_LAYOUT_CHANGED', link: '/admin/bank-file' });
+      expect(told[0].body).toMatch(/Columns now: fixed text "X1" \(Beneficiary account number\), payment mode/);
+      expect((await detail(b)).layoutChange).toMatchObject({ by: { id: admin.id } });
+
+      // Putting the layout back does not hide what an earlier file was made with.
+      await file(fin, b).expect(200);
+      await setUp().expect(200);
+      expect((await prisma.bankFile.findFirstOrThrow({})).layout).toEqual(tampered);
+      expect(await prisma.notification.count()).toBe(4);
+      await setUp({ account: { ...COMPANY, accountNumber: '555000119999' } }).expect(200);
+      const last = await prisma.notification.findFirstOrThrow({ orderBy: { createdAt: 'desc' } });
+      expect(last.body).toMatch(/^Company account now: ending 9999\./);
+      expect(last.body).not.toContain('555000119999');
     });
 
     it('previews every kind of column without saving', async () => {
@@ -216,7 +267,6 @@ describe('Bank details and bank files', () => {
       const ref = (s: Session) => `EXP${b.number}X${b.payouts.find((p) => p.user.id === s.id)!.id.slice(0, 8).toUpperCase()}`;
       expect(res.body).toEqual({
         filename: `payment-batch-${b.number}.csv`,
-        sha256: createHash('sha256').update(res.body.content as string).digest('hex'),
         content: [
           'Payment mode,Beneficiary name,Beneficiary account number,Beneficiary IFSC,Amount,Payment date,Reference,Narration',
           `NEFT,Dana Roy,998877665544,ICIC0004321,70.00,${d}/${m}/${y},${ref(dana)},Expenses batch ${b.number}`,
@@ -225,11 +275,24 @@ describe('Bank details and bank files', () => {
         ].join('\r\n'),
       });
       const now = await detail(b);
-      expect(now).toMatchObject({ fileOutdated: false, files: [{ people: 2, total: '220.5', sha256: res.body.sha256, createdBy: { id: fin.id } }] });
+      expect(now).toMatchObject({ fileOutdated: false, files: [{ people: 2, total: '220.5', createdBy: { id: fin.id } }] });
       // Finance and auditors see that details exist and when they changed, never the details.
       const seen = JSON.stringify([now, (await auditor.agent.get(`/payment-batches/${b.id}`).expect(200)).body, (await fin.agent.get('/payment-batches/queue').expect(200)).body]);
       for (const secret of ['001234567890', '7890', "O'Patel", 'HDFC']) expect(seen).not.toContain(secret);
       expect(now.payouts.every((p) => p.bankDetailsAt !== null)).toBe(true);
+    });
+
+    it('leaves no fingerprint that can be matched by guessing the account number', async () => {
+      await save(dev, DEV_ACCOUNT).expect(200);
+      await setUp().expect(200);
+      const b = await batchOf([await approved(dev, 10)]);
+      const { content } = (await file(fin, b).expect(200)).body as { content: string };
+      const { fingerprint } = await prisma.bankFile.findFirstOrThrow({});
+      expect(fingerprint).toMatch(/^[0-9a-f]{64}$/);
+      expect(fingerprint).not.toBe(sha256Hex(content));
+      expect(JSON.stringify(await detail(b))).not.toContain(fingerprint);
+      await fin.agent.patch(`/payment-batches/${b.id}`).send({ mode: 'CHEQUE' }).expect(200);
+      expect((await detail(b)).fileOutdated).toBe(true); // the page warns however the batch is paid now
     });
 
     it('is only for finance and admins, of the same company, who are not paid by it', async () => {

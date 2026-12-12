@@ -5,7 +5,7 @@ import { CurrentUser, Roles } from '../common/decorators';
 import { PreviewDto, SaveSetupDto } from './bank-file.dto';
 import { BankFileService } from './bank-file.service';
 
-/** How the company's bank wants its payment file. Admins set it; finance and auditors can look. */
+/** How the company's bank wants its payment file. Admins set it; finance and auditors can look and check the preview. */
 @Controller('bank-file-setup')
 @Roles(Role.ADMIN)
 export class BankFileController {
@@ -25,6 +25,7 @@ export class BankFileController {
   }
 
   @Post('preview')
+  @Roles(Role.ADMIN, Role.FINANCE, Role.AUDITOR)
   @HttpCode(200)
   preview(@Body() dto: PreviewDto) {
     return this.files.preview(dto.layout);

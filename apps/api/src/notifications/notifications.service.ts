@@ -254,6 +254,29 @@ export class NotificationsService {
     });
   }
 
+  /**
+   * Tells finance and admins, including whoever did it, that the bank file layout changed.
+   * Saved with the change itself, so it cannot be lost; the caller emails what this returns.
+   */
+  async bankFileLayoutChanged(tx: Prisma.TransactionClient, actor: AuthUser, what: string[]): Promise<Notice[]> {
+    const { tenantId } = actor;
+    const people = await tx.user.findMany({
+      where: { tenantId, status: UserStatus.ACTIVE, roles: { hasSome: [Role.FINANCE, Role.ADMIN] } },
+      select: { id: true },
+    });
+    const notices = people.map(({ id }): Notice => ({
+      tenantId,
+      userId: id,
+      type: NotificationType.BANK_FILE_LAYOUT_CHANGED,
+      title: `${actor.name} changed the bank file layout`,
+      body: [...what, "The layout decides which account the bank pays. Compare it with your bank's sample before you upload the next file. If nobody expected this change, do not upload one."].join('\n'),
+      link: '/admin/bank-file',
+      actionLabel: 'Check the layout',
+    }));
+    await tx.notification.createMany({ data: notices.map((n) => ({ tenantId, userId: n.userId, type: n.type, title: n.title, body: n.body, link: n.link })) });
+    return notices;
+  }
+
   /** A budget reached one of its alert thresholds. */
   async budgetAlert(tenantId: string, userIds: string[], alert: { title: string; lines: string[] }): Promise<void> {
     for (const userId of userIds) {

@@ -210,15 +210,17 @@ describe('Reports by email', () => {
     let minutes = 0;
     clock.mockImplementation(() => real + minutes * 60_000);
     const got: string[] = [];
-    const deliver = jest.spyOn(mail, 'deliver').mockImplementation(async (m) => {
+    let checks = 0;
+    jest.spyOn(mail, 'deliver').mockImplementation(async (m) => {
       got.push(m.to);
       if (got.length > 2) return;
       minutes += 40;
-      const other = new Date(at(monday).getTime() + minutes * 60_000);
-      deliver.mockImplementationOnce((x) => Promise.resolve(void got.push(x.to)));
-      if (got.length === 2) await mailer.runOnce(other);
+      if (got.length < 2) return;
+      checks++;
+      await mailer.runOnce(new Date(at(monday).getTime() + minutes * 60_000));
     });
     await mailer.runOnce(at(monday));
+    expect(checks).toBe(1);
     expect(got.sort()).toEqual([dev.email, fin.email].sort());
   });
 

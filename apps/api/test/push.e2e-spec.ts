@@ -86,6 +86,36 @@ describe('Notifications on devices', () => {
     expect(push.sent.map((p) => !!p.message.approve)).toEqual([false, false, true]);
   });
 
+  it('ends the Approve buttons already sent to a device when it is removed, and only those', async () => {
+    const shared = await add(lead);
+    const phone = await add(lead);
+    const id = await file(dev);
+    const token = (endpoint: string) => push.sent.find((p) => p.endpoint === endpoint)!.message.approve!;
+    const [onShared, onPhone] = [token(shared.endpoint), token(phone.endpoint)];
+    expect(onShared).not.toBe(onPhone);
+    await lead.agent.delete(`/push/devices/${shared.id}`).expect(204);
+    await approve(onShared).expect(400);
+    expect((await dev.agent.get(`/expenses/${id}`).expect(200)).body.status).toBe('SUBMITTED');
+    await approve(onPhone).expect(200);
+  });
+
+  it('refuses from the notification once the claim goes over a budget, whatever kind', async () => {
+    await add(lead);
+    const spent = Number((await prisma.expense.aggregate({ where: { categoryId: food }, _sum: { amount: true } }))._sum.amount ?? 0);
+    const budget = (await admin.agent.post('/budgets').send({ categoryId: food, period: 'MONTH', date: today(), allocated: spent + 150 }).expect(201)).body.id as string;
+    const first = await file(dev, 100);
+    const second = await file(dev, 40);
+    const [a, b] = push.sent.map((p) => p.message.approve!);
+    expect([!!a, !!b]).toEqual([true, true]);
+    await admin.agent.patch(`/budgets/${budget}`).send({ allocated: 1 }).expect(200);
+    expect((await approve(a).expect(409)).body.message).toMatch(/now goes over a budget/);
+    expect((await dev.agent.get(`/expenses/${first}`).expect(200)).body.status).toBe('SUBMITTED');
+    // Still approvable on its own page, where the overrun shows.
+    await lead.agent.post(`/expenses/${second}/approve`).send({}).expect(200);
+    await admin.agent.delete(`/budgets/${budget}`).expect(204);
+    await approve(a).expect(200);
+  });
+
   it('keeps each person to their own devices, and companies apart', async () => {
     const mine = await add(lead);
     expect(await devices(dev)).toEqual([]);
@@ -135,8 +165,9 @@ describe('Notifications on devices', () => {
     await add(gone);
     const id = await file(staff);
     push.sent.length = 0;
+    await add(staff);
     await prisma.user.update({ where: { id: staff.id }, data: { status: 'DEACTIVATED' } });
-    await add(staff).catch(() => undefined);
+    expect(await prisma.pushDevice.count({ where: { userId: staff.id } })).toBe(1);
     await gone.agent.post(`/expenses/${id}/approve`).send({}).expect(200);
     expect(push.sent).toEqual([]);
   });
@@ -151,6 +182,14 @@ describe('Notifications on devices', () => {
       { endpoint: 'https://evilpush.apple.com.test/x' },
       { endpoint: 'https://fcm.googleapis.com:8443/x' },
       { endpoint: 'https://user@fcm.googleapis.com/x' },
+      // The library that sends reads these hosts differently from URL.
+      { endpoint: "https://169.254.169.254'.push.apple.com/x" },
+      { endpoint: 'https://localhost;.push.apple.com/x' },
+      { endpoint: 'https://intranet.corp{.notify.windows.com/x' },
+      { endpoint: 'https://intranet.corp`.notify.windows.com/x' },
+      { endpoint: 'https://localhost".push.apple.com/x' },
+      { endpoint: 'https:\\\\localhost\\.push.apple.com/x' },
+      { endpoint: 'https://FCM.googleapis.com/x' },
       { endpoint: ['https://fcm.googleapis.com/x'] },
       { endpoint: null },
       { keys: { ...good.keys, auth: 'c2hvcnQ' } },
@@ -180,7 +219,7 @@ describe('Notifications on devices', () => {
     });
     try {
       const all = await asTenant(tenantId, () => real.devicesOf(tenantId, userId));
-      real.send(all, { title: 'Secret lunch', body: 'x', url: '/' });
+      for (const d of all) real.send(d, { title: 'Secret lunch', body: 'x', url: '/' });
       for (let i = 0; i < 100 && (await devices(lead)).length === 3; i++) await new Promise((r) => setTimeout(r, 20));
     } finally {
       spy.mockRestore();
@@ -194,7 +233,9 @@ describe('Notifications on devices', () => {
   it('is off without keys, and refuses half a pair', () => {
     const env = { ...process.env, VAPID_PUBLIC_KEY: '', VAPID_PRIVATE_KEY: '' };
     expect(loadEnv(env).push).toBeUndefined();
-    expect(() => loadEnv({ ...process.env, VAPID_PRIVATE_KEY: '' })).toThrow(/must be a pair/);
+    for (const key of ['', webpush.generateVAPIDKeys().privateKey, `${process.env.VAPID_PRIVATE_KEY}=`]) {
+      expect(() => loadEnv({ ...process.env, VAPID_PRIVATE_KEY: key })).toThrow(/must be a pair/);
+    }
     expect(() => loadEnv({ ...process.env, VAPID_SUBJECT: 'me' })).toThrow(/VAPID_SUBJECT/);
   });
 });

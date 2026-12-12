@@ -54,11 +54,12 @@ async function approve(message) {
       credentials: 'omit',
     });
   } catch {
-    // Nothing reached the server, so the button stays.
-    return show({ ...message, title: 'Not approved: no connection. Try again' });
+    // It may have arrived all the same. Trying again is safe: one claim is never approved twice.
+    return show({ ...message, title: 'No answer from the server. Try again' });
   }
   if (response.ok) return show({ ...result, title: 'Approved' });
-  if (response.status >= 500) return show({ ...message, title: 'Not approved: something went wrong. Try again' });
+  if (response.status >= 500) return show({ ...message, title: 'Something went wrong. Try again' });
   const reason = await response.json().then((r) => r.message, () => null);
-  return show({ ...result, title: 'Not approved', body: `${typeof reason === 'string' ? reason : 'Open the claim to decide it.'}\n${message.body}` });
+  // Also when it was approved before, from another device for example.
+  return show({ ...result, title: 'Nothing was changed', body: `${typeof reason === 'string' ? reason : 'Open the claim to decide it.'}\n${message.body}` });
 }

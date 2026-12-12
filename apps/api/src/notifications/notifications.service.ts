@@ -487,18 +487,18 @@ export class NotificationsService {
 
   /** The same notice on the devices where this person turned notifications on. */
   private async toDevices(user: { id: string; roles: Role[] }, n: Notice) {
-    const devices = await this.push.devicesOf(n.tenantId, user.id);
-    if (devices.length === 0) return;
-    // A notification has no room to explain an overrun, so a claim over any budget is opened first.
-    const approve = n.approve && n.approve.over.length === 0 ? await this.approvalToken(user, n.approve, true) : undefined;
-    this.push.send(devices, {
-      title: n.title,
-      // Push services refuse messages over 4 KB.
-      body: n.body.length > 500 ? `${n.body.slice(0, 499)}…` : n.body,
-      url: n.link,
-      tag: n.link.startsWith('/expenses/') ? n.link : undefined,
-      approve,
-    });
+    for (const device of await this.push.devicesOf(n.tenantId, user.id)) {
+      // A notification has no room to explain an overrun, so a claim over any budget is opened first.
+      const approve = n.approve && n.approve.over.length === 0 ? await this.approvalToken(user, n.approve, device.id) : undefined;
+      this.push.send(device, {
+        title: n.title,
+        // Push services refuse messages over 4 KB.
+        body: n.body.length > 500 ? `${n.body.slice(0, 499)}…` : n.body,
+        url: n.link,
+        tag: n.link.startsWith('/expenses/') ? n.link : undefined,
+        approve,
+      });
+    }
   }
 
   /** Looked up once per claim, however many people are told. Undefined leaves the Approve link out. */
@@ -524,7 +524,7 @@ export class NotificationsService {
    * A token that lets this person approve this step of the claim, as submitted now, without
    * signing in. Without one the email or notification still goes out and leads to the app.
    */
-  private async approvalToken(user: { id: string; roles: Role[] }, { claim, over, lastStep }: Approvable, viaPush = false): Promise<string | undefined> {
+  private async approvalToken(user: { id: string; roles: Role[] }, { claim, over, lastStep }: Approvable, pushDeviceId?: string): Promise<string | undefined> {
     if (mustOpenToApprove(over, user.roles, lastStep)) return undefined;
     try {
       const { token, hash } = newToken();
@@ -536,7 +536,7 @@ export class NotificationsService {
           position: claim.position,
           submittedAt: claim.submittedAt,
           tokenHash: hash,
-          viaPush,
+          pushDeviceId,
           expiresAt: new Date(Date.now() + APPROVAL_LINK_DAYS * 86_400_000),
         },
       });

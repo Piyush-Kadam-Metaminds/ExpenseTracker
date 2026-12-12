@@ -39,7 +39,7 @@ export function EmailApprovalsCard({ canEdit }: { canEdit: boolean }) {
     <Card className="p-6">
       <h2 className="text-base font-semibold text-slate-900">Approving without signing in</h2>
       <p className="mt-1 text-sm text-slate-600">
-        Approval emails, and notifications on devices, can approve that one claim without signing in. It works for 3 days. Anyone who has the email or the unlocked device can use it, so turn this off if your approvers share mailboxes or forward mail.
+        Approval emails, and notifications on devices, can approve that one claim without signing in. It works for 3 days. Anyone who has the email or the device can use it, and some phones allow it while locked, so turn this off if your approvers share mailboxes or forward mail.
       </p>
       <div className="mt-4 space-y-4">
         <ErrorBanner message={error} />

@@ -1,5 +1,5 @@
 -- AlterTable
-ALTER TABLE "ApprovalLink" ADD COLUMN     "viaPush" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "ApprovalLink" ADD COLUMN     "pushDeviceId" UUID;
 
 -- CreateTable
 CREATE TABLE "PushDevice" (
@@ -20,6 +20,12 @@ CREATE UNIQUE INDEX "PushDevice_endpoint_key" ON "PushDevice"("endpoint");
 
 -- CreateIndex
 CREATE INDEX "PushDevice_tenantId_userId_idx" ON "PushDevice"("tenantId", "userId");
+
+-- CreateIndex
+CREATE INDEX "ApprovalLink_pushDeviceId_idx" ON "ApprovalLink"("pushDeviceId");
+
+-- AddForeignKey
+ALTER TABLE "ApprovalLink" ADD CONSTRAINT "ApprovalLink_pushDeviceId_fkey" FOREIGN KEY ("pushDeviceId") REFERENCES "PushDevice"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "PushDevice" ADD CONSTRAINT "PushDevice_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id") ON DELETE CASCADE ON UPDATE CASCADE;

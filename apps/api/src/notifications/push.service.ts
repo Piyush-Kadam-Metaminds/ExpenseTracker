@@ -24,6 +24,8 @@ export interface PushMessage {
 const MAX_DEVICES = 10;
 const AT_ONCE = 10;
 const TIMEOUT_MS = 10_000;
+/** When push services cannot be reached, later messages are dropped rather than kept in memory. */
+const MAX_WAITING = 5_000;
 
 /**
  * Sends notifications to the browsers people turned them on in. Like mail, it never fails or
@@ -84,15 +86,19 @@ export class PushService {
   }
 
   /** Returns at once; delivery happens in the background. */
-  send(devices: PushDevice[], message: PushMessage): void {
+  send(device: PushDevice, message: PushMessage): void {
     const { push } = this.env;
     if (!push) return;
     if (push.transport === 'memory') {
-      this.sent.push(...devices.map((d) => ({ endpoint: d.endpoint, message })));
+      this.sent.push({ endpoint: device.endpoint, message });
       return;
     }
     const payload = JSON.stringify(message);
-    for (const device of devices) this.queue.push(() => this.deliver(device, payload, message.approve !== undefined));
+    if (this.queue.length >= MAX_WAITING) {
+      this.logger.warn(`Push to device ${device.id} dropped: ${MAX_WAITING} are already waiting`);
+      return;
+    }
+    this.queue.push(() => this.deliver(device, payload, message.approve !== undefined));
     this.drain();
   }
 

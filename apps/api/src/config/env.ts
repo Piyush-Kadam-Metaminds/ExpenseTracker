@@ -1,3 +1,4 @@
+import { createECDH } from 'node:crypto';
 /** Reads and validates the API's environment once at startup, so a bad config fails fast. */
 export interface AppEnv {
   databaseUrl: string;
@@ -60,11 +61,22 @@ function encryptionKey(value: string): Buffer {
   return key;
 }
 
+function isKeyPair(publicKey = '', privateKey = ''): boolean {
+  // Without = at the end, which web-push refuses.
+  if (!/^[\w-]{87}$/.test(publicKey) || !/^[\w-]{43}$/.test(privateKey)) return false;
+  const ecdh = createECDH('prime256v1');
+  try {
+    ecdh.setPrivateKey(privateKey, 'base64url');
+  } catch {
+    return false;
+  }
+  return ecdh.getPublicKey('base64url') === publicKey;
+}
+
 function pushEnv(source: NodeJS.ProcessEnv): PushEnv | undefined {
   const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: subject } = source;
   if (!publicKey && !privateKey) return undefined;
-  const size = (key?: string) => Buffer.from(key ?? '', 'base64url').length;
-  if (size(publicKey) !== 65 || size(privateKey) !== 32) {
+  if (!isKeyPair(publicKey, privateKey)) {
     throw new Error('VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY must be a pair. Generate one with: npx web-push generate-vapid-keys');
   }
   if (!subject || !/^(https:\/\/|mailto:)\S+$/.test(subject)) throw new Error('VAPID_SUBJECT must be an https:// or mailto: address');

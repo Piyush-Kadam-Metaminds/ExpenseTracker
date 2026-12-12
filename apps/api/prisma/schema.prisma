@@ -568,8 +568,9 @@ model ApprovalLink {
   // What the person was asked to approve. The link is dead once the claim has moved past it.
   position    Int
   submittedAt DateTime
-  // Sent in a push notification rather than an email; only the history's wording differs.
-  viaPush     Boolean  @default(false)
+  // The device whose notification carries the token; null for an email. Removing the device ends the link.
+  pushDeviceId String?     @db.Uuid
+  pushDevice   PushDevice? @relation(fields: [pushDeviceId], references: [id], onDelete: Cascade)
   // SHA-256 of the token.
   tokenHash   String   @unique
   createdAt   DateTime @default(now())
@@ -577,6 +578,7 @@ model ApprovalLink {
 
   @@index([tenantId, userId, expiresAt])
   @@index([expenseId])
+  @@index([pushDeviceId])
 }
 
 // A browser in which someone turned notifications on.
@@ -593,6 +595,8 @@ model PushDevice {
   // Such as "Chrome on Android".
   label     String
   createdAt DateTime @default(now())
+
+  approvalLinks ApprovalLink[]
 
   @@index([tenantId, userId])
 }

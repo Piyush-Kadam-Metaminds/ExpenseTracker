@@ -4,6 +4,9 @@ const HOSTS = [/^fcm\.googleapis\.com$/, /^jmt17\.google\.com$/, /\.push\.servic
 /**
  * The API sends requests to this address, and it comes from the browser, so only the known push
  * services are allowed. Anything else could point the API at machines inside its own network.
+ *
+ * web-push reads the address with Node's older url.parse(), which ends the host at characters such
+ * as ' and ; where URL does not. So only an address both read the same way passes.
  */
 export function isPushEndpoint(value: unknown): boolean {
   if (typeof value !== 'string' || value.length > 1000) return false;
@@ -13,7 +16,8 @@ export function isPushEndpoint(value: unknown): boolean {
   } catch {
     return false;
   }
-  return url.protocol === 'https:' && url.port === '' && url.username === '' && url.password === '' && HOSTS.some((h) => h.test(url.hostname));
+  const plain = url.href === value && /^[a-z0-9.-]+$/.test(url.hostname);
+  return plain && url.protocol === 'https:' && url.port === '' && url.username === '' && url.password === '' && HOSTS.some((h) => h.test(url.hostname));
 }
 
 const bytes = (value: unknown) => (typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}=*$/.test(value) ? Buffer.from(value, 'base64url') : undefined);

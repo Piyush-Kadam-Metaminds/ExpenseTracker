@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '@/lib/api';
 import { day } from '@/lib/format';
-import { pushSupported, thisEndpoint, turnOffHere, turnOn, type PushDevice, type PushSettings } from '@/lib/push';
+import { pushSupported, thisEndpoint, turnOff, turnOn, type PushDevice, type PushSettings } from '@/lib/push';
 import { Button, Card, ErrorBanner, Notice, Spinner } from './ui';
 
 /** Notifications on this person's phones and computers. Shows nothing where the installation has no push keys. */
@@ -13,6 +13,11 @@ export function PushDevicesCard() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const status = useRef<HTMLDivElement>(null);
+  // The button that was pressed is gone by then.
+  useEffect(() => {
+    if (done) status.current?.focus();
+  }, [done]);
 
   const load = useCallback(async () => {
     const [s, endpoint] = await Promise.all([api<PushSettings>('/push'), thisEndpoint()]);
@@ -50,7 +55,7 @@ export function PushDevicesCard() {
       </p>
       <div className="mt-4 space-y-4">
         <ErrorBanner message={error} />
-        <div role="status">{done && <Notice>{done}</Notice>}</div>
+        <div role="status" ref={status} tabIndex={-1} className="focus:outline-none">{done && <Notice>{done}</Notice>}</div>
         {!settings ? (
           error ? null : <Spinner />
         ) : (
@@ -68,7 +73,7 @@ export function PushDevicesCard() {
                       type="button"
                       variant="ghost"
                       aria-label={`Turn off on ${d.label}${isHere(d) ? ', this device' : ''}`}
-                      onClick={() => void run(() => (isHere(d) ? turnOffHere() : api(`/push/devices/${d.id}`, { method: 'DELETE' })), `Turned off on ${d.label}.`)}
+                      onClick={() => void run(() => turnOff(d), `Turned off on ${d.label}.`)}
                     >
                       Turn off
                     </Button>

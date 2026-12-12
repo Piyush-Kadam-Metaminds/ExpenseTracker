@@ -362,12 +362,12 @@ export class ExpensesService {
   }
 
   /** Approves with the link in an email or a notification: only the step and submission it was about. */
-  approveByLink(actor: AuthUser, id: string, link: { id: string; submittedAt: Date; position: number; viaPush: boolean }): Promise<void> {
+  approveByLink(actor: AuthUser, id: string, link: { id: string; submittedAt: Date; position: number; pushDeviceId: string | null }): Promise<void> {
     return this.decide(actor, id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, undefined, {
       submittedAt: link.submittedAt,
       position: link.position,
       linkId: link.id,
-      via: link.viaPush ? 'a notification' : 'an email link',
+      via: link.pushDeviceId ? 'a notification' : 'an email link',
     });
   }
 
@@ -455,7 +455,7 @@ export class ExpensesService {
     to: ExpenseStatus,
     action: ExpenseAction,
     comment?: string,
-    seen?: { submittedAt: Date; position?: number; linkId?: string; via?: string },
+    seen?: { submittedAt: Date; position?: number; linkId?: string; via?: 'a notification' | 'an email link' },
   ): Promise<void> {
     const expense = await this.prisma.expense.findFirst({ where: { id, tenantId: actor.tenantId } });
     const covered = await delegatorsCoveredBy(this.prisma, actor);
@@ -501,7 +501,10 @@ export class ExpensesService {
       const onBehalfOf = ownStep ? undefined : await this.assertCanCover(tx, actor, expense, steps, to);
       let next = to === ExpenseStatus.APPROVED ? steps.find((step) => step.position > at && step.status === ApprovalStepStatus.WAITING) : undefined;
       const inFinance = me.roles.includes(Role.FINANCE);
-      const over = to === ExpenseStatus.APPROVED && (!next || inFinance) ? await budgetsOver(tx, expense) : [];
+      const fromNotification = seen?.via === 'a notification';
+      const over = to === ExpenseStatus.APPROVED && (!next || inFinance || fromNotification) ? await budgetsOver(tx, expense) : [];
+      // It had room when the notification was sent, and a notification cannot say that it no longer does.
+      if (fromNotification && over.length > 0) throw new ConflictException('This claim now goes over a budget. Open it to review it.');
       const extra = needsFinance(over);
       // Finance approving a claim that is over budget is the extra approval such a budget asks for.
       const signedOff = inFinance ? extra.map((b) => b.id) : [];

@@ -1,10 +1,13 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, NotContains } from 'class-validator';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** Stands for claims without a department, project or client. */
 export const NONE = 'none';
-const ID_OR_NONE = /^(none|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const HEX = '[0-9a-fA-F]';
+const ID_OR_NONE = new RegExp(`^(none|${HEX}{8}-${HEX}{4}-${HEX}{4}-${HEX}{4}-${HEX}{12})$`);
+/** Postgres text cannot hold this character. */
+const NUL = '\0';
 
 /** The slice every figure, chart and list is cut from. Each filter takes a `key` from the breakdowns. */
 export class SliceQuery {
@@ -28,11 +31,11 @@ export class SliceQuery {
   userId?: string;
 
   /** Matched without regard to letter case or spaces around it. */
-  @IsOptional() @IsString() @MaxLength(400)
+  @IsOptional() @IsString() @MaxLength(400) @NotContains(NUL)
   merchant?: string;
 
   /** Billable claims of one client: "none", or "=" and the client's name, so a client may be called "none". */
-  @IsOptional() @Matches(/^(none|=.{1,400})$/s, { message: 'client must be "none" or "=" followed by a name' })
+  @IsOptional() @NotContains(NUL) @Matches(/^(none|=.{1,400})$/s, { message: 'client must be "none" or "=" followed by a name' })
   client?: string;
 }
 

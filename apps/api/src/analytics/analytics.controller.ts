@@ -1,11 +1,13 @@
-import { Controller, Get, Header, Query } from '@nestjs/common';
+import { Controller, Get, Header, Query, UseInterceptors } from '@nestjs/common';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators';
 import { ClaimsQuery, RegisterQuery, SliceQuery } from './analytics.dto';
 import { AnalyticsService } from './analytics.service';
+import { TurnsInterceptor } from './turns';
 
 /** Open to everyone signed in, but each person's figures cover only the claims in their scope (see scopeOf). */
 @Controller('analytics')
+@UseInterceptors(TurnsInterceptor)
 export class AnalyticsController {
   constructor(private readonly analytics: AnalyticsService) {}
 

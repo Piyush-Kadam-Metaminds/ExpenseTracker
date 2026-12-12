@@ -1,5 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { ExpenseStatus, Prisma, PrismaClient } from '@prisma/client';
+import { Turns } from '../src/analytics/turns';
+import { usageOf, usageOfMany } from '../src/budgets/budget-usage';
 import { categoryId, createApp, invite, registerCompany, Session } from './helpers';
 
 interface Line { key: string; name: string; total: string; count: number }
@@ -244,6 +246,38 @@ describe('Analytics', () => {
     expect(await ids(dev)).toEqual([]);
   });
 
+  it('ranks every budget, with the same figures the Budgets page shows', async () => {
+    const depts = [eng, opsDept, null];
+    const claimData = (i: number) => ({
+      departmentId: depts[i % 3],
+      projectId: [acme, inside, null, null][i % 4],
+      categoryId: i % 5 === 0 ? cloud : food,
+      status: (['APPROVED', 'PAID', 'SUBMITTED', 'SCHEDULED', 'REJECTED', 'DRAFT'] as const)[i % 6],
+      expenseDate: new Date(Date.UTC(2026, 3 + (i % 9), 1 + (i % 28))),
+    });
+    for (let i = 0; i < 60; i++) await claim(dev, 10 + i, claimData(i));
+    const budgets: Prisma.BudgetCreateManyInput[] = [];
+    for (let m = 3; m < 12; m++) {
+      for (const departmentId of depts) for (const projectId of [acme, null]) for (const category of [cloud, null]) {
+        budgets.push({ tenantId, departmentId, projectId, categoryId: category, period: 'MONTH', startDate: new Date(Date.UTC(2026, m, 1)), endDate: new Date(Date.UTC(2026, m + 1, 0)), allocated: 100_000 });
+      }
+    }
+    budgets.push({ tenantId, period: 'YEAR', startDate: new Date('2026-04-01'), endDate: new Date('2027-03-31'), allocated: 100_000 });
+    await prisma.budget.createMany({ data: budgets });
+    const all = await prisma.budget.findMany({});
+    const ids = all.map((b) => b.id);
+    const [one, many] = await Promise.all([prisma.$transaction((tx) => usageOf(tx, tenantId, ids)), prisma.$transaction((tx) => usageOfMany(tx, tenantId, all))]);
+    const plain = (u: typeof one) => ids.map((id) => Object.values(u.get(id)!).map(String));
+    expect(plain(many)).toEqual(plain(one));
+    expect(plain(one).flat().filter((n) => n !== '0').length).toBeGreaterThan(30);
+
+    // The oldest of more than a hundred budgets is the fullest.
+    const april = all.find((b) => b.startDate.getUTCMonth() === 3 && b.period === 'MONTH' && b.departmentId === null && b.projectId === null && b.categoryId === null)!;
+    await prisma.budget.update({ where: { id: april.id }, data: { allocated: 1 } });
+    const res = (await fin.agent.get('/analytics/budgets?from=2026-04-01&to=2026-12-31').expect(200)).body as { items: { id: string }[]; total: number };
+    expect([res.items[0].id, res.items.length, res.total]).toEqual([april.id, 10, budgets.length]);
+  });
+
   describe('files', () => {
     it('list approved claims by expense date, safe to open in a spreadsheet', async () => {
       const { id } = await claim(dev, 1234.5, {
@@ -275,6 +309,10 @@ describe('Analytics', () => {
       await claim(dev, 1);
       const rows = await csv(fin, `${RANGE}&report=reimbursements`);
       expect(rows.slice(1).map((r) => r.split(',').at(-2))).toEqual(['2026-05-01T06:00:00Z', '2026-06-30T18:00:00Z']);
+      // The same zone written as an offset means the same days.
+      await prisma.tenant.update({ where: { id: tenantId }, data: { timezone: '+05:30' } });
+      expect(await csv(fin, `${RANGE}&report=reimbursements`)).toEqual(rows);
+      await prisma.tenant.update({ where: { id: tenantId }, data: { timezone: 'Asia/Kolkata' } });
     });
   });
 
@@ -285,9 +323,58 @@ describe('Analytics', () => {
   });
 
   it('refuses bad questions', async () => {
-    const bad = ['', 'from=2026-01-01', 'from=2026-02-30&to=2026-03-01', 'from=2026-03-02&to=2026-03-01', 'from=2000-01-01&to=2026-01-01', `${RANGE}&categoryId=x`, `${RANGE}&departmentId=x`, `${RANGE}&client=Acme`, `${RANGE}&merchant=a&merchant=b`, `${RANGE}&nope=1`];
+    const bad = ['', 'from=2026-01-01', 'from=2026-02-30&to=2026-03-01', 'from=2026-03-02&to=2026-03-01', 'from=2000-01-01&to=2026-01-01', `${RANGE}&categoryId=x`, `${RANGE}&departmentId=x`, `${RANGE}&client=Acme`, `${RANGE}&merchant=a&merchant=b`, `${RANGE}&nope=1`,
+      'from=9999-12-01&to=9999-12-31', 'from=0000-01-01&to=0000-02-01', 'from=0001-01-01&to=0001-02-01', 'from=1999-12-31&to=2000-01-02', `${RANGE}&departmentId=NONE`, `${RANGE}&projectId=None`, `${RANGE}&merchant=a%00`, `${RANGE}&client=%3Da%00`];
     for (const q of bad) for (const path of ['spend', 'budgets', 'claims', 'claims.csv']) await fin.agent.get(`/analytics/${path}?${q}`).expect(400);
     await fin.agent.get(`/analytics/claims?${RANGE}&limit=1000`).expect(400);
     await fin.agent.get(`/analytics/claims.csv?${RANGE}&report=x`).expect(400);
+  });
+
+  it('answers one person asking for a lot at once without failing anyone', async () => {
+    await claim(dev, 5);
+    const many = Array.from({ length: 10 }, () => fin.agent.get(`/analytics/spend?${RANGE}`).then((r) => r.status));
+    const others = await Promise.all([dev.agent.get('/auth/me'), dev.agent.get('/expenses'), spend(dev)]);
+    expect([others[0].status, others[1].status, others[2].count]).toEqual([200, 200, 1]);
+    expect(new Set(await Promise.all(many))).toEqual(new Set([200]));
+  });
+
+  describe('turns', () => {
+    const limits = { atOnce: 2, waitingEach: 3, waitingAll: 5, waitMs: 1000 };
+    const tick = () => new Promise((r) => setImmediate(r));
+
+    it('run a few at once and go to whoever has the fewest running', async () => {
+      const turns = new Turns(limits);
+      const order: string[] = [];
+      const ask = (who: string) => turns.take(who).then((done) => (order.push(who), done));
+      const a1 = await ask('a');
+      const a2 = await ask('a');
+      void ask('a');
+      void ask('a');
+      const b = ask('b');
+      await tick();
+      expect(order).toEqual(['a', 'a']);
+      a1();
+      a1(); // giving it back twice counts once
+      await tick();
+      expect(order).toEqual(['a', 'a', 'b']);
+      (await b)();
+      a2();
+      await tick();
+      expect(order).toEqual(['a', 'a', 'b', 'a', 'a']);
+    });
+
+    it('refuse too many waiting, time out, and drop those who left', async () => {
+      const turns = new Turns({ ...limits, atOnce: 1, waitMs: 60 });
+      const done = await turns.take('a');
+      const left = new AbortController();
+      const gone = expect(turns.take('a', left.signal)).rejects.toMatchObject({ status: 503 });
+      const late = [1, 2].map(() => expect(turns.take('a')).rejects.toMatchObject({ status: 503 }));
+      await expect(turns.take('a')).rejects.toMatchObject({ status: 429 });
+      left.abort();
+      await gone;
+      await Promise.all(late);
+      done();
+      (await turns.take('b'))();
+    });
   });
 });

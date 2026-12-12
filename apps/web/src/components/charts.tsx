@@ -77,6 +77,7 @@ export function SpendOverTime({ unit, points, currency, asTable, onPick }: { uni
                 onPointerEnter={() => setActive(i)}
                 onPointerLeave={() => setActive(null)}
                 onFocus={() => setActive(i)}
+                onKeyDown={(e) => e.key === 'Escape' && setActive(null)}
                 onBlur={() => setActive(null)}
                 onClick={() => onPick(p)}
               >
@@ -145,6 +146,7 @@ export function Ranked({ data, currency, asTable, onPick }: { data: SpendBreakdo
             onPointerEnter={() => setActive(l.key)}
             onPointerLeave={() => setActive(null)}
             onFocus={() => setActive(l.key)}
+            onKeyDown={(e) => e.key === 'Escape' && setActive(null)}
             onBlur={() => setActive(null)}
             onClick={() => onPick(l.key)}
           >

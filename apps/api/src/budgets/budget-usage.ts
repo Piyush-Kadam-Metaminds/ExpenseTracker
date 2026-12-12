@@ -1,4 +1,4 @@
-import { BudgetPeriod, ExpenseStatus, Prisma } from '@prisma/client';
+import { Budget, BudgetPeriod, ExpenseStatus, Prisma } from '@prisma/client';
 import { fromDateString, toDateString } from '../common/dates';
 
 type Tx = Prisma.TransactionClient;
@@ -60,10 +60,8 @@ export function budgetsFor(tx: Tx, claim: ClaimForBudget): Promise<BudgetRow[]> 
  * Needs an interactive transaction: raw queries only see the tenant inside one.
  */
 export async function usageOf(tx: Tx, tenantId: string, budgetIds: string[]): Promise<Map<string, Usage>> {
-  const zero = new Prisma.Decimal(0);
-  const usage = new Map<string, Usage>(budgetIds.map((id) => [id, { awaiting: zero, committed: zero, spent: zero }]));
-  if (budgetIds.length === 0) return usage;
-  const rows = await tx.$queryRaw<{ id: string; status: ExpenseStatus; total: Prisma.Decimal }[]>`
+  if (budgetIds.length === 0) return new Map();
+  const rows = await tx.$queryRaw<UsageRow[]>`
     SELECT b."id", e."status"::text AS "status", SUM(e."amount") AS "total"
     FROM "Budget" b
     JOIN "Expense" e
@@ -76,6 +74,55 @@ export async function usageOf(tx: Tx, tenantId: string, budgetIds: string[]): Pr
       AND b."id" = ANY(${budgetIds}::uuid[])
       AND e."status" IN ('SUBMITTED', 'APPROVED', 'SCHEDULED', 'PAID')
     GROUP BY b."id", e."status"`;
+  return addUp(budgetIds, rows);
+}
+
+/**
+ * The same figures for any number of budgets from one pass over the claims. Budgets run over
+ * whole months, so the claims are first added up per month for each kind of budget there is
+ * (by department, by project and category, …), and the budgets are then read off those sums.
+ */
+export async function usageOfMany(tx: Tx, tenantId: string, budgets: Budget[]): Promise<Map<string, Usage>> {
+  if (budgets.length === 0) return new Map();
+  const month = Prisma.sql`date_trunc('month', e."expenseDate"::timestamp)`;
+  const shape = (b: Budget) => [b.departmentId && 'departmentId', b.projectId && 'projectId', b.categoryId && 'categoryId'].filter(Boolean).map((c) => `, e."${c}"`).join('');
+  const sets = [...new Set(budgets.map(shape))].map((columns) => Prisma.sql`(${month}, e."status"${Prisma.raw(columns)})`);
+  const first = new Date(Math.min(...budgets.map((b) => b.startDate.getTime())));
+  const last = new Date(Math.max(...budgets.map((b) => b.endDate.getTime())));
+  // A column a set leaves out reads as '*', so a budget for any department never meets a sum for claims without one.
+  const key = (column: 'departmentId' | 'projectId' | 'categoryId') =>
+    Prisma.raw(!budgets.some((b) => b[column]) ? `'*'` : `CASE WHEN GROUPING(e."${column}") = 1 THEN '*' ELSE coalesce(e."${column}"::text, '') END`);
+  const rows = await tx.$queryRaw<UsageRow[]>`
+    WITH sums AS MATERIALIZED (
+      SELECT ${month}::date AS "month", e."status", ${key('departmentId')} AS "department", ${key('projectId')} AS "project", ${key('categoryId')} AS "category",
+             SUM(e."amount") AS "total"
+      FROM "Expense" e
+      WHERE e."tenantId" = ${tenantId}::uuid
+        AND e."expenseDate" BETWEEN ${first}::date AND ${last}::date
+        AND e."status" IN ('SUBMITTED', 'APPROVED', 'SCHEDULED', 'PAID')
+      GROUP BY GROUPING SETS (${Prisma.join(sets)})
+    )
+    SELECT b."id", s."status"::text AS "status", SUM(s."total") AS "total"
+    FROM "Budget" b
+    JOIN sums s
+      ON s."department" = coalesce(b."departmentId"::text, '*')
+     AND s."project" = coalesce(b."projectId"::text, '*')
+     AND s."category" = coalesce(b."categoryId"::text, '*')
+     AND s."month" BETWEEN b."startDate" AND b."endDate"
+    WHERE b."tenantId" = ${tenantId}::uuid AND b."id" = ANY(${budgets.map((b) => b.id)}::uuid[])
+    GROUP BY b."id", s."status"`;
+  return addUp(budgets.map((b) => b.id), rows);
+}
+
+interface UsageRow {
+  id: string;
+  status: ExpenseStatus;
+  total: Prisma.Decimal;
+}
+
+function addUp(budgetIds: string[], rows: UsageRow[]): Map<string, Usage> {
+  const zero = new Prisma.Decimal(0);
+  const usage = new Map<string, Usage>(budgetIds.map((id) => [id, { awaiting: zero, committed: zero, spent: zero }]));
   for (const row of rows) {
     const u = usage.get(row.id)!;
     if (row.status === ExpenseStatus.SUBMITTED) u.awaiting = u.awaiting.add(row.total);

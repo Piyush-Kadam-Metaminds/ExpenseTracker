@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { BudgetLegend, BudgetMeter } from '@/components/budget-meter';
 import { Ranked, SpendOverTime } from '@/components/charts';
 import { LoadMore } from '@/components/load-more';
@@ -41,7 +41,7 @@ function Analytics() {
   const params = useSearchParams();
   const [spend, setSpend] = useState<Spend | null>(null);
   const [loaded, setLoaded] = useState<string | null>(null);
-  const [budgets, setBudgets] = useState<{ items: Budget[]; total: number } | null>(null);
+  const [budgets, setBudgets] = useState<{ query: string; items: Budget[]; total: number } | null>(null);
   const [refs, setRefs] = useState<{ category: Category[]; department: Department[]; project: Project[] }>({ category: [], department: [], project: [] });
   const [error, setError] = useState<string | null>(null);
   const [asTable, setAsTable] = useState(false);
@@ -73,7 +73,13 @@ function Analytics() {
     [params, pathname, router],
   );
   const filtered = (d: SpendDimension) => params.get(FILTER[d]);
-  const pick = (d: SpendDimension) => (key: string) => go({ [FILTER[d]]: key });
+  // The chosen bar usually disappears, so the keyboard continues from the filters, where the choice now shows.
+  const filters = useRef<HTMLDivElement>(null);
+  const narrow = (changes: Record<string, string>) => {
+    go(changes);
+    filters.current?.focus({ preventScroll: true });
+  };
+  const pick = (d: SpendDimension) => (key: string) => narrow({ [FILTER[d]]: key });
 
   useEffect(() => {
     Promise.all([api<Category[]>('/categories'), api<Department[]>('/departments'), api<Project[]>('/projects')])
@@ -84,8 +90,11 @@ function Analytics() {
   useEffect(() => {
     if (!complete) return;
     let current = true;
+    // Questions nobody is waiting for any more give up their turn.
+    const left = new AbortController();
+    const { signal } = left;
     setError(null);
-    api<Spend>(`/analytics/spend?${query}`)
+    api<Spend>(`/analytics/spend?${query}`, { signal })
       .then((s) => {
         if (!current) return;
         setSpend(s);
@@ -93,12 +102,13 @@ function Analytics() {
       })
       .catch((e: unknown) => current && setError(errorMessage(e)));
     if (me.seesBudgets) {
-      api<{ items: Budget[]; total: number }>(`/analytics/budgets?${query}`)
-        .then((b) => current && setBudgets(b))
+      api<{ items: Budget[]; total: number }>(`/analytics/budgets?${query}`, { signal })
+        .then((b) => current && setBudgets({ query, ...b }))
         .catch((e: unknown) => current && setError(errorMessage(e)));
     }
     return () => {
       current = false;
+      left.abort();
     };
   }, [query, complete, me.seesBudgets]);
 
@@ -124,10 +134,10 @@ function Analytics() {
       <PageHeader
         title="Analytics"
         description={`${who ?? 'Approved spend'}, by expense date. Choose any bar to see only its claims.`}
-        action={complete && <Downloads query={query} />}
+        action={complete && <Downloads key={query} query={query} />}
       />
 
-      <div className="mb-6 flex flex-wrap items-center gap-2">
+      <div ref={filters} tabIndex={-1} role="group" aria-label="Period and filters" className="mb-6 flex flex-wrap items-center gap-2 outline-none">
         <Select
           aria-label="Period"
           className="!w-auto"
@@ -140,10 +150,7 @@ function Analytics() {
           {Object.entries(PERIOD_LABEL).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
         </Select>
         {period === 'custom' && (
-          <>
-            <Input type="date" aria-label="From" className="!w-auto" value={range.from} max={range.to || undefined} onChange={(e) => go({ from: e.target.value })} />
-            <Input type="date" aria-label="To" className="!w-auto" value={range.to} min={range.from || undefined} onChange={(e) => go({ to: e.target.value })} />
-          </>
+          <Dates key={`${range.from} ${range.to}`} range={range} onChange={(r) => go({ from: r.from, to: r.to })} />
         )}
         {(['category', 'department', 'project'] as const).map((d) => {
           const all = { category: 'All categories', department: 'All departments', project: 'All projects' }[d];
@@ -184,6 +191,9 @@ function Analytics() {
 
       <div className="space-y-6">
         <ErrorBanner message={error} />
+        <p role="status" className="sr-only">
+          {spend && loaded === query && `${money(spend.total, spend.currency)} in ${spend.count.toLocaleString('en-IN')} claims`}
+        </p>
         {!complete && <EmptyState title="Choose both dates" />}
         {complete && !spend && !error && <Spinner />}
         {complete && spend && (
@@ -195,7 +205,7 @@ function Analytics() {
             ) : (
               <>
                 <Section title={spend.overTime.unit === 'day' ? 'Spend per day' : 'Spend per month'}>
-                  <SpendOverTime {...spend.overTime} currency={spend.currency} asTable={asTable} onPick={(p) => go({ period: 'custom', from: p.from, to: p.to })} />
+                  <SpendOverTime {...spend.overTime} currency={spend.currency} asTable={asTable} onPick={(p) => narrow({ period: 'custom', from: p.from, to: p.to })} />
                 </Section>
                 <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-2">
                   {dimensions.map((d) => (
@@ -209,8 +219,8 @@ function Analytics() {
                     <h2 id="it-spend" className="mb-3 text-base font-semibold text-slate-900">IT spend</h2>
                     <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-3">
                       {spend.it.map((c) => (
-                        <Section key={c.id} title={IT_TITLE[c.code] ?? c.name} note={money(c.vendors.total, spend.currency)}>
-                          <Ranked data={c.vendors} currency={spend.currency} asTable={asTable} onPick={(key) => go({ categoryId: c.id, merchant: key })} />
+                        <Section key={c.id} nested title={IT_TITLE[c.code] ?? c.name} note={money(c.vendors.total, spend.currency)}>
+                          <Ranked data={c.vendors} currency={spend.currency} asTable={asTable} onPick={(key) => narrow({ categoryId: c.id, merchant: key })} />
                         </Section>
                       ))}
                     </div>
@@ -218,7 +228,11 @@ function Analytics() {
                 )}
               </>
             )}
-            {budgets && budgets.items.length > 0 && <Budgets items={budgets.items} total={budgets.total} currency={spend.currency} />}
+            {budgets && budgets.items.length > 0 && (
+              <div aria-busy={budgets.query !== query} className={budgets.query !== query && loaded === query ? 'opacity-50' : ''}>
+                <Budgets items={budgets.items} total={budgets.total} currency={spend.currency} />
+              </div>
+            )}
           </div>
         )}
         {complete && <Claims query={query} showEmployee={spend?.scope !== 'own'} />}
@@ -227,11 +241,33 @@ function Analytics() {
   );
 }
 
-function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+/** Changes nothing until Show is pressed: typing a year passes through years like 0002. */
+function Dates({ range, onChange }: { range: Range; onChange: (range: Range) => void }) {
+  const [error, setError] = useState<string | null>(null);
+  function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const [from, to] = [String(form.get('from')), String(form.get('to'))];
+    if (from > to) return setError('The first date must be on or before the second.');
+    setError(null);
+    onChange({ from, to });
+  }
+  return (
+    <form method="post" onSubmit={onSubmit} className="flex flex-wrap items-center gap-2">
+      <Input type="date" name="from" aria-label="From" className="!w-auto" defaultValue={range.from} min="2000-01-01" max="2099-12-31" required />
+      <Input type="date" name="to" aria-label="To" className="!w-auto" defaultValue={range.to} min="2000-01-01" max="2099-12-31" required />
+      <Button type="submit" variant="secondary">Show</Button>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    </form>
+  );
+}
+
+function Section({ title, note, nested, children }: { title: string; note?: string; nested?: boolean; children: ReactNode }) {
+  const Heading = nested ? 'h3' : 'h2';
   return (
     <Card className="p-5">
       <div className="mb-4 flex items-baseline justify-between gap-4">
-        <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+        <Heading className="text-sm font-semibold text-slate-900">{title}</Heading>
         {note && <span className="text-sm text-slate-600">{note}</span>}
       </div>
       {children}
@@ -278,10 +314,10 @@ function Budgets({ items, total, currency }: { items: Budget[]; total: number; c
   return (
     <Card className="p-5">
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-        <h3 className="text-sm font-semibold text-slate-900">Budget and actual</h3>
-        <Link href="/budgets" className="text-sm text-brand-700 hover:underline">{total > items.length ? `All ${total} budgets` : 'Budgets'}</Link>
+        <h2 className="text-sm font-semibold text-slate-900">Budget and actual</h2>
+        <Link href="/budgets" className="text-sm text-brand-700 hover:underline">All budgets</Link>
       </div>
-      <p className="mb-4 text-xs text-slate-500">Each budget for its own full period, fullest first. Employee, merchant and client filters do not apply here.</p>
+      <p className="mb-4 text-xs text-slate-500">{total > items.length ? `The ${items.length} fullest of ${total.toLocaleString('en-IN')} budgets` : 'Fullest first'}, each for its own full period. Employee, merchant and client filters do not apply here.</p>
       <ul className="space-y-4">
         {items.map((b) => {
           const used = Number(b.spent) + Number(b.committed);
@@ -310,17 +346,19 @@ function Claims({ query, showEmployee }: { query: string; showEmployee: boolean 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback((offset: number) => api<{ items: AnalyticsClaim[]; total: number }>(`/analytics/claims?${query}&limit=${PAGE}&offset=${offset}`), [query]);
+  const load = useCallback((offset: number, signal?: AbortSignal) => api<{ items: AnalyticsClaim[]; total: number }>(`/analytics/claims?${query}&limit=${PAGE}&offset=${offset}`, { signal }), [query]);
 
   useEffect(() => {
     let current = true;
+    const left = new AbortController();
     setError(null);
     setBusy(false);
-    load(0)
+    load(0, left.signal)
       .then((r) => current && setList({ query, ...r }))
       .catch((e: unknown) => current && setError(errorMessage(e)));
     return () => {
       current = false;
+      left.abort();
     };
   }, [load, query]);
 
@@ -348,7 +386,7 @@ function Claims({ query, showEmployee }: { query: string; showEmployee: boolean 
   const stale = list.query !== query;
   return (
     <Card className={`overflow-hidden transition-opacity ${stale ? 'opacity-50' : ''}`}>
-      <h3 className="px-4 pb-3 pt-5 text-sm font-semibold text-slate-900">{list.total.toLocaleString('en-IN')} {list.total === 1 ? 'claim' : 'claims'}</h3>
+      <h2 className="px-4 pb-3 pt-5 text-sm font-semibold text-slate-900">{list.total.toLocaleString('en-IN')} {list.total === 1 ? 'claim' : 'claims'}</h2>
       <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-slate-200 text-sm">
           <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">

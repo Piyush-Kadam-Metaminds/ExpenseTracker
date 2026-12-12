@@ -183,16 +183,21 @@ Bank details stay in the database, encrypted, for when you come forward again.
 
 ### Analytics with a lot of data
 
-Analytics needs no migration and reads only existing tables. Measured with one company holding a million claims over three years, 2,000 people and 5,000 merchants, on a laptop:
+Analytics needs no migration and reads only existing tables. Deploy the API before the web app, because the page needs a field an older API does not send. Measured with one company holding a million claims over three years, 2,000 people, 5,000 merchants and 326 budgets, on a laptop running on battery:
 
-| View | Time for the figures |
-| --- | --- |
-| This fiscal year (8 months), as admin | 1.3 s |
-| The last 12 months, as admin | 1.9 s |
-| The last 12 months, as a lead over all 2,000 people | 2.7 s |
-| All three years at once | 3.1 to 4.8 s |
+| View | Figures | Budgets | List of claims |
+| --- | --- | --- | --- |
+| This fiscal year (8 months), as admin | 2.1 to 2.3 s | 0.5 s | 0.5 s |
+| The last 12 months, as admin | 2.7 s | 0.5 to 0.6 s | 0.6 s |
+| The last 12 months, as a lead over all 2,000 people | 2.8 s | 0.4 s | 0.6 to 0.7 s |
+| All three years at once | 4.7 to 5.0 s | 0.4 to 0.5 s | 1.3 to 1.6 s |
 
-The BRD asks for under 3 seconds, so only the whole history at once misses it. Such a company would need a nightly summary table for that view. The queries turn off Postgres's shared plans (`plan_cache_mode`), because one plan for every reader took over seven minutes for a large team.
+On mains power the figures took 1.3 s, 1.9 s, 2.7 s and 3.1 s. A month's register of 13,700 reimbursements takes 0.5 s.
+
+- The BRD asks for dashboards under 3 seconds. The whole history at once misses it, and would need a nightly summary table.
+- The BRD also asks for API answers under 500 ms (95th percentile). At this size the figures miss that for everyone who sees the whole company or a large team. Smaller companies were not measured.
+- Each API instance answers two analytics questions at a time and the rest wait, up to 25 seconds, so they cannot take every database connection. Turns go to whoever has the fewest running. A ninth waiting question from one person is refused.
+- The queries turn off Postgres's shared plans (`plan_cache_mode`), because one plan for every reader took over seven minutes for a large team. Row-level security also hides some statistics from the planner, so the register turns nested loops off.
 
 ## Checks
 
@@ -289,7 +294,7 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | A cloud provider or software vendor is the merchant on the claim. Spelling is matched only for letter case and outer spaces | Claims have no provider field yet, so "AWS" and "Amazon Web Services" show apart |
 | 2026-12-12 | Budgets on the Analytics page always cover their own full period, not the chosen dates | Half a budget's spend against the whole budget would mislead |
 | 2026-12-12 | The registers are CSV, which Excel opens, with at most 50,000 claims each | Excel and PDF files need a new library; left for a later change |
-| 2026-12-12 | A question that takes over 20 seconds is stopped with a message | One person's question must not slow the app for the rest |
+| 2026-12-12 | A question that takes over 20 seconds is stopped with a message, and each API instance answers two at a time | One person's questions must not use up the database connections everyone needs |
 
 ## Known gaps, in planned order
 
@@ -301,3 +306,4 @@ These were settled by the working session and can be overruled.
 6. AI layer, starting with receipt extraction (AI-01).
 7. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
 8. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.
+9. When several people approve against one budget at the same instant, an approval can run out of retries and answer "Someone else changed this at the same moment. Please try again." It happened once in 14 runs of the test for it. Nothing is lost, but it should wait its turn instead.

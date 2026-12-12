@@ -11,7 +11,7 @@ export const PERIOD_LABEL = {
   custom: 'Other dates',
 } as const;
 export type Period = keyof typeof PERIOD_LABEL;
-export const isPeriod = (v: string | null): v is Period => v !== null && v in PERIOD_LABEL;
+export const isPeriod = (v: string | null): v is Period => v !== null && Object.hasOwn(PERIOD_LABEL, v);
 
 const iso = (year: number, month: number, date: number) => new Date(Date.UTC(year, month, date)).toISOString().slice(0, 10);
 
@@ -32,6 +32,7 @@ export function rangeOf(period: Exclude<Period, 'custom'>, timezone: string, fis
     case 'last-fiscal-year':
       return { from: iso(fiscalYear - 1, start, 1), to: iso(fiscalYear, start, 0) };
     case '12-months':
-      return { from: iso(y - 1, month, d + 1), to: today };
+      // The day after this date last year. On 29 February that is 1 March.
+      return { from: iso(y - 1, month, Math.min(d, new Date(Date.UTC(y - 1, month + 1, 0)).getUTCDate()) + 1), to: today };
   }
 }

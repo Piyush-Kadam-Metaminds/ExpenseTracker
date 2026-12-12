@@ -6,7 +6,7 @@ import { fromDateString, toDateString } from '../common/dates';
 import { PrismaService } from '../prisma/prisma.service';
 import { ClaimsQuery, NONE, RegisterQuery, SliceQuery } from './analytics.dto';
 import { toCsv } from './csv';
-import { assertRange, awaitingIn, CLIENT_KEY, daysIn, MERCHANT_KEY, Range, rangeBefore, reimbursedIn, scopeOf, spentIn, sqlDate, whereFor } from './slice';
+import { assertRange, awaitingIn, CLIENT_KEY, daysIn, MERCHANT_KEY, Range, rangeBefore, reimbursedIn, scopeOf, spentIn, sqlDate, whereFor, zoneForSql } from './slice';
 
 type Tx = Prisma.TransactionClient;
 
@@ -113,7 +113,7 @@ export class AnalyticsService {
   /** Budgets the reader may see that overlap the range, fullest first. Their figures cover each budget's whole period. */
   async budgetsFor(actor: AuthUser, q: SliceQuery) {
     assertRange(q);
-    return this.budgets.overlapping(actor, q);
+    return this.snapshot((tx) => this.budgets.overlapping(tx, actor, q));
   }
 
   /** The claims behind the figures, newest first. */
@@ -150,7 +150,11 @@ export class AnalyticsService {
       const scope = await scopeOf(tx, actor);
       const { timezone } = await tx.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { timezone: true } });
       const reimbursed = q.report === 'reimbursements';
-      const localDay = (column: string) => Prisma.sql`to_char(e.${Prisma.raw(`"${column}"`)} AT TIME ZONE 'UTC' AT TIME ZONE ${timezone}, 'YYYY-MM-DD')`;
+      const localDay = (column: string) => Prisma.sql`to_char(e.${Prisma.raw(`"${column}"`)} AT TIME ZONE 'UTC' AT TIME ZONE ${zoneForSql(timezone)}, 'YYYY-MM-DD')`;
+      // Under row-level security Postgres hides some statistics from the planner, which then expects one
+      // claim, gets thousands and reads the whole list of people again for each. Hashing each small
+      // table once is right for any number of claims.
+      await tx.$executeRaw`SELECT set_config('enable_nestloop', 'off', true)`;
       const rows = await tx.$queryRaw<Record<string, string | null>[]>`
         SELECT to_char(e."expenseDate", 'YYYY-MM-DD') AS "date", u."name" AS "employee", u."employeeCode" AS "employeeCode",
                d."name" AS "department", c."name" AS "category", p."code" AS "projectCode", p."name" AS "project",
@@ -207,7 +211,9 @@ export class AnalyticsService {
         { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: (MAX_SECONDS + 10) * 1000 },
       );
     } catch (e) {
-      const stopped = e instanceof Prisma.PrismaClientKnownRequestError && (e.code === 'P2028' || (e.code === 'P2010' && e.meta?.code === '57014'));
+      const known = e instanceof Prisma.PrismaClientKnownRequestError;
+      if (known && e.code === 'P2028' && /unable to start/i.test(e.message)) throw new ServiceUnavailableException('The app is busy right now. Try again in a moment.');
+      const stopped = known && (e.code === 'P2028' || (e.code === 'P2010' && e.meta?.code === '57014'));
       if (stopped) throw new ServiceUnavailableException('That took too long. Choose a shorter period or add a filter.');
       throw e;
     }

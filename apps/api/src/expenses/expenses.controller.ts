@@ -4,7 +4,7 @@ import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
 import { FILERS } from '../common/roles';
 import { ReceiptsService } from '../receipts/receipts.service';
-import { CommentDto, CreateExpenseDto, ListExpensesQuery, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
+import { BulkApproveDto, CommentDto, CreateExpenseDto, ListExpensesQuery, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
 import { ExpensesService } from './expenses.service';
 
 @Controller('expenses')
@@ -42,6 +42,12 @@ export class ExpensesController {
   async remove(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
     const keys = await this.expenses.remove(u, id);
     await this.receipts.removeFiles(keys);
+  }
+
+  @Post('bulk-approve')
+  @HttpCode(200)
+  bulkApprove(@CurrentUser() u: AuthUser, @Body() dto: BulkApproveDto) {
+    return this.expenses.bulkApprove(u, dto);
   }
 
   @Post(':id/submit')

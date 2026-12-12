@@ -15,6 +15,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default 500 in the company's base currency) | RCP-01, RCP-07 (local disk, not write-once yet) |
 | Approvals | Multi-level chains from admin rules matched on amount, category, department, project and grade; steps are reporting manager, project manager, department head, finance or a named person. Steps nobody fills, the filer, or a repeat approver are skipped with the reason shown. Without a matching rule the reporting manager approves. Approve, send back or reject (comment required for the last two); nobody approves their own claim. Admins manage rules on the Approval rules page (auditors see it read-only) and set department heads and project managers on Organization; each claim shows its approval path | APR-01, APR-02, APR-03, APR-09 |
 | Delegation | From the account page, an approver hands their approvals to a colleague between two dates; admins can do it for anyone. The delegate sees and decides claims waiting on that person by name, marked "for X", and the history says who they acted for. Cancelled or ended delegations give no access | APR-05 |
+| Bulk approval | Tick claims in the Approvals list and approve them together, with an optional shared comment. Each is checked, recorded and notified as if approved alone; the ones that could not be approved are listed with the reason | APR-04 (list only; no one-tap approval from email or push yet) |
 | Reminders and escalation | The approver is reminded halfway through the company's limit (48 hours by default, set on the Approval rules page). At the limit the claim moves to their manager, or further up, or to an admin, with the move in its history. Finance steps stay with finance and admins are told. With nobody to move it to, the approver and admins are chased once per limit | APR-06 |
 | Reimbursement | Finance schedules and marks claims paid with a reference; finance cannot pay their own claim | REI-01, REI-02 (per claim, no batches yet) |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
@@ -171,10 +172,12 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | A claim never moves until half a limit has passed since its reminder, so lowering the limit or restarting a stopped API can delay a move | Nobody loses a claim without being warned |
 | 2026-12-12 | Finance steps are never moved out of finance | Keeps the finance check independent; admins are told so they can act |
 | 2026-12-12 | One limit per company, not per rule step | Covers the Must; the BRD's data model allows per-step limits later |
+| 2026-12-12 | Only approving works in bulk; sending back and rejecting stay one at a time | Each needs a comment that fits that claim |
+| 2026-12-12 | Bulk approval skips a claim resubmitted since the list was loaded | The approver would otherwise approve an amount they never saw |
 
 ## Known gaps, in planned order
 
-1. Bulk approval (APR-04).
+1. One-tap approval from email and push notifications (rest of APR-04).
 2. Budgets (module 7), analytics (module 9), payment batches and bank files (REI-02, REI-03).
 3. Object storage with write-once retention for receipts.
 4. AI layer, starting with receipt extraction (AI-01).

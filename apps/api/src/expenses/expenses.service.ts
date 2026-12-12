@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, Prisma, Role } from '@prisma/client';
 import { buildChain } from '../approvals/approval-routing';
 import { activeFinanceIds, chainCanFinish, CoverageStep } from '../approvals/finance-coverage';
@@ -9,7 +9,7 @@ import { serializable } from '../common/serializable';
 import { cannotCover, delegatorsCoveredBy, hasOtherStep, inForceToday, StepParty } from '../delegations/active-delegations';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateExpenseDto, ExpenseView, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
+import { BulkApproveDto, CreateExpenseDto, ExpenseView, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
 
 /** Statuses in which the owner may still edit, attach receipts, delete or (re)submit. */
 const EDITABLE: ExpenseStatus[] = [ExpenseStatus.DRAFT, ExpenseStatus.SENT_BACK];
@@ -78,6 +78,8 @@ type Tx = Prisma.TransactionClient;
 
 @Injectable()
 export class ExpensesService {
+  private readonly logger = new Logger(ExpensesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
@@ -309,16 +311,38 @@ export class ExpensesService {
     return this.get(actor, id);
   }
 
-  approve(actor: AuthUser, id: string, comment?: string) {
-    return this.decide(actor, id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, comment);
+  async approve(actor: AuthUser, id: string, comment?: string) {
+    await this.decide(actor, id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, comment);
+    return this.get(actor, id);
   }
 
-  reject(actor: AuthUser, id: string, comment: string) {
-    return this.decide(actor, id, ExpenseStatus.REJECTED, ExpenseAction.REJECTED, comment);
+  /**
+   * Approves several claims, one after another, each with the same checks, history and
+   * notifications as approving it alone. One that cannot be approved does not stop the rest.
+   */
+  async bulkApprove(actor: AuthUser, dto: BulkApproveDto) {
+    const approved: string[] = [];
+    const failed: { id: string; reason: string }[] = [];
+    for (const item of dto.items) {
+      try {
+        await this.decide(actor, item.id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, dto.comment, new Date(item.submittedAt));
+        approved.push(item.id);
+      } catch (e) {
+        if (!(e instanceof HttpException)) this.logger.error(`Bulk approval of expense ${item.id} failed: ${String(e)}`);
+        failed.push({ id: item.id, reason: e instanceof HttpException ? e.message : 'Something went wrong. Please try again.' });
+      }
+    }
+    return { approved, failed };
   }
 
-  sendBack(actor: AuthUser, id: string, comment: string) {
-    return this.decide(actor, id, ExpenseStatus.SENT_BACK, ExpenseAction.SENT_BACK, comment);
+  async reject(actor: AuthUser, id: string, comment: string) {
+    await this.decide(actor, id, ExpenseStatus.REJECTED, ExpenseAction.REJECTED, comment);
+    return this.get(actor, id);
+  }
+
+  async sendBack(actor: AuthUser, id: string, comment: string) {
+    await this.decide(actor, id, ExpenseStatus.SENT_BACK, ExpenseAction.SENT_BACK, comment);
+    return this.get(actor, id);
   }
 
   async schedule(actor: AuthUser, id: string, comment?: string) {
@@ -383,9 +407,17 @@ export class ExpensesService {
   /**
    * Records the decision of the current approver, or of the person covering for them while they
    * are away. Approving moves the claim to the next step, or approves it when no step is left. Rejecting or sending back at any step ends the chain.
-   * The update is compare-and-set on the step and approver, so two decisions cannot both land.
+   * The update is compare-and-set on the step, approver and submission, so two decisions cannot
+   * both land. seenSubmittedAt refuses a claim resubmitted since the caller saw it.
    */
-  private async decide(actor: AuthUser, id: string, to: ExpenseStatus, action: ExpenseAction, comment?: string) {
+  private async decide(
+    actor: AuthUser,
+    id: string,
+    to: ExpenseStatus,
+    action: ExpenseAction,
+    comment?: string,
+    seenSubmittedAt?: Date,
+  ): Promise<void> {
     const expense = await this.prisma.expense.findFirst({ where: { id, tenantId: actor.tenantId } });
     const covered = await delegatorsCoveredBy(this.prisma, actor);
     if (!expense || !this.canView(actor, expense, covered)) throw new NotFoundException('Expense not found');
@@ -396,6 +428,9 @@ export class ExpensesService {
     const ownStep = this.isCurrentApprover(actor, expense);
     if ((!ownStep && !covered.some((d) => d.id === expense.approverId)) || expense.currentStep === null) {
       throw new ForbiddenException('This expense is not waiting for your approval');
+    }
+    if (seenSubmittedAt && expense.submittedAt?.getTime() !== seenSubmittedAt.getTime()) {
+      throw new ConflictException('This expense was changed and submitted again since you loaded the list. Open it to review it.');
     }
     const at = expense.currentStep;
 
@@ -419,6 +454,7 @@ export class ExpensesService {
           currentStep: at,
           approverId: expense.approverId,
           awaitingRole: expense.awaitingRole,
+          submittedAt: expense.submittedAt,
           userId: { not: actor.id },
         },
         data: next
@@ -451,7 +487,6 @@ export class ExpensesService {
       await this.log(tx, actor, id, action, ExpenseStatus.SUBMITTED, finalStatus, text);
     });
     await this.notifications.expenseChanged(actor, id, action, comment);
-    return this.get(actor, id);
   }
 
   /**

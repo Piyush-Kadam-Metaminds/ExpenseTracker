@@ -1,10 +1,15 @@
 import { ExpenseStatus, PaymentMode } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
+  IsISO8601,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -15,6 +20,7 @@ import {
   MaxLength,
   Min,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -86,6 +92,25 @@ export class CommentDto {
 }
 
 export class OptionalCommentDto {
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(1000)
+  comment?: string;
+}
+
+export class BulkApproveItemDto {
+  @IsUUID()
+  id: string;
+
+  /** As shown in the list. A claim resubmitted since then is not approved unseen. */
+  @IsISO8601({ strict: true })
+  submittedAt: string;
+}
+
+export class BulkApproveDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ArrayUnique((item: BulkApproveItemDto) => item?.id)
+  @ValidateNested({ each: true }) @Type(() => BulkApproveItemDto)
+  items: BulkApproveItemDto[];
+
+  /** Recorded on every claim approved. */
   @IsOptional() @Transform(trim) @IsString() @MaxLength(1000)
   comment?: string;
 }

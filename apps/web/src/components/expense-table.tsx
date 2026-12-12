@@ -9,17 +9,39 @@ export function ExpenseTable({
   items,
   showOwner = false,
   approverId,
+  selection,
 }: {
   items: ExpenseListItem[];
   showOwner?: boolean;
   /** On the Approvals list: the reader, so claims they are covering for someone else say so. */
   approverId?: string;
+  /** Adds a checkbox to each row. */
+  selection?: { ids: ReadonlySet<string>; disabled: boolean; onChange: (ids: Set<string>) => void };
 }) {
+  const allSelected = !!selection && items.every((e) => selection.ids.has(e.id));
+  const toggle = (id: string) => {
+    if (!selection) return;
+    const ids = new Set(selection.ids);
+    if (!ids.delete(id)) ids.add(id);
+    selection.onChange(ids);
+  };
   return (
     <div className="overflow-x-auto">
       <table className="min-w-full divide-y divide-slate-200 text-sm">
         <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
           <tr>
+            {selection && (
+              <th scope="col" className="w-10 py-3 pl-4">
+                <input
+                  type="checkbox"
+                  aria-label="Select all shown"
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600"
+                  checked={allSelected}
+                  disabled={selection.disabled}
+                  onChange={() => selection.onChange(new Set(allSelected ? [] : items.map((e) => e.id)))}
+                />
+              </th>
+            )}
             <th scope="col" className="px-4 py-3">Date</th>
             {showOwner && <th scope="col" className="px-4 py-3">Employee</th>}
             <th scope="col" className="px-4 py-3">Merchant</th>
@@ -31,6 +53,18 @@ export function ExpenseTable({
         <tbody className="divide-y divide-slate-100">
           {items.map((e) => (
             <tr key={e.id} className="hover:bg-slate-50">
+              {selection && (
+                <td className="w-10 py-3 pl-4">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${e.merchant}, ${money(e.amount, e.currency)}, ${e.user.name}`}
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600"
+                    checked={selection.ids.has(e.id)}
+                    disabled={selection.disabled}
+                    onChange={() => toggle(e.id)}
+                  />
+                </td>
+              )}
               <td className="whitespace-nowrap px-4 py-3 text-slate-600">{day(e.expenseDate)}</td>
               {showOwner && <td className="px-4 py-3 text-slate-900">{e.user.name}</td>}
               <td className="px-4 py-3">

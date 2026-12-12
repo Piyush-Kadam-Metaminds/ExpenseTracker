@@ -69,6 +69,11 @@ export class EscalationService implements OnModuleInit, OnModuleDestroy {
   private async runTenant(tenantId: string, hours: number, now: Date) {
     const overdueBefore = new Date(now.getTime() - hours * HOUR);
     const remindBefore = new Date(now.getTime() - (hours * HOUR) / 2);
+    // A claim submitted by an older API during a deploy has no start time; start it now.
+    await this.prisma.expenseApproval.updateMany({
+      where: { tenantId, status: ApprovalStepStatus.PENDING, pendingSince: null },
+      data: { pendingSince: now },
+    });
     const steps = await this.prisma.expenseApproval.findMany({
       where: {
         tenantId,

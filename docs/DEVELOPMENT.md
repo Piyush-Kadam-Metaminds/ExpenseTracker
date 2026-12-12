@@ -95,6 +95,17 @@ Run `prisma migrate deploy` and switch to the new API together. A claim submitte
 
 Run `prisma migrate deploy` before switching to the new API, because it reads the `Delegation` table on most approval pages. To go back to an older API, first run `DELETE FROM "Notification" WHERE "type" = 'DELEGATION_CHANGED';` as the owner (with `SET app.system = 'on';` if the owner is not a superuser): the older API fails to list notifications of a type it does not know.
 
+### Deploying and rolling back escalation
+
+Run `prisma migrate deploy` before switching to the new API. Claims already waiting start their clock at the migration, so nothing escalates at once. An older API cannot read the rows this adds. To go back, first stop the new API, then run as the owner (with `SET app.system = 'on';` if the owner is not a superuser):
+
+```sql
+DELETE FROM "Notification" WHERE "type" IN ('APPROVAL_REMINDER', 'APPROVAL_ESCALATED');
+-- Keeps the history line, recorded against the claim's approver.
+UPDATE "ExpenseEvent" v SET "action" = 'UPDATED', "actorId" = COALESCE(v."actorId", e."approverId", e."userId")
+FROM "Expense" e WHERE e."id" = v."expenseId" AND v."action" = 'ESCALATED';
+```
+
 ## Checks
 
 Run these before opening a pull request; CI runs the same.

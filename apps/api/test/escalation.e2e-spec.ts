@@ -122,6 +122,15 @@ describe('Approval reminders and escalation', () => {
     expect(await titles(admin)).toEqual(["Overdue: Dev's expense is waiting for your approval"]);
   });
 
+  it('starts the clock for a waiting claim that has no start time', async () => {
+    const id = await submitted(dev);
+    await prisma.expenseApproval.updateMany({ where: { expenseId: id }, data: { pendingSince: null } });
+    await job.runOnce(inHours(100));
+    expect((await claim(id)).approver?.id).toBe(lead.id);
+    await job.runOnce(inHours(149));
+    expect((await claim(id)).approver?.id).toBe(head.id);
+  });
+
   it('two checks at the same moment act once', async () => {
     const id = await submitted(dev);
     await Promise.all([job.runOnce(inHours(25)), job.runOnce(inHours(25))]);

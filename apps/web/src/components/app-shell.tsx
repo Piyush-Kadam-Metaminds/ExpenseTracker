@@ -12,6 +12,7 @@ const NAV: { href: string; label: string; roles?: Role[]; approversOnly?: boolea
   { href: '/expenses', label: 'My expenses' },
   { href: '/approvals', label: 'Approvals', approversOnly: true },
   { href: '/finance', label: 'Payouts', roles: ['FINANCE', 'ADMIN', 'AUDITOR'] },
+  { href: '/budgets', label: 'Budgets', roles: ['MANAGER', 'FINANCE', 'ADMIN', 'AUDITOR'] },
   { href: '/admin/people', label: 'People', roles: ['ADMIN', 'AUDITOR'] },
   { href: '/admin/organization', label: 'Organization', roles: ['ADMIN'] },
   { href: '/admin/approvals', label: 'Approval rules', roles: ['ADMIN', 'AUDITOR'] },
@@ -30,7 +31,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-screen">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center gap-6 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3 sm:px-6">
           <Link href="/expenses" className="flex items-center gap-2 text-sm font-semibold text-slate-900">
             <span className="grid h-7 w-7 place-items-center rounded-md bg-brand-600 text-xs font-bold text-white">ET</span>
             <span className="hidden sm:inline">{me.tenant.name}</span>
@@ -46,7 +47,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   key={n.href}
                   href={n.href}
                   aria-current={active ? 'page' : undefined}
-                  className={`rounded-md px-3 py-1.5 text-sm font-medium ${
+                  className={`rounded-md px-2 py-1.5 text-sm font-medium ${
                     active ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >

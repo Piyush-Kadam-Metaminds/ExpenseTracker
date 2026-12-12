@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { ApprovalsModule } from './approvals/approvals.module';
 import { AuthModule } from './auth/auth.module';
+import { BudgetsModule } from './budgets/budgets.module';
 import { AuthGuard } from './common/auth.guard';
 import { APP_ENV, AppEnv, loadEnv } from './config/env';
 import { DelegationsModule } from './delegations/delegations.module';
@@ -40,6 +41,7 @@ class EnvModule {}
     ExpensesModule,
     ApprovalsModule,
     DelegationsModule,
+    BudgetsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],

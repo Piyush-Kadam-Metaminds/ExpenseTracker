@@ -196,6 +196,38 @@ export class NotificationsService {
     });
   }
 
+  /** Tells each employee in a paid batch once, with their total, however many claims it covers. */
+  async batchPaid(tenantId: string, batchId: string, number: number): Promise<void> {
+    try {
+      const payouts = await this.prisma.payout.findMany({
+        where: { batchId, tenantId },
+        select: {
+          userId: true,
+          amount: true,
+          reference: true,
+          batch: { select: { currency: true, reference: true } },
+          expenses: { include: CLAIM_INCLUDE, orderBy: { expenseDate: 'asc' } },
+        },
+      });
+      for (const p of payouts) {
+        const one = p.expenses.length === 1;
+        const listed = p.expenses.slice(0, 10).map(describe);
+        if (p.expenses.length > listed.length) listed.push(`and ${p.expenses.length - listed.length} more`);
+        await this.deliver({
+          tenantId,
+          userId: p.userId,
+          type: NotificationType.EXPENSE_PAID,
+          title: one ? 'Your expense has been paid' : `${p.expenses.length} of your expenses have been paid`,
+          body: [`${p.batch.currency} ${p.amount.toFixed(2)} in total. Payment reference: ${p.reference ?? p.batch.reference}`, ...listed].join('\n'),
+          link: one ? `/expenses/${p.expenses[0].id}` : '/expenses',
+          actionLabel: one ? 'Open the expense' : 'See your expenses',
+        });
+      }
+    } catch (err) {
+      this.logger.error(`Notifications for payment batch ${number} failed: ${String(err)}`);
+    }
+  }
+
   /** A budget reached one of its alert thresholds. */
   async budgetAlert(tenantId: string, userIds: string[], alert: { title: string; lines: string[] }): Promise<void> {
     for (const userId of userIds) {

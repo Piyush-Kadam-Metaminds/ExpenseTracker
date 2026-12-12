@@ -59,6 +59,7 @@ enum ExpenseAction {
   SCHEDULED
   PAID
   ESCALATED
+  UNSCHEDULED
 }
 
 model Tenant {
@@ -71,6 +72,8 @@ model Tenant {
   timezone             String   @default("Asia/Kolkata")
   // Hours an approval may wait: a reminder at half, then it moves up.
   approvalSlaHours     Int      @default(48)
+  // The last payment batch number given out; batches count up from 1 in each company.
+  lastBatchNumber      Int      @default(0)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
@@ -87,6 +90,8 @@ model Tenant {
   approvalSteps ExpenseApproval[]
   delegations   Delegation[]
   budgets       Budget[]
+  batches       PaymentBatch[]
+  payouts       Payout[]
 }
 
 model User {
@@ -132,6 +137,9 @@ model User {
   covering      Delegation[]       @relation("Delegate")
   delegationsBy Delegation[]       @relation("DelegationCreator")
   budgets       Budget[]
+  payouts       Payout[]
+  batchesMade   PaymentBatch[]     @relation("BatchCreator")
+  batchesPaid   PaymentBatch[]     @relation("BatchPayer")
 
   @@unique([tenantId, employeeCode])
   @@index([tenantId])
@@ -229,6 +237,9 @@ model Expense {
   decidedAt        DateTime?
   paidAt           DateTime?
   paymentReference String?
+  // Set while the claim is in a payment batch, and kept once that batch is paid.
+  payoutId         String?         @db.Uuid
+  payout           Payout?         @relation(fields: [payoutId], references: [id], onDelete: Restrict)
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
 
@@ -240,6 +251,7 @@ model Expense {
   @@index([tenantId, approverId, status])
   @@index([tenantId, status])
   @@index([tenantId, expenseDate])
+  @@index([payoutId])
 }
 
 model Receipt {
@@ -319,6 +331,68 @@ model Budget {
   // The migration makes this NULLS NOT DISTINCT, so "any department" cannot be repeated either.
   @@unique([tenantId, period, startDate, departmentId, projectId, categoryId], map: "Budget_scope_key")
   @@index([tenantId, startDate, endDate])
+}
+
+enum PayoutMode {
+  NEFT
+  IMPS
+  UPI
+  CHEQUE
+  PAYROLL
+}
+
+enum PaymentBatchStatus {
+  OPEN
+  PAID
+  CANCELLED
+}
+
+// Approved claims paid together. Creating one schedules its claims; paying it marks them paid.
+model PaymentBatch {
+  id          String             @id @default(uuid()) @db.Uuid
+  tenantId    String             @db.Uuid
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  number      Int
+  mode        PayoutMode
+  status      PaymentBatchStatus @default(OPEN)
+  // When employees can expect the money.
+  payDate     DateTime           @db.Date
+  total       Decimal            @db.Decimal(16, 2)
+  currency    String             @db.Char(3)
+  reference   String?
+  createdById String?            @db.Uuid
+  createdBy   User?              @relation("BatchCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  paidById    String?            @db.Uuid
+  paidBy      User?              @relation("BatchPayer", fields: [paidById], references: [id], onDelete: SetNull)
+  paidAt      DateTime?
+  cancelledAt DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  payouts Payout[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+}
+
+// One employee's share of a batch. Kept when the batch is cancelled, without its claims.
+model Payout {
+  id        String       @id @default(uuid()) @db.Uuid
+  tenantId  String       @db.Uuid
+  tenant    Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  batchId   String       @db.Uuid
+  batch     PaymentBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  userId    String       @db.Uuid
+  user      User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  amount    Decimal      @db.Decimal(16, 2)
+  // This person's own reference, when the bank gave one per transfer.
+  reference String?
+  createdAt DateTime     @default(now())
+
+  expenses Expense[]
+
+  @@unique([batchId, userId])
+  @@index([tenantId, userId])
 }
 
 // While active, the delegate may decide claims waiting on the delegator by name. Dates are

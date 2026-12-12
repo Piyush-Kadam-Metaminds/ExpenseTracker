@@ -110,6 +110,8 @@ export interface ExpenseListItem {
   project: { id: string; code: string; name: string } | null;
   user: Ref;
   approver: Ref | null;
+  /** While it is in a payment batch that has not been paid yet. */
+  expectedPayDate: string | null;
   _count: { receipts: number };
 }
 
@@ -153,7 +155,63 @@ export interface Expense {
   budgets: BudgetImpact[];
   receipts: Receipt[];
   events: ExpenseEvent[];
+  /** The payment batch that is paying or has paid it. */
+  batch: { id: string; number: number; mode: PayoutMode; payDate: string } | null;
   permissions: { canEdit: boolean; canDecide: boolean; canSchedule: boolean; canPay: boolean };
+}
+
+export type PayoutMode = 'NEFT' | 'IMPS' | 'UPI' | 'CHEQUE' | 'PAYROLL';
+export type PaymentBatchStatus = 'OPEN' | 'PAID' | 'CANCELLED';
+
+export interface QueueClaim {
+  id: string;
+  expenseDate: string;
+  merchant: string;
+  amount: string;
+  currency: string;
+  category: Ref;
+}
+
+/** One employee's approved claims waiting to be paid. */
+export interface QueueGroup {
+  user: Ref & { employeeCode: string | null; status: Person['status'] };
+  /** The reader's own claims, which someone else must pay. */
+  own: boolean;
+  total: string;
+  currency: string;
+  claims: QueueClaim[];
+}
+
+export interface PayQueue { groups: QueueGroup[]; shown: number; total: number; corporateCard: number }
+
+interface BatchBase {
+  id: string;
+  number: number;
+  mode: PayoutMode;
+  status: PaymentBatchStatus;
+  payDate: string;
+  total: string;
+  currency: string;
+  reference: string | null;
+  createdAt: string;
+  paidAt: string | null;
+  cancelledAt: string | null;
+  createdBy: Ref | null;
+  paidBy: Ref | null;
+}
+
+export interface PaymentBatchListItem extends BatchBase { people: number }
+
+export interface PaymentBatch extends BatchBase {
+  payouts: {
+    id: string;
+    amount: string;
+    reference: string | null;
+    user: Ref & { employeeCode: string | null };
+    expenses: { id: string; merchant: string; expenseDate: string; amount: string }[];
+  }[];
+  /** The reader is paid by this batch, so cannot mark it as paid. */
+  paysYou: boolean;
 }
 
 export interface Person {

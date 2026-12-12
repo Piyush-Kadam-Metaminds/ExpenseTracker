@@ -23,7 +23,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Reimbursement | The Payouts page groups approved claims by employee. Finance ticks people or single claims and makes a payment batch with a mode (NEFT, IMPS, UPI, cheque or payroll) and an expected date, which the employee sees. Marking the batch as paid takes one reference, or one per person, and tells each employee once. Until then people can be taken out, or the batch cancelled. Single claims can still be paid alone. Nobody pays themselves | REI-01, REI-02, REI-06 |
 | Bank details | Each person enters their own account on the account page, confirmed with their password. Details are stored encrypted, shown only as the last four digits, and every change is emailed to their owner | EMP-02 (bank details) |
 | Bank files | For a batch paid by NEFT or IMPS, finance downloads one file with a line per person to upload to the bank. An admin sets the layout from the bank's own sample (columns and their order, headings, separator, date format, mode codes) with a live preview. Finance and admins are told about every layout change. Every download is recorded with the layout used, and the batch warns when the last file no longer matches it | REI-03 (delimited text only; no fixed-width or Excel formats) |
-| Analytics | The Analytics page shows approved spend for any dates (up to five years) over time and by category, department, project, employee, merchant and client, beside the days just before; what is waiting for approval; the typical time to approve and to pay; who the company pays for cloud, software and hardware; and budgets against actual. Choosing any bar narrows everything, down to the claims. The view is in the address, so it can be bookmarked, and can be shown as tables. The expense and reimbursement registers download as CSV | ANL-01, ANL-02, ANL-03 (no renewals), ANL-04 (no policy violation rate), ANL-05 (no GST report), ANL-06 (CSV only) |
+| Analytics | The Analytics page shows approved spend for any dates (up to five years) over time and by category, department, project, employee, merchant and client, beside the days just before; what is waiting for approval; the typical time to approve and to pay; who the company pays for cloud, software and hardware; and budgets against actual. Choosing any bar narrows everything, down to the claims. The view is in the address, so it can be bookmarked, and can be shown as tables. The figures download as a summary, and the claims as an expense or reimbursement register, in Excel and PDF; the registers also as CSV. Each file covers the same dates, filters and claims as the page, and says so | ANL-01, ANL-02, ANL-03 (no renewals), ANL-04 (no policy violation rate), ANL-05 (no GST report), ANL-06 |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
 
@@ -223,6 +223,10 @@ On mains power the figures took 1.3 s, 1.9 s, 2.7 s and 3.1 s. A month's registe
 - Each API instance answers two analytics questions at a time and the rest wait, up to 25 seconds, so they cannot take every database connection. Turns go to whoever has the fewest running. A ninth waiting question from one person is refused.
 - The queries turn off Postgres's shared plans (`plan_cache_mode`), because one plan for every reader took over seven minutes for a large team. Row-level security also hides some statistics from the planner, so the register turns nested loops off.
 
+### Deploying report files
+
+Run `npm ci`, because there are new libraries, and ship the `apps/api/assets` folder beside `apps/api/dist`: PDFs need the fonts in it. Switch to the new API first, then to the new web app. There is no migration or setting. To go back, switch the web app first.
+
 ### Deploying and rolling back approving from email
 
 Run `prisma migrate deploy` first: the new API reads the new company setting on ordinary requests and fails without it. Then switch to the new web app, and only then to the new API, because the API starts sending links to a page an older web app does not have. Until the API is switched, the new checkbox on the Approval rules page shows an error. The migration adds a column with a fixed default and an empty table, so it is quick, but it waits for running queries to finish and holds up others while it waits. Run it at a quiet moment. To go back, switch the API first. The older API ignores the new table and column; Approve links already sent stop working, and "Review it" still does.
@@ -327,7 +331,10 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Typical times are medians. Time to approve runs from the last submission, so days spent fixing a claim that was sent back are not counted; time to pay leaves out corporate cards | One forgotten claim would distort an average, and nobody waits for money the company paid itself |
 | 2026-12-12 | A cloud provider or software vendor is the merchant on the claim. Spelling is matched only for letter case and outer spaces | Claims have no provider field yet, so "AWS" and "Amazon Web Services" show apart |
 | 2026-12-12 | Budgets on the Analytics page always cover their own full period, not the chosen dates | Half a budget's spend against the whole budget would mislead |
-| 2026-12-12 | The registers are CSV, which Excel opens, with at most 50,000 claims each | Excel and PDF files need a new library; left for a later change |
+| 2026-12-12 | Excel and CSV registers hold at most 50,000 claims, PDF ones 5,000 | 5,000 claims are up to about 300 pages and take about 3 seconds to lay out; longer lists are for a spreadsheet |
+| 2026-12-12 | The API writes Excel files itself, with `yazl` for the zip, and PDFs with `pdfkit` 0.20 | The usual Excel library has had no release since 2023 and brings nine others, while these reports need only plain sheets. `pdfkit` 0.21 needs Node 22.12 and does not load in the tests |
+| 2026-12-12 | Excel and PDF files say "Paid" and "Personal card"; the CSV keeps codes such as `PAID` | People read the first two; other programs read the CSV |
+| 2026-12-12 | The fonts for PDFs are in `apps/api/assets/fonts` | No single font has Latin letters, ₹ and the Indian scripts. Arabic, Chinese and emoji show as empty boxes in PDFs; Excel shows them |
 | 2026-12-12 | A question that takes over 20 seconds is stopped with a message, and each API instance answers two at a time | One person's questions must not use up the database connections everyone needs |
 | 2026-12-12 | The Approve link in an email opens a page with one button; opening it approves nothing | Mail scanners open every link they see, so a link that approved on opening would approve claims nobody had read |
 | 2026-12-12 | Approval links are on by default and an admin can turn them off | The BRD marks this as a Must. Anyone holding the email can approve that claim as its reader, so companies with shared mailboxes need a way out |
@@ -345,7 +352,7 @@ These were settled by the working session and can be overruled.
 
 ## Known gaps, in planned order
 
-1. Rest of analytics: GST input report (claims have no tax fields), SaaS renewals (no renewal dates), policy violation rate (no policy checks yet), Excel and PDF files, reports by email (ANL-07) and questions in plain language (ANL-08).
+1. Rest of analytics: GST input report (claims have no tax fields), SaaS renewals (no renewal dates), policy violation rate (no policy checks yet), reports by email (ANL-07) and questions in plain language (ANL-08).
 2. Changing the bank details encryption key without asking everyone to enter them again, and a retention rule for people who have left.
 3. Budget changes have no history yet, and there are no transfers between budgets (BUD-05), forecasts (BUD-06) or links to client billing (BUD-07).
 4. Object storage with write-once retention for receipts.

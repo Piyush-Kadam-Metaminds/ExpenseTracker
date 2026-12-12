@@ -47,7 +47,7 @@ export class BudgetsService {
    * The budgets whose period overlaps a range, fullest first, optionally for one department,
    * project or category. All of them are ranked, so an overspent one is never left out.
    */
-  async overlapping(tx: Prisma.TransactionClient, actor: AuthUser, q: { from: string; to: string; departmentId?: string; projectId?: string; categoryId?: string }) {
+  async overlapping(tx: Prisma.TransactionClient, actor: AuthUser, q: { from: string; to: string; departmentId?: string; projectId?: string; categoryId?: string }, limit = 10) {
     const only = (id?: string) => (id === undefined ? undefined : id === 'none' ? null : id);
     const all = await tx.budget.findMany({
       where: {
@@ -63,7 +63,7 @@ export class BudgetsService {
     });
     const usage = await usageOfMany(tx, actor.tenantId, all);
     const share = new Map(all.map((b) => [b.id, used(usage.get(b.id)!).div(b.allocated)]));
-    const ids = all.map((b) => b.id).sort((a, b) => share.get(b)!.comparedTo(share.get(a)!)).slice(0, 10);
+    const ids = all.map((b) => b.id).sort((a, b) => share.get(b)!.comparedTo(share.get(a)!)).slice(0, limit);
     const rows = await tx.budget.findMany({ where: { tenantId: actor.tenantId, id: { in: ids } }, include: BUDGET_INCLUDE });
     rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
     return { items: rows.map((b) => present(b, usage.get(b.id)!)), total: all.length };

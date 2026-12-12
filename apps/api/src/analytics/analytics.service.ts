@@ -1,11 +1,10 @@
-import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { BudgetsService } from '../budgets/budgets.service';
 import { AuthUser } from '../common/auth-user';
 import { fromDateString, toDateString } from '../common/dates';
 import { PrismaService } from '../prisma/prisma.service';
 import { ClaimsQuery, NONE, RegisterQuery, SliceQuery } from './analytics.dto';
-import { toCsv } from './csv';
 import { assertRange, awaitingIn, CLIENT_KEY, daysIn, MERCHANT_KEY, Range, rangeBefore, reimbursedIn, scopeOf, spentIn, sqlDate, whereFor, zoneForSql } from './slice';
 
 type Tx = Prisma.TransactionClient;
@@ -15,13 +14,19 @@ const TOP = 10;
 const TOP_VENDORS = 5;
 /** Up to this many days are charted one by one; longer ranges by month. */
 const MAX_DAILY = 45;
-const MAX_EXPORT = 50_000;
 /** Categories with their own "who do we pay" view, by the codes every company starts with. */
 const IT_CATEGORIES = ['CLOUD', 'SOFTWARE', 'HARDWARE'];
 /** A question that runs longer than this is stopped in the database, not only given up on. */
 const MAX_SECONDS = 20;
 
 const FROM = Prisma.sql`FROM "Expense" e LEFT JOIN "Project" p ON p."id" = e."projectId"`;
+
+/** How many lines each breakdown lists before the rest. */
+export interface Top {
+  each: number;
+  /** For each IT category. At most `each`. */
+  vendors: number;
+}
 
 interface Line {
   /** What to filter by to see only these claims. */
@@ -49,6 +54,13 @@ interface Beside {
   payments: number;
 }
 
+/** A claim of a register, as text. Dates are YYYY-MM-DD in the company's time zone. */
+export type RegisterRow = Record<
+  | 'date' | 'employee' | 'employeeCode' | 'department' | 'category' | 'projectCode' | 'project' | 'client' | 'billable' | 'merchant' | 'description'
+  | 'amount' | 'currency' | 'paidWith' | 'status' | 'submitted' | 'approved' | 'paid' | 'reference' | 'id',
+  string | null
+>;
+
 type Dimension = 'category' | 'department' | 'project' | 'employee' | 'merchant' | 'client';
 interface GroupRow {
   dim: Dimension | 'time' | 'vendor';
@@ -71,43 +83,55 @@ export class AnalyticsService {
 
   async spend(actor: AuthUser, q: SliceQuery) {
     assertRange(q);
-    return this.snapshot(async (tx) => {
-      const scope = await scopeOf(tx, actor);
-      const where = whereFor(actor, scope, q);
-      const daily = daysIn(q) <= MAX_DAILY;
-      const itCategories = await tx.expenseCategory.findMany({ where: { tenantId: actor.tenantId, code: { in: IT_CATEGORIES } }, select: { id: true, code: true, name: true } });
-      const rows = await this.grouped(tx, where, daily, itCategories.map((c) => c.id));
-      const of = (dim: GroupRow['dim']) => rows.filter((r) => r.dim === dim);
-      const { baseCurrency } = await tx.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { baseCurrency: true } });
+    return this.snapshot((tx) => this.spendIn(tx, actor, q, { each: TOP, vendors: TOP_VENDORS }));
+  }
 
-      const before = rangeBefore(q);
-      const beside = await this.beside(tx, whereFor(actor, scope, q, Prisma.sql`(${spentIn({ from: before.from, to: q.to })} OR ${awaitingIn(q)})`), q);
-      const categories = breakdown(of('category'));
+  /** Everything a summary file holds, from the same moment. */
+  async summary(actor: AuthUser, q: SliceQuery, top: Top & { budgets: number }) {
+    assertRange(q);
+    return this.snapshot(async (tx) => ({
+      spend: await this.spendIn(tx, actor, q, top),
+      budgets: await this.budgets.overlapping(tx, actor, q, top.budgets),
+      ...(await this.described(tx, actor, q)),
+    }));
+  }
 
-      return {
-        scope: scope.kind,
-        currency: baseCurrency,
-        total: categories.total,
-        count: of('category')[0]?.dimCount ?? 0,
-        previous: { ...before, ...beside.previous },
-        awaiting: beside.awaiting,
-        times: beside.times,
-        overTime: { unit: daily ? 'day' : 'month', points: fill(q, daily, of('time')) },
-        by: await this.named(tx, actor.tenantId, {
-          category: categories,
-          department: breakdown(of('department')),
-          project: breakdown(of('project')),
-          employee: breakdown(of('employee')),
-          merchant: breakdown(of('merchant')),
-          client: breakdown(of('client')),
-        }),
-        it: IT_CATEGORIES.flatMap((code) => {
-          const category = itCategories.find((c) => c.code === code);
-          const vendors = of('vendor').filter((r) => r.itCategory === category?.id);
-          return category && vendors.length > 0 ? [{ ...category, vendors: breakdown(vendors, TOP_VENDORS) }] : [];
-        }),
-      };
-    });
+  private async spendIn(tx: Tx, actor: AuthUser, q: SliceQuery, top: Top) {
+    const scope = await scopeOf(tx, actor);
+    const where = whereFor(actor, scope, q);
+    const daily = daysIn(q) <= MAX_DAILY;
+    const itCategories = await tx.expenseCategory.findMany({ where: { tenantId: actor.tenantId, code: { in: IT_CATEGORIES } }, select: { id: true, code: true, name: true } });
+    const rows = await this.grouped(tx, where, daily, itCategories.map((c) => c.id), top.each);
+    const of = (dim: GroupRow['dim']) => rows.filter((r) => r.dim === dim);
+    const { baseCurrency } = await tx.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { baseCurrency: true } });
+
+    const before = rangeBefore(q);
+    const beside = await this.beside(tx, whereFor(actor, scope, q, Prisma.sql`(${spentIn({ from: before.from, to: q.to })} OR ${awaitingIn(q)})`), q);
+    const categories = breakdown(of('category'), top.each);
+
+    return {
+      scope: scope.kind,
+      currency: baseCurrency,
+      total: categories.total,
+      count: of('category')[0]?.dimCount ?? 0,
+      previous: { ...before, ...beside.previous },
+      awaiting: beside.awaiting,
+      times: beside.times,
+      overTime: { unit: daily ? 'day' : 'month', points: fill(q, daily, of('time')) },
+      by: await this.named(tx, actor.tenantId, {
+        category: categories,
+        department: breakdown(of('department'), top.each),
+        project: breakdown(of('project'), top.each),
+        employee: breakdown(of('employee'), top.each),
+        merchant: breakdown(of('merchant'), top.each),
+        client: breakdown(of('client'), top.each),
+      }),
+      it: IT_CATEGORIES.flatMap((code) => {
+        const category = itCategories.find((c) => c.code === code);
+        const vendors = of('vendor').filter((r) => r.itCategory === category?.id);
+        return category && vendors.length > 0 ? [{ ...category, vendors: breakdown(vendors, top.vendors) }] : [];
+      }),
+    };
   }
 
   /** Budgets the reader may see that overlap the range, fullest first. Their figures cover each budget's whole period. */
@@ -143,8 +167,8 @@ export class AnalyticsService {
     });
   }
 
-  /** The expense or reimbursement register for the same slice, as a file. */
-  async register(actor: AuthUser, q: RegisterQuery) {
+  /** The claims of the expense or reimbursement register for the same slice, at most `max` of them. */
+  async register(actor: AuthUser, q: RegisterQuery, max: number) {
     assertRange(q);
     return this.snapshot(async (tx) => {
       const scope = await scopeOf(tx, actor);
@@ -155,7 +179,7 @@ export class AnalyticsService {
       // claim, gets thousands and reads the whole list of people again for each. Hashing each small
       // table once is right for any number of claims.
       await tx.$executeRaw`SELECT set_config('enable_nestloop', 'off', true)`;
-      const rows = await tx.$queryRaw<Record<string, string | null>[]>`
+      const rows = await tx.$queryRaw<RegisterRow[]>`
         SELECT to_char(e."expenseDate", 'YYYY-MM-DD') AS "date", u."name" AS "employee", u."employeeCode" AS "employeeCode",
                d."name" AS "department", c."name" AS "category", p."code" AS "projectCode", p."name" AS "project",
                CASE WHEN e."billable" THEN p."client" END AS "client", CASE WHEN e."billable" THEN 'Yes' ELSE 'No' END AS "billable",
@@ -168,33 +192,28 @@ export class AnalyticsService {
         LEFT JOIN "Department" d ON d."id" = e."departmentId"
         WHERE ${whereFor(actor, scope, q, reimbursed ? reimbursedIn(q, timezone) : undefined)}
         ORDER BY ${reimbursed ? Prisma.sql`e."paidAt"` : Prisma.sql`e."expenseDate"`}, e."id"
-        LIMIT ${MAX_EXPORT + 1}`;
-      if (rows.length > MAX_EXPORT) throw new BadRequestException(`That is more than ${MAX_EXPORT.toLocaleString('en-IN')} claims. Choose a shorter period or add a filter.`);
-      const columns: [string, string][] = [
-        ['Date', 'date'],
-        ['Employee', 'employee'],
-        ['Employee ID', 'employeeCode'],
-        ['Department', 'department'],
-        ['Category', 'category'],
-        ['Project code', 'projectCode'],
-        ['Project', 'project'],
-        ['Billable', 'billable'],
-        ['Client', 'client'],
-        ['Merchant', 'merchant'],
-        // Outside finance, only what the page shows: a description or reference can be personal.
-        ...(scope.kind === 'org' ? ([['Description', 'description']] as [string, string][]) : []),
-        ['Amount', 'amount'],
-        ['Currency', 'currency'],
-        ['Paid with', 'paidWith'],
-        ['Status', 'status'],
-        ['Submitted', 'submitted'],
-        ['Approved', 'approved'],
-        ['Paid on', 'paid'],
-        ...(scope.kind === 'org' ? ([['Payment reference', 'reference']] as [string, string][]) : []),
-        ['Claim ID', 'id'],
-      ];
-      return toCsv(columns.map(([heading]) => heading), rows.map((r) => columns.map(([, key]) => r[key])));
+        LIMIT ${max + 1}`;
+      return { rows, scope: scope.kind, ...(await this.described(tx, actor, q, rows[0]?.employee)) };
     });
+  }
+
+  /** The company, and the names of what the reader filtered by. */
+  private async described(tx: Tx, actor: AuthUser, q: SliceQuery, person?: string | null) {
+    const { tenantId } = actor;
+    const company = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true, baseCurrency: true, timezone: true } });
+    const named = { where: { tenantId }, select: { name: true } };
+    const filters: [string, string][] = [];
+    if (q.categoryId) filters.push(['Category', (await tx.expenseCategory.findFirst({ ...named, where: { tenantId, id: q.categoryId } }))?.name ?? 'Unknown']);
+    if (q.departmentId) filters.push(['Department', q.departmentId === NONE ? 'No department' : ((await tx.department.findFirst({ ...named, where: { tenantId, id: q.departmentId } }))?.name ?? 'Unknown')]);
+    if (q.projectId) {
+      const project = q.projectId === NONE ? null : await tx.project.findFirst({ where: { tenantId, id: q.projectId }, select: { code: true, name: true } });
+      filters.push(['Project', project ? `${project.code} ${project.name}` : q.projectId === NONE ? 'No project' : 'Unknown']);
+    }
+    // Named only from claims the reader may see.
+    if (q.userId) filters.push(['Employee', person ?? 'One person']);
+    if (q.merchant !== undefined) filters.push(['Merchant', q.merchant]);
+    if (q.client) filters.push(['Client', q.client === NONE ? 'No client named' : q.client.slice(1)]);
+    return { company, filters };
   }
 
   private async snapshot<R>(fn: (tx: Tx) => Promise<R>): Promise<R> {
@@ -223,7 +242,7 @@ export class AnalyticsService {
    * Every breakdown from one pass over the claims. The first step groups by the stored values only,
    * so the slower text work (merchant spelling, client names) runs on the few groups that are left.
    */
-  private grouped(tx: Tx, where: Prisma.Sql, daily: boolean, itCategoryIds: string[]) {
+  private grouped(tx: Tx, where: Prisma.Sql, daily: boolean, itCategoryIds: string[], top: number) {
     return tx.$queryRaw<GroupRow[]>`
       WITH base AS MATERIALIZED (
         SELECT CASE
@@ -267,7 +286,7 @@ export class AnalyticsService {
         WINDOW d AS (PARTITION BY "dim", "itCategory"), w AS (PARTITION BY "dim", "itCategory" ORDER BY "total" DESC, "key")
       )
       SELECT "dim", "key", "label", "itCategory", "total", "count", "groups", "dimTotal", "dimCount"
-      FROM ranked WHERE "dim" = 'time' OR "rank" <= ${TOP}
+      FROM ranked WHERE "dim" = 'time' OR "rank" <= ${top}
       ORDER BY "dim", "itCategory", "rank"`;
   }
 
@@ -312,7 +331,7 @@ export class AnalyticsService {
   }
 }
 
-function breakdown(rows: GroupRow[], top = TOP): Breakdown {
+function breakdown(rows: GroupRow[], top: number): Breakdown {
   const zero = new Prisma.Decimal(0);
   const lines = rows.slice(0, top).map((r) => ({ key: r.key ?? NONE, name: r.label ?? '', total: r.total ?? zero, count: r.count }));
   if (rows.length === 0) return { total: zero, top: [], rest: null };

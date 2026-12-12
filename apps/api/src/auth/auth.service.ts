@@ -256,18 +256,21 @@ export class AuthService {
       throw invalid;
     }
     const passwordHash = await hashPassword(dto.password);
-    const res = await this.prisma.user.updateMany({
-      where: { id: user.id, resetTokenHash: tokenHash, status: UserStatus.ACTIVE },
-      data: {
-        passwordHash,
-        passwordChangedAt: new Date(),
-        resetTokenHash: null,
-        resetExpiresAt: null,
-        failedLoginCount: 0,
-        lockedUntil: null,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      const res = await tx.user.updateMany({
+        where: { id: user.id, resetTokenHash: tokenHash, status: UserStatus.ACTIVE },
+        data: {
+          passwordHash,
+          passwordChangedAt: new Date(),
+          resetTokenHash: null,
+          resetExpiresAt: null,
+          failedLoginCount: 0,
+          lockedUntil: null,
+        },
+      });
+      if (res.count !== 1) throw invalid;
+      await this.forgetDevices(tx, user);
     });
-    if (res.count !== 1) throw invalid;
   }
 
   /** Changes the signed-in user's password. Other sessions end; the caller gets a fresh one. */
@@ -277,17 +280,26 @@ export class AuthService {
     if (await verifyPassword(dto.newPassword, user.passwordHash)) {
       throw new BadRequestException('Choose a password different from your current one');
     }
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: {
-        passwordHash: await hashPassword(dto.newPassword),
-        passwordChangedAt: new Date(),
-        resetTokenHash: null,
-        resetExpiresAt: null,
-        failedLoginCount: 0,
-      },
+    const passwordHash = await hashPassword(dto.newPassword);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash,
+          passwordChangedAt: new Date(),
+          resetTokenHash: null,
+          resetExpiresAt: null,
+          failedLoginCount: 0,
+        },
+      });
+      await this.forgetDevices(tx, user);
     });
     return { token: await this.sign(user.id, user.tenantId), userId: user.id };
+  }
+
+  /** A new password also turns notifications off on every device: a lost phone must not keep receiving claims to approve. */
+  private async forgetDevices(tx: Prisma.TransactionClient, user: { id: string; tenantId: string }): Promise<void> {
+    await tx.pushDevice.deleteMany({ where: { tenantId: user.tenantId, userId: user.id } });
   }
 
   /** Takes one of the allowed password tries before the slow check runs. False when none are left. */

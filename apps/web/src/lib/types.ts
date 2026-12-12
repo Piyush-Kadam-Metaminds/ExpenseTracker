@@ -26,7 +26,7 @@ export interface BankDetails { holderName: string; ending: string; ifsc: string;
 
 export interface Company { id: string; name: string; approvalSlaHours: number; emailApprovals: boolean }
 
-/** What an Approve link from an email shows before the claim is approved. */
+/** What an Approve link shows before the claim is approved. */
 export interface ApprovalLinkView {
   approver: string;
   onBehalfOf: string | null;

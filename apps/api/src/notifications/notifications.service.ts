@@ -8,6 +8,7 @@ import { APP_ENV, AppEnv } from '../config/env';
 import { cannotCover, inForceToday } from '../delegations/active-delegations';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from './mail.service';
+import { PushService } from './push.service';
 import { renderEmail } from './templates';
 
 /** A waiting claim that can be approved from email, and the budgets it would overrun. */
@@ -49,6 +50,7 @@ export class NotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
+    private readonly push: PushService,
     @Inject(APP_ENV) private readonly env: AppEnv,
   ) {}
 
@@ -241,12 +243,14 @@ export class NotificationsService {
     return notices;
   }
 
-  /** Emails notices that are already saved. One that fails does not stop the rest. */
+  /** Emails notices that are already saved, and sends them to devices. One that fails does not stop the rest. */
   async emailAll(notices: Notice[]): Promise<void> {
     for (const n of notices) {
       try {
         const user = await this.prisma.user.findFirst({ where: { id: n.userId, tenantId: n.tenantId, status: UserStatus.ACTIVE } });
-        if (user) await this.email(user.email, n);
+        if (!user) continue;
+        await this.email(user.email, n);
+        await this.toDevices(user, n);
       } catch (err) {
         this.logger.error(`Email "${n.title}" to user ${n.userId} failed: ${String(err)}`);
       }
@@ -477,7 +481,24 @@ export class NotificationsService {
     await this.prisma.notification.create({
       data: { tenantId: n.tenantId, userId: n.userId, type: n.type, title: n.title, body: n.body, link: n.link },
     });
-    await this.email(user.email, n, n.approve && (await this.approvalLink(user, n.approve)));
+    await this.email(user.email, n, n.approve && (await this.approvalToken(user, n.approve)));
+    await this.toDevices(user, n);
+  }
+
+  /** The same notice on the devices where this person turned notifications on. */
+  private async toDevices(user: { id: string; roles: Role[] }, n: Notice) {
+    for (const device of await this.push.devicesOf(n.tenantId, user.id)) {
+      // A notification has no room to explain an overrun, so a claim over any budget is opened first.
+      const approve = n.approve && n.approve.over.length === 0 ? await this.approvalToken(user, n.approve, device.id) : undefined;
+      this.push.send(device, {
+        title: n.title,
+        // Push services refuse messages over 4 KB.
+        body: n.body.length > 500 ? `${n.body.slice(0, 499)}…` : n.body,
+        url: n.link,
+        tag: n.link.startsWith('/expenses/') ? n.link : undefined,
+        approve,
+      });
+    }
   }
 
   /** Looked up once per claim, however many people are told. Undefined leaves the Approve link out. */
@@ -500,10 +521,10 @@ export class NotificationsService {
   }
 
   /**
-   * A link that lets this person approve this step of the claim, as submitted now, without
-   * signing in. Without one the email still goes out and leads to the app.
+   * A token that lets this person approve this step of the claim, as submitted now, without
+   * signing in. Without one the email or notification still goes out and leads to the app.
    */
-  private async approvalLink(user: { id: string; roles: Role[] }, { claim, over, lastStep }: Approvable): Promise<string | undefined> {
+  private async approvalToken(user: { id: string; roles: Role[] }, { claim, over, lastStep }: Approvable, pushDeviceId?: string): Promise<string | undefined> {
     if (mustOpenToApprove(over, user.roles, lastStep)) return undefined;
     try {
       const { token, hash } = newToken();
@@ -515,18 +536,20 @@ export class NotificationsService {
           position: claim.position,
           submittedAt: claim.submittedAt,
           tokenHash: hash,
+          pushDeviceId,
           expiresAt: new Date(Date.now() + APPROVAL_LINK_DAYS * 86_400_000),
         },
       });
-      // After the #, so browsers leave the token out of requests, and it stays out of web server logs.
-      return `${this.env.webAppUrl}/approve#${token}`;
+      return token;
     } catch (err) {
       this.logger.error(`Approval link for expense ${claim.id} failed: ${String(err)}`);
       return undefined;
     }
   }
 
-  private async email(to: string, n: Notice, approveUrl?: string) {
+  private async email(to: string, n: Notice, token?: string) {
+    // After the #, so browsers leave the token out of requests, and it stays out of web server logs.
+    const approveUrl = token && `${this.env.webAppUrl}/approve#${token}`;
     const open = { label: n.actionLabel, url: `${this.env.webAppUrl}${n.link}` };
     const { text, html } = renderEmail({
       heading: n.title,

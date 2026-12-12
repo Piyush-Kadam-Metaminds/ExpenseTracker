@@ -7,7 +7,7 @@ import { day, money, OVER_EFFECT } from '@/lib/format';
 import type { ApprovalLinkView } from '@/lib/types';
 
 /**
- * Where the Approve link in an email leads. It shows the claim and waits for a press: mail
+ * Where the Approve link in an email leads, and a notification on devices that show no buttons. It shows the claim and waits for a press: mail
  * scanners open links on their own, so opening this page must not approve anything.
  */
 export default function ApproveFromEmailPage() {
@@ -38,7 +38,7 @@ export default function ApproveFromEmailPage() {
     setRefused(false);
     setView(null);
     setDone(false);
-    setError(token ? null : 'This approval link is incomplete. Open it from the email again, or sign in.');
+    setError(token ? null : 'This approval link is incomplete. Open it again from the email or notification, or sign in.');
     if (!token) return;
     let stale = false;
     api<ApprovalLinkView>('/approval-links/view', { body: { token } })

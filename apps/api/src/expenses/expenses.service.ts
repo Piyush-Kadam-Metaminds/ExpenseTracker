@@ -361,12 +361,13 @@ export class ExpensesService {
     return { approved, failed };
   }
 
-  /** Approves from an email link: only the step and submission the email was about. */
-  approveFromEmail(actor: AuthUser, id: string, link: { id: string; submittedAt: Date; position: number }): Promise<void> {
+  /** Approves with the link in an email or a notification: only the step and submission it was about. */
+  approveByLink(actor: AuthUser, id: string, link: { id: string; submittedAt: Date; position: number; pushDeviceId: string | null }): Promise<void> {
     return this.decide(actor, id, ExpenseStatus.APPROVED, ExpenseAction.APPROVED, undefined, {
       submittedAt: link.submittedAt,
       position: link.position,
       linkId: link.id,
+      via: link.pushDeviceId ? 'a notification' : 'an email link',
     });
   }
 
@@ -454,7 +455,7 @@ export class ExpensesService {
     to: ExpenseStatus,
     action: ExpenseAction,
     comment?: string,
-    seen?: { submittedAt: Date; position?: number; linkId?: string },
+    seen?: { submittedAt: Date; position?: number; linkId?: string; via?: 'a notification' | 'an email link' },
   ): Promise<void> {
     const expense = await this.prisma.expense.findFirst({ where: { id, tenantId: actor.tenantId } });
     const covered = await delegatorsCoveredBy(this.prisma, actor);
@@ -469,12 +470,12 @@ export class ExpensesService {
     }
     if (seen && expense.submittedAt?.getTime() !== seen.submittedAt.getTime()) {
       throw new ConflictException(
-        `This expense was changed and submitted again since ${seen.linkId ? 'this email was sent' : 'you loaded the list'}. Open it to review it.`,
+        `This expense was changed and submitted again since ${seen.linkId ? 'you were asked' : 'you loaded the list'}. Open it to review it.`,
       );
     }
     const at = expense.currentStep;
     if (seen?.position !== undefined && seen.position !== at) {
-      throw new ConflictException('This expense has moved to another step since this email was sent. Open it to review it.');
+      throw new ConflictException('This expense has moved to another step since you were asked. Open it to review it.');
     }
     let finished = false;
 
@@ -500,7 +501,10 @@ export class ExpensesService {
       const onBehalfOf = ownStep ? undefined : await this.assertCanCover(tx, actor, expense, steps, to);
       let next = to === ExpenseStatus.APPROVED ? steps.find((step) => step.position > at && step.status === ApprovalStepStatus.WAITING) : undefined;
       const inFinance = me.roles.includes(Role.FINANCE);
-      const over = to === ExpenseStatus.APPROVED && (!next || inFinance) ? await budgetsOver(tx, expense) : [];
+      const fromNotification = seen?.via === 'a notification';
+      const over = to === ExpenseStatus.APPROVED && (!next || inFinance || fromNotification) ? await budgetsOver(tx, expense) : [];
+      // It had room when the notification was sent, and a notification cannot say that it no longer does.
+      if (fromNotification && over.length > 0) throw new ConflictException('This claim now goes over a budget. Open it to review it.');
       const extra = needsFinance(over);
       // Finance approving a claim that is over budget is the extra approval such a budget asks for.
       const signedOff = inFinance ? extra.map((b) => b.id) : [];
@@ -558,7 +562,7 @@ export class ExpensesService {
         .filter(Boolean)
         .join(', ');
       const budgetNote = over.length > 0 && `Over the ${budgetNames(over)} budget${sentToFinance ? ', so finance must approve it too' : ''}`;
-      const text = [[where, comment].filter(Boolean).join(': '), seen?.linkId && 'Approved from an email link', budgetNote].filter(Boolean).join('\n') || undefined;
+      const text = [[where, comment].filter(Boolean).join(': '), seen?.via && `Approved from ${seen.via}`, budgetNote].filter(Boolean).join('\n') || undefined;
       await this.log(tx, actor, id, action, ExpenseStatus.SUBMITTED, finalStatus, text);
       finished = finalStatus === ExpenseStatus.APPROVED;
     });

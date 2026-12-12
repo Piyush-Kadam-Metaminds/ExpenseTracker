@@ -16,7 +16,8 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Approvals | Multi-level chains from admin rules matched on amount, category, department, project and grade; steps are reporting manager, project manager, department head, finance or a named person. Steps nobody fills, the filer, or a repeat approver are skipped with the reason shown. Without a matching rule the reporting manager approves. Approve, send back or reject (comment required for the last two); nobody approves their own claim. Admins manage rules on the Approval rules page (auditors see it read-only) and set department heads and project managers on Organization; each claim shows its approval path | APR-01, APR-02, APR-03, APR-09 |
 | Delegation | From the account page, an approver hands their approvals to a colleague between two dates; admins can do it for anyone. The delegate sees and decides claims waiting on that person by name, marked "for X", and the history says who they acted for. Cancelled or ended delegations give no access | APR-05 |
 | Bulk approval | Tick claims in the Approvals list and approve them together, with an optional shared comment. Each is checked, recorded and notified as if approved alone; the ones that could not be approved are listed with the reason | APR-04 |
-| Approving from email | An email asking someone to approve a claim carries an Approve link that needs no sign-in, unless they would be signing off an overrun for finance, which is done in the app. It opens a page showing the claim, any budget it would overrun and one Approve button. The link works for 3 days, only for that person, that step and that submission, and stops when the claim changes or moves on, the person's password changes, or an admin turns email approvals off on the Approval rules page. The history says the approval came from an email link. Rejecting and sending back need a sign-in | APR-04 (no push notifications yet) |
+| Approving from email | An email asking someone to approve a claim carries an Approve link that needs no sign-in, unless they would be signing off an overrun for finance, which is done in the app. It opens a page showing the claim, any budget it would overrun and one Approve button. The link works for 3 days, only for that person, that step and that submission, and stops when the claim changes or moves on, the person's password changes, or an admin turns email approvals off on the Approval rules page. The history says the approval came from an email link. Rejecting and sending back need a sign-in | APR-04 |
+| Notifications on devices | On the account page, anyone can turn notifications on for the phone or computer they are using. They get the same notices as by email, and a claim waiting for approval has an Approve button that approves it at once, without opening the app. The button is left out when the claim goes over any budget, and refuses if it has come to since, or when an admin has turned off approving without signing in. Signing out, or a new password, turns them off. Without push keys the feature is hidden | APR-04, ADM-08 (push channel only) |
 | Reminders and escalation | The approver is reminded halfway through the company's limit (48 hours by default, set on the Approval rules page). At the limit the claim moves to their manager, or further up, or to an admin, with the move in its history. Finance steps stay with finance and admins are told. With nobody to move it to, the approver and admins are chased once per limit | APR-06 |
 | Budgets | Finance and admins set budgets for any mix of department, project and category (or the whole company) by month, fiscal quarter or fiscal year. The Budgets page shows allocated, approved but not paid, paid, remaining and awaiting approval, added up live from the claims. Alerts go to the owner and finance at 75%, 90% and 100%, or percentages set per budget. Each budget warns, asks finance to approve too, or blocks; this is checked at submit and again at the last approval. Approvers see a claim's effect on its budgets before deciding | BUD-01, BUD-02, BUD-03, BUD-04 |
 | Reimbursement | The Payouts page groups approved claims by employee. Finance ticks people or single claims and makes a payment batch with a mode (NEFT, IMPS, UPI, cheque or payroll) and an expected date, which the employee sees. Marking the batch as paid takes one reference, or one per person, and tells each employee once. Until then people can be taken out, or the batch cancelled. Single claims can still be paid alone. Nobody pays themselves | REI-01, REI-02, REI-06 |
@@ -107,6 +108,18 @@ DELETE FROM _prisma_migrations WHERE migration_name = '20261211140000_row_level_
 ```
 
 Then point `DATABASE_URL` back at the owner.
+
+### Notifications on devices
+
+They need a key pair, made once per installation and kept on every API instance:
+
+```bash
+cd apps/api && npx web-push generate-vapid-keys   # put both in .env as VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY
+```
+
+Set `VAPID_SUBJECT` to an `https://` or `mailto:` address where push services can reach you. Leave the keys empty to keep the feature off. The API refuses to start with half a pair. Changing the pair stops delivery to every device until each person turns notifications off and on again.
+
+Browsers allow this only on `https://` sites and on `localhost`. The API must be able to reach the browsers' push services: `fcm.googleapis.com`, `jmt17.google.com`, `*.push.services.mozilla.com`, `*.push.apple.com` and `*.notify.windows.com`. On an iPhone or iPad the person first adds the site to the Home Screen.
 
 ### The approval check
 
@@ -214,6 +227,12 @@ On mains power the figures took 1.3 s, 1.9 s, 2.7 s and 3.1 s. A month's registe
 
 Run `prisma migrate deploy` first: the new API reads the new company setting on ordinary requests and fails without it. Then switch to the new web app, and only then to the new API, because the API starts sending links to a page an older web app does not have. Until the API is switched, the new checkbox on the Approval rules page shows an error. The migration adds a column with a fixed default and an empty table, so it is quick, but it waits for running queries to finish and holds up others while it waits. Run it at a quiet moment. To go back, switch the API first. The older API ignores the new table and column; Approve links already sent stop working, and "Review it" still does.
 
+### Deploying and rolling back notifications on devices
+
+Run `npm ci`, because there is a new library, then `prisma migrate deploy`, then switch to the new API, and only then to the new web app, whose account page shows an error while the API is old. Set the keys once both run. The migration adds an empty table, and an empty column with an index on `ApprovalLink`; like the one before, it waits for running queries on `User` and `Tenant`.
+
+To go back, switch both, then run `DELETE FROM "PushDevice";` as the owner (with `SET app.system = 'on';` first if the owner is not a superuser). The older API does not remove a device when someone signs out or changes their password, so devices kept through a rollback could start receiving claims again later. Deleting them also ends the Approve buttons already sent.
+
 ## Checks
 
 Run these before opening a pull request; CI runs the same.
@@ -231,7 +250,7 @@ npm run build
 
 - Every query is scoped by the caller's `tenantId`. A record from another company returns 404, never 403, so IDs do not leak.
 - Postgres row-level security enforces the same rule underneath. The API connects as `expense_app`, a role that is not a superuser and cannot bypass the policies. Before each model query, and at the start of each transaction, it sets the tenant from the verified session. With no tenant set, every table returns no rows. Raw `$queryRaw` calls carry no tenant, so on tenant tables they return nothing.
-- Only five flows run before a tenant is known: register, sign-in, invite acceptance, password reset and an approval link from an email. They use `asSystem()`, the last one only to find the link by its token. The approval check also uses it, only to list companies, and then works inside each one with `asTenant()`. Nothing else should.
+- Only five flows run before a tenant is known: register, sign-in, invite acceptance, password reset and an approval link from an email or a notification. They use `asSystem()`, the last one only to find the link by its token. The approval check also uses it, only to list companies, and then works inside each one with `asTenant()`. Nothing else should.
 - Use `$transaction(async (tx) => …)` only. The batched `$transaction([...])` form would skip the tenant settings, and the type system rejects it.
 - A new table with a `tenantId` needs its own policy migration. The tenancy test fails until it has one.
 - `serializable()` runs its callback again when Postgres reports a clash, so the callback must not send mail, touch files or rely on values left from an earlier try.
@@ -316,15 +335,20 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Turning email approvals off deletes the links already sent | Someone who turns it off because an email leaked must not bring that link back by turning it on again |
 | 2026-12-12 | Only approving works from email | Rejecting and sending back need a comment, and receipts need a sign-in to open |
 | 2026-12-12 | Finance signing off a claim that is over a budget must open it in the app | The same rule as bulk approval: that sign-off is a separate decision |
+| 2026-12-12 | Approve in a notification approves at once, with no second page | A scanner cannot press it, and the notification shows who, how much, where and for what. A claim over any budget has no button, because there is no room to explain the overrun |
+| 2026-12-12 | One company switch covers approving from email and from notifications | Both let someone approve without signing in |
+| 2026-12-12 | Each person turns notifications on per device; nothing is on by default | Browsers require consent, and a shared computer must not show someone's claims |
+| 2026-12-12 | Each device gets its own approval token, which ends when the device is removed | A button still showing on a shared computer or a lost phone must not approve after sign-out or after the device is turned off from elsewhere |
+| 2026-12-12 | Signing out or a new password turns notifications off; a session that merely runs out does not | Sessions last 8 hours, so notifications would otherwise stop every evening. If someone else signs in on that browser, the app stops the earlier person's and closes the ones still showing |
+| 2026-12-12 | The API sends only to the push services of Chrome, Firefox, Safari and Edge | The address comes from the browser, so anything else could aim the API at machines inside its own network |
 
 ## Known gaps, in planned order
 
-1. Push notifications with one-tap approval (rest of APR-04). It needs a service worker, push keys and each person's consent in their browser.
-2. Rest of analytics: GST input report (claims have no tax fields), SaaS renewals (no renewal dates), policy violation rate (no policy checks yet), Excel and PDF files, reports by email (ANL-07) and questions in plain language (ANL-08).
-3. Changing the bank details encryption key without asking everyone to enter them again, and a retention rule for people who have left.
-4. Budget changes have no history yet, and there are no transfers between budgets (BUD-05), forecasts (BUD-06) or links to client billing (BUD-07).
-5. Object storage with write-once retention for receipts.
-6. AI layer, starting with receipt extraction (AI-01).
-7. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
-8. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.
-9. When several people approve against one budget at the same instant, an approval can run out of retries and answer "Someone else changed this at the same moment. Please try again." It happened once in 14 runs of the test for it. Nothing is lost, but it should wait its turn instead.
+1. Rest of analytics: GST input report (claims have no tax fields), SaaS renewals (no renewal dates), policy violation rate (no policy checks yet), Excel and PDF files, reports by email (ANL-07) and questions in plain language (ANL-08).
+2. Changing the bank details encryption key without asking everyone to enter them again, and a retention rule for people who have left.
+3. Budget changes have no history yet, and there are no transfers between budgets (BUD-05), forecasts (BUD-06) or links to client billing (BUD-07).
+4. Object storage with write-once retention for receipts.
+5. AI layer, starting with receipt extraction (AI-01).
+6. Upgrade to NestJS 12, Prisma 7 and Next.js 16; this slice pins the previous majors for stability.
+7. Notification preferences (which events email you), Slack and WhatsApp channels, and a daily digest for approvers.
+8. When several people approve against one budget at the same instant, an approval can run out of retries and answer "Someone else changed this at the same moment. Please try again." It happened once in 14 runs of the test for it. Nothing is lost, but it should wait its turn instead.

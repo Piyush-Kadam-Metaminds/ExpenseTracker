@@ -228,6 +228,27 @@ One round, one fresh reviewer (correctness and security plus a harm check on the
 | 7 | nit | Keyboard focus was lost; a refused approval kept its button; one message said "Expense not found"; two comments and one sentence in the guide were too broad | Fixed |
 | 8 | nit | `PATCH /company` with nothing in it now answers 200 instead of 400 | Recorded: it changes nothing |
 
+# Review record: notifications on devices (PR #16)
+
+One fresh reviewer read the diff against APR-04, ADM-08 and the project rules, with the harm check because of the migration and the new library. "Fixed" means fixed in the commit "Fix review findings on notifications".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | The check on push addresses could be bypassed with characters such as `'` and `;` in the host, which the sending library reads differently, so the API could be pointed at machines inside its own network | Fixed: only plain host names in normal form pass; the reviewer's addresses are in the tests |
+| 2 | must-fix | Notifications stayed on screen after signing out on a shared computer, and their Approve buttons still worked | Fixed: each device has its own approval token that ends when the device is removed, and signing out closes what is showing |
+| 3 | must-fix | Without push keys the Notifications page still linked to a card that was not there | Fixed: the link shows only when push is set up |
+| 4 | should-fix | A claim that came to go over a budget after the notification was sent could be approved from it without a word | Fixed: refused, with a request to open the claim |
+| 5 | should-fix | If the browser failed to unsubscribe, the API kept the device, and signing out could wait without limit | Fixed: the API's record goes first; signing out waits at most 5 seconds |
+| 6 | should-fix | Pressing Approve on a claim already approved elsewhere said "Not approved" | Fixed: "Nothing was changed", with the reason |
+| 7 | should-fix | Messages waiting to be sent had no limit | Fixed: 5,000 per API instance, then dropped with a warning in the log |
+| 8 | should-fix | The admin page said the device must be unlocked, which is not true of every phone | Fixed: reworded |
+| 9 | should-fix | The test for deactivated people had no device in it, so it proved nothing | Fixed |
+| 10 | should-fix | Going back to an older API keeps devices that a later upgrade would send to again | Fixed: a rollback step in the guide |
+| 11 | nit | Devices were removed outside the password change's transaction and without the company filter | Fixed |
+| 12 | nit | Two keys that do not belong together were accepted at startup | Fixed: refused |
+| 13 | nit | One push host missing from the guide; wording that mentioned only email; focus lost after turning a device off; one tab undoing another | Fixed |
+| 14 | nit | Two browsers of the same kind have the same name in the list | Recorded: the date and "this device" tell most apart; naming devices can follow if people ask |
+
 # Review record: email library upgrade (PR #17)
 
 One fresh reviewer compared nodemailer 7 and 10 through the app's own mail code in about 30 situations, with the harm check because existing installations are affected. "Fixed" means fixed in the commit "Fix review findings on the email library upgrade".

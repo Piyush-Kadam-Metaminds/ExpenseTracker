@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { BankDetailsCard } from '@/components/bank-details';
 import { DelegationsCard } from '@/components/delegations';
 import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, PageHeader } from '@/components/ui';
@@ -39,6 +40,7 @@ export default function AccountPage() {
       <PageHeader title="Your account" description={`${me.name} · ${me.email}`} />
       <div className="space-y-6">
       {has('EMPLOYEE', 'MANAGER', 'FINANCE', 'ADMIN') && <DelegationsCard />}
+      {has('EMPLOYEE', 'MANAGER', 'FINANCE', 'ADMIN') && <BankDetailsCard />}
       <Card className="max-w-lg p-6">
         <h2 className="text-base font-semibold text-slate-900">Change password</h2>
         <p className="mt-1 text-sm text-slate-600">You stay signed in here. Every other device is signed out.</p>

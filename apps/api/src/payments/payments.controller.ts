@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
@@ -44,6 +44,14 @@ export class PaymentsController {
   @HttpCode(200)
   pay(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PayBatchDto) {
     return this.payments.pay(u, id, dto);
+  }
+
+  /** The file to upload to the bank. A POST, because every download is recorded. */
+  @Post(':id/bank-file')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  bankFile(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.payments.bankFile(u, id);
   }
 
   @Post(':id/cancel')

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { BankFileCard } from '@/components/bank-file-card';
 import { BatchStatusBadge } from '@/components/batch-status';
 import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, Select, Spinner } from '@/components/ui';
@@ -46,6 +47,7 @@ export default function BatchPage() {
   if (!batch) return error ? <ErrorBanner message={error} /> : <Spinner />;
   const editable = batch.status === 'OPEN' && has('FINANCE', 'ADMIN');
   const canMarkPaid = editable && !batch.paysYou;
+  const byBankFile = batch.mode === 'NEFT' || batch.mode === 'IMPS';
 
   function markPaid(e: FormEvent) {
     e.preventDefault();
@@ -75,7 +77,7 @@ export default function BatchPage() {
         </p>
       </div>
       <ErrorBanner message={error} />
-      {editable && batch.paysYou && <Notice>This batch pays you too, so someone else in finance must mark it as paid.</Notice>}
+      {editable && batch.paysYou && <Notice>This batch pays you too, so someone else in finance must download its bank file and mark it as paid.</Notice>}
 
       <Card>
         <ul className="divide-y divide-slate-100">
@@ -85,6 +87,7 @@ export default function BatchPage() {
                 <span className="font-medium text-slate-900">
                   {p.user.name}
                   {p.user.employeeCode && <span className="ml-2 font-normal text-slate-500">{p.user.employeeCode}</span>}
+                  {editable && byBankFile && batch.bankFiles && <BankDetailsNote at={p.bankDetailsAt} />}
                   {p.reference && <span className="ml-2 font-normal text-slate-500">reference {p.reference}</span>}
                 </span>
                 <span className="flex items-center gap-4">
@@ -115,6 +118,10 @@ export default function BatchPage() {
           ))}
         </ul>
       </Card>
+
+      {((canMarkPaid && byBankFile) || batch.files.length > 0) && (
+        <BankFileCard batch={batch} canDownload={canMarkPaid && byBankFile} onDownloaded={async () => show(await api<PaymentBatch>(`/payment-batches/${id}`))} />
+      )}
 
       {canMarkPaid && (
         <Card className="p-6">
@@ -178,6 +185,19 @@ export default function BatchPage() {
         </Card>
       )}
     </div>
+  );
+}
+
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+
+/** Points out missing details, and recent changes, which are worth a call before sending money. */
+function BankDetailsNote({ at }: { at: string | null }) {
+  const [now] = useState(() => Date.now());
+  if (at && now - new Date(at).getTime() > WEEK) return null;
+  return (
+    <span className="ml-2 rounded bg-amber-50 px-1.5 py-0.5 text-xs font-normal text-amber-800">
+      {at ? `bank details saved ${dateTime(at)}` : 'no bank details'}
+    </span>
   );
 }
 

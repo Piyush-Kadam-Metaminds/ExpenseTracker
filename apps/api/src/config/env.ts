@@ -3,6 +3,8 @@ export interface AppEnv {
   databaseUrl: string;
   jwtSecret: string;
   jwtExpiresIn: string;
+  /** Encrypts bank details. Losing it means everyone enters them again. */
+  bankDetailsKey: Buffer;
   port: number;
   receiptStorageDir: string;
   webAppUrl: string;
@@ -16,7 +18,7 @@ export interface AppEnv {
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
-  const missing = ['DATABASE_URL', 'JWT_SECRET'].filter((k) => !source[k]);
+  const missing = ['DATABASE_URL', 'JWT_SECRET', 'BANK_DETAILS_KEY'].filter((k) => !source[k]);
   if (missing.length) {
     throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
   }
@@ -28,6 +30,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     databaseUrl: source.DATABASE_URL as string,
     jwtSecret,
     jwtExpiresIn: source.JWT_EXPIRES_IN ?? '8h',
+    bankDetailsKey: encryptionKey(source.BANK_DETAILS_KEY as string),
     port: Number(source.PORT ?? 3001),
     receiptStorageDir: source.RECEIPT_STORAGE_DIR ?? 'storage/receipts',
     webAppUrl: (source.WEB_APP_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
@@ -37,6 +40,12 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     mailFrom: source.MAIL_FROM ?? 'IT Expense Tracker <no-reply@expense-tracker.local>',
     approvalCheckMinutes: minutes(source.APPROVAL_CHECK_MINUTES, 15),
   };
+}
+
+function encryptionKey(value: string): Buffer {
+  const key = Buffer.from(value, 'base64');
+  if (key.length !== 32) throw new Error('BANK_DETAILS_KEY must be 32 random bytes in base64. Generate one with: openssl rand -base64 32');
+  return key;
 }
 
 function minutes(value: string | undefined, fallback: number): number {

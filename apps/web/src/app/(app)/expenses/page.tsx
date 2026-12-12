@@ -1,10 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { LoadMore } from '@/components/load-more';
 import { useSession } from '@/components/session';
 import { ExpenseTable } from '@/components/expense-table';
-import { Card, EmptyState, ErrorBanner, LinkButton, PageHeader, Spinner } from '@/components/ui';
+import { Card, EmptyState, ErrorBanner, LinkButton, Notice, PageHeader, Spinner } from '@/components/ui';
 import { STATUS_LABEL } from '@/lib/format';
 import type { ExpenseStatus } from '@/lib/types';
 import { useExpenseList } from '@/lib/use-expense-list';
@@ -13,15 +14,25 @@ const FILTERS: (ExpenseStatus | 'ALL')[] = ['ALL', 'DRAFT', 'SENT_BACK', 'SUBMIT
 
 export default function MyExpensesPage() {
   const [filter, setFilter] = useState<ExpenseStatus | 'ALL'>('ALL');
-  const { has } = useSession();
+  const { me, has } = useSession();
   const canFile = has('EMPLOYEE', 'MANAGER', 'FINANCE', 'ADMIN');
   const list = useExpenseList(filter === 'ALL' ? 'view=mine' : `view=mine&status=${filter}`);
   const { items, error } = list;
 
-
   return (
     <>
       <PageHeader title="My expenses" description="Claims you have filed, newest first." action={canFile ? <LinkButton href="/expenses/new">New expense</LinkButton> : undefined} />
+      {me.needsBankDetails && (
+        <div className="mb-4">
+          <Notice>
+            Your company pays claims straight to your bank account.{' '}
+            <Link href="/account" className="font-medium underline">
+              Add your bank details
+            </Link>{' '}
+            so finance can pay you.
+          </Notice>
+        </div>
+      )}
       <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Filter by status">
         {FILTERS.map((f) => (
           <button

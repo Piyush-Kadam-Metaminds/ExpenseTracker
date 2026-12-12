@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Button, Card, ErrorBanner, Field, Input, PageHeader, Spinner } from '@/components/ui';
+import { Button, Card, ErrorBanner, Field, Input, LinkButton, PageHeader, Spinner } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { money } from '@/lib/format';
 import { useSession } from '@/components/session';
@@ -167,6 +167,16 @@ export default function OrganizationPage() {
             </form>
           </Card>
         </div>
+
+        <Card className="flex flex-wrap items-center justify-between gap-4 p-6">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Bank payment file</h2>
+            <p className="mt-1 text-sm text-slate-600">Set the layout your bank wants, so finance can pay a whole batch with one upload.</p>
+          </div>
+          <LinkButton href="/admin/bank-file" variant="secondary">
+            Bank file layout
+          </LinkButton>
+        </Card>
 
         <Card className="p-6">
           <h2 className="text-sm font-semibold text-slate-900">Expense categories</h2>

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { ExpenseAction, ExpenseStatus, PaymentBatchStatus, PaymentMode, PayoutMode, Prisma } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { fromDateString, isRealDate, toDateString, todayIn } from '../common/dates';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { BankFileService } from './bank-file.service';
 import { CreateBatchDto, ListBatchesQuery, PayBatchDto, UpdateBatchDto } from './payments.dto';
 
 type Tx = Prisma.TransactionClient;
@@ -40,6 +41,7 @@ export class PaymentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly bankFiles: BankFileService,
   ) {}
 
   async queue(actor: AuthUser) {
@@ -56,15 +58,17 @@ export class PaymentsService {
           currency: true,
           decidedAt: true,
           category: { select: { id: true, name: true } },
-          user: { select: { id: true, name: true, employeeCode: true, status: true } },
+          user: { select: { id: true, name: true, employeeCode: true, status: true, bankAccount: { select: { id: true } } } },
         },
         orderBy: [{ decidedAt: 'asc' }, { id: 'asc' }],
         take: QUEUE_LIMIT,
       });
-      type Group = { user: (typeof claims)[number]['user']; own: boolean; total: Prisma.Decimal; currency: string; claims: unknown[] };
+      type Owner = Omit<(typeof claims)[number]['user'], 'bankAccount'> & { hasBankDetails: boolean };
+      type Group = { user: Owner; own: boolean; total: Prisma.Decimal; currency: string; claims: unknown[] };
       const groups = new Map<string, Group>();
       for (const { user, ...claim } of claims) {
-        const group = groups.get(user.id) ?? { user, own: user.id === actor.id, total: new Prisma.Decimal(0), currency: claim.currency, claims: [] };
+        const { bankAccount, ...owner } = user;
+        const group = groups.get(user.id) ?? { user: { ...owner, hasBankDetails: bankAccount !== null }, own: user.id === actor.id, total: new Prisma.Decimal(0), currency: claim.currency, claims: [] };
         group.total = group.total.add(claim.amount);
         group.claims.push({ ...claim, expenseDate: toDateString(claim.expenseDate) });
         groups.set(user.id, group);
@@ -72,6 +76,8 @@ export class PaymentsService {
       return {
         groups: [...groups.values()].sort((a, b) => a.user.name.localeCompare(b.user.name)),
         shown: claims.length,
+        // Whether missing bank details matter to this company.
+        bankFiles: (await tx.bankFileSetup.count({ where: { tenantId: actor.tenantId } })) > 0,
         total: await tx.expense.count({ where }),
         corporateCard: await tx.expense.count({ where: { ...base, paymentMode: PaymentMode.CORPORATE_CARD } }),
       };
@@ -105,18 +111,37 @@ export class PaymentsService {
             id: true,
             amount: true,
             reference: true,
-            user: { select: { id: true, name: true, employeeCode: true } },
+            user: { select: { id: true, name: true, employeeCode: true, bankAccount: { select: { updatedAt: true } } } },
             expenses: { select: { id: true, merchant: true, expenseDate: true, amount: true }, orderBy: { expenseDate: 'asc' } },
           },
           orderBy: { user: { name: 'asc' } },
         },
+        files: {
+          select: { id: true, createdAt: true, people: true, total: true, createdBy: { select: { id: true, name: true } } },
+          orderBy: { createdAt: 'desc' },
+        },
       },
     });
     if (!batch) throw new NotFoundException('Payment batch not found');
+    const setup = await this.prisma.bankFileSetup.findFirst({
+      where: { tenantId: actor.tenantId },
+      select: { updatedAt: true, updatedBy: { select: { id: true, name: true } } },
+    });
     return {
       ...batch,
       payDate: toDateString(batch.payDate),
-      payouts: batch.payouts.map((p) => ({ ...p, expenses: p.expenses.map((e) => ({ ...e, expenseDate: toDateString(e.expenseDate) })) })),
+      payouts: batch.payouts.map(({ user: { bankAccount, ...user }, ...p }) => ({
+        ...p,
+        user,
+        // When they last changed, so finance can double-check a recent change. Never the details themselves.
+        bankDetailsAt: bankAccount?.updatedAt ?? null,
+        expenses: p.expenses.map((e) => ({ ...e, expenseDate: toDateString(e.expenseDate) })),
+      })),
+      bankFiles: setup !== null,
+      // Who last changed what the bank reads from which column, for finance to check before uploading.
+      layoutChange: setup && { at: setup.updatedAt, by: setup.updatedBy },
+      // The last file no longer matches the batch, the bank details or the layout.
+      fileOutdated: batch.status === PaymentBatchStatus.OPEN && batch.files.length > 0 && (await this.fileChanged(actor.tenantId, id)),
       // Nobody records a payment to themselves.
       paysYou: batch.payouts.some((p) => p.user.id === actor.id),
     };
@@ -232,6 +257,34 @@ export class PaymentsService {
     // Not awaited: a large batch means many emails, and everyone already has the notice in the app.
     void this.notifications.emailAll(notices);
     return this.get(actor, id);
+  }
+
+  /** The bank's bulk payment file for an open batch, with a record of who took it. */
+  async bankFile(actor: AuthUser, id: string) {
+    const { tenantId } = actor;
+    return this.prisma.$transaction(async (tx) => {
+      const batch = await this.lockOpen(tx, actor, id);
+      if ((await tx.payout.count({ where: { batchId: id, tenantId, userId: actor.id } })) > 0) {
+        throw new ForbiddenException('This batch pays you too, so someone else must download its bank file');
+      }
+      await this.bankFiles.assertPayDateAhead(tx, tenantId, batch.payDate);
+      const { content, record } = await this.bankFiles.compose(tx, tenantId, id);
+      await tx.bankFile.create({ data: { ...record, tenantId, batchId: id, createdById: actor.id } });
+      return { filename: `payment-batch-${batch.number}.csv`, content };
+    }, TX);
+  }
+
+  private async fileChanged(tenantId: string, id: string): Promise<boolean> {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const last = await tx.bankFile.findFirstOrThrow({ where: { batchId: id, tenantId }, orderBy: { createdAt: 'desc' }, select: { fingerprint: true } });
+        return (await this.bankFiles.compose(tx, tenantId, id)).record.fingerprint !== last.fingerprint;
+      }, TX);
+    } catch (e) {
+      // No file can be made any more, for example because someone removed their bank details.
+      if (e instanceof HttpException) return true;
+      throw e;
+    }
   }
 
   async cancel(actor: AuthUser, id: string) {

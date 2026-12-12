@@ -112,7 +112,7 @@ export function PayQueueView({ canPay }: { canPay: boolean }) {
         ) : (
           <ul className="divide-y divide-slate-100">
             {queue.groups.map((g) => (
-              <QueueRow key={g.user.id} group={g} selected={selected} disabled={busy || !canPay || g.own} onToggle={toggle} />
+              <QueueRow key={g.user.id} group={g} selected={selected} disabled={busy || !canPay || g.own} onToggle={toggle} bankFile={queue.bankFiles && (mode === 'NEFT' || mode === 'IMPS')} />
             ))}
           </ul>
         )}
@@ -126,7 +126,7 @@ export function PayQueueView({ canPay }: { canPay: boolean }) {
   );
 }
 
-function QueueRow({ group: g, selected, disabled, onToggle }: { group: QueueGroup; selected: ReadonlySet<string>; disabled: boolean; onToggle: (ids: string[], on: boolean) => void }) {
+function QueueRow({ group: g, selected, disabled, onToggle, bankFile }: { group: QueueGroup; selected: ReadonlySet<string>; disabled: boolean; bankFile: boolean; onToggle: (ids: string[], on: boolean) => void }) {
   const ids = g.claims.map((c) => c.id);
   const ticked = ids.filter((id) => selected.has(id)).length;
   return (
@@ -147,6 +147,7 @@ function QueueRow({ group: g, selected, disabled, onToggle }: { group: QueueGrou
           {g.user.name}
           {g.user.employeeCode && <span className="ml-2 font-normal text-slate-500">{g.user.employeeCode}</span>}
           {g.user.status === 'DEACTIVATED' && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-normal text-slate-600">has left</span>}
+          {bankFile && !g.user.hasBankDetails && <span className="ml-2 rounded bg-amber-50 px-1.5 py-0.5 text-xs font-normal text-amber-800">no bank details</span>}
           {g.own && <span className="ml-2 text-xs font-normal text-slate-500">your own claims; someone else in finance pays these</span>}
         </span>
         <span className="font-medium tabular-nums text-slate-900">{money(g.total, g.currency)}</span>

@@ -175,3 +175,20 @@ One round, one fresh reviewer (correctness plus a harm check on the migration, s
 | 9 | nit | The same claim sent twice in different letter case gave a misleading message | Fixed; test covers it |
 | 10 | nit | Cancelling returns claims to Approved even if they were scheduled before | Recorded as a decision in the guide |
 | 11 | nit | People who acted on a claim keep access to it after losing the finance role | Open question for the product owner; the rule is older than this change |
+
+# Review record: bank files (PR #13)
+
+One round, one fresh reviewer (correctness and security plus a harm check on the migration, the new required key and the rollback), on commit a506ca0. Fixes land in the commit that adds this section.
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | An admin could put a fixed account number where the bank reads the beneficiary's, and nobody was told | Fixed: text in a layout cannot be an account number or IFSC; finance and admins are told about every change, in the app (saved with the change) and by email; the batch shows who changed the layout and when; each download keeps the layout used. Columns can still be put in the wrong place, so finance must compare with the bank's sample (decision in the guide). Tests cover it |
+| 2 | must-fix | The stored SHA-256 of a one-person file could be matched by trying account numbers | Fixed: the fingerprint needs the encryption key and is no longer sent out; the notice no longer holds the IFSC; test covers it |
+| 3 | must-fix | A list sent where an object belongs was accepted, and could break the batch pages or leave the payment mode empty | Fixed; test covers it |
+| 4 | must-fix | The out-of-date warning disappeared when the batch stopped being paid by bank file | Fixed: it shows however the batch is paid |
+| 5 | should-fix | The warning could lead to paying twice if the old file was already uploaded | Fixed: it says to check with the bank first |
+| 6 | should-fix | Parallel requests got past the password lockout | Fixed: tries are reserved before the check, as sign-in does, also for changing the password; test covers it |
+| 7 | should-fix | The lost-key steps could silently change nothing | Fixed in the guide |
+| 8 | should-fix | The guide did not say to switch the API before the web app | Fixed in the guide |
+| 9 | nit | Saving bank details was not filtered by company in the query | Fixed |
+| 10 | nit | Finance could open the layout page, but had no link to it and its preview failed | Fixed: finance and auditors get a read-only page with the preview, linked from the batch |

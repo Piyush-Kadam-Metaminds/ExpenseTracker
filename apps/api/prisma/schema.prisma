@@ -92,6 +92,9 @@ model Tenant {
   budgets       Budget[]
   batches       PaymentBatch[]
   payouts       Payout[]
+  bankAccounts  BankAccount[]
+  bankFiles     BankFile[]
+  bankFileSetup BankFileSetup?
 }
 
 model User {
@@ -140,6 +143,9 @@ model User {
   payouts       Payout[]
   batchesMade   PaymentBatch[]     @relation("BatchCreator")
   batchesPaid   PaymentBatch[]     @relation("BatchPayer")
+  bankAccount   BankAccount?
+  bankFiles     BankFile[]
+  bankSetups    BankFileSetup[]
 
   @@unique([tenantId, employeeCode])
   @@index([tenantId])
@@ -370,6 +376,7 @@ model PaymentBatch {
   updatedAt   DateTime           @updatedAt
 
   payouts Payout[]
+  files   BankFile[]
 
   @@unique([tenantId, number])
   @@index([tenantId, status])
@@ -428,6 +435,8 @@ enum NotificationType {
   APPROVAL_REMINDER
   APPROVAL_ESCALATED
   BUDGET_ALERT
+  BANK_DETAILS_CHANGED
+  BANK_FILE_LAYOUT_CHANGED
 }
 
 // In-app notification; the same event is also emailed.
@@ -538,4 +547,54 @@ model ExpenseApproval {
   @@unique([expenseId, position])
   @@index([tenantId, approverId, status])
   @@index([tenantId, status, pendingSince])
+}
+
+// Where one employee is reimbursed. Only they can enter it.
+model BankAccount {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId    String   @unique @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Holder name, account number and IFSC, encrypted by the API (see common/vault.ts).
+  sealed    String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+}
+
+// How the company's bank wants its bulk payment file.
+model BankFileSetup {
+  tenantId      String   @id @db.Uuid
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Checked by the API before it is saved; its shape is BankFileLayout in payments/bank-file.ts.
+  layout        Json
+  // The company's own account number and IFSC, encrypted.
+  sealedAccount String?
+  updatedById   String?  @db.Uuid
+  updatedBy     User?    @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt     DateTime @updatedAt
+}
+
+// One download of a batch's bank file. The file itself is not kept, only its keyed fingerprint and
+// the layout it was made with, so a tampered layout can be traced after it has been put back.
+model BankFile {
+  id            String       @id @default(uuid()) @db.Uuid
+  tenantId      String       @db.Uuid
+  tenant        Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  batchId       String       @db.Uuid
+  batch         PaymentBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  people        Int
+  total         Decimal      @db.Decimal(16, 2)
+  fingerprint   String
+  layout        Json
+  // The company account at the time, encrypted like BankFileSetup.sealedAccount.
+  sealedAccount String?
+  createdById   String?      @db.Uuid
+  createdBy     User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt     DateTime     @default(now())
+
+  @@index([batchId, createdAt])
+  @@index([tenantId])
 }

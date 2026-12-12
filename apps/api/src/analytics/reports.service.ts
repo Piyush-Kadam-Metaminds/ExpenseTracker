@@ -10,7 +10,7 @@ import { Scope } from './slice';
 import { toXlsx } from './xlsx';
 
 const MAX_SHEET = 50_000;
-/** Up to 300 pages. Longer lists are no use on paper, and take long to lay out. */
+/** Often around 300 pages. Longer lists are no use on paper, and take long to lay out. */
 const MAX_PDF = 5_000;
 /** A spreadsheet has room for what the page folds into "the rest". */
 const ALL = { each: 1_000, vendors: 1_000, budgets: 1_000 };
@@ -85,13 +85,13 @@ export class ReportsService {
 
   async summaryXlsx(actor: AuthUser, q: SliceQuery): Promise<Buffer> {
     const { spend, budgets, company, filters } = await this.analytics.summary(actor, q, ALL);
-    const lines = (title: string, heading: string, b: Breakdown): Table => ({
+    const lines = (title: string, heading: string, share: string, b: Breakdown): Table => ({
       title,
       columns: [
         { heading, kind: 'text', width: 40 },
         { heading: 'Claims', kind: 'count', width: 10 },
         { heading: `Spend (${spend.currency})`, kind: 'money', width: 18 },
-        { heading: 'Share of spend', kind: 'percent', width: 15 },
+        { heading: share, kind: 'percent', width: 22 },
       ],
       rows: [...b.top, ...(b.rest ? [{ name: countText(b.rest.groups, 'other', 'others'), ...b.rest }] : [])].map((l): Value[] => [l.name, l.count, l.total.toFixed(2), b.total.gt(0) ? l.total.div(b.total).toNumber() : null]),
     });
@@ -102,7 +102,7 @@ export class ReportsService {
           { heading: 'Figure', kind: 'text', width: 40 },
           { heading: 'Claims', kind: 'count', width: 10 },
           { heading: `Amount (${spend.currency})`, kind: 'money', width: 18 },
-          { heading: 'Hours', kind: 'count', width: 10 },
+          { heading: 'Hours', kind: 'hours', width: 10 },
         ],
         rows: [
           ['Spend', spend.count, spend.total.toFixed(2), null],
@@ -122,8 +122,8 @@ export class ReportsService {
         ],
         rows: spend.overTime.points.map((p) => [p.from, p.to, p.count, p.total.toFixed(2)]),
       },
-      ...BREAKDOWNS.filter(([d]) => spend.by[d].top.length > 0 && !(spend.scope === 'own' && d === 'employee')).map(([d, title, heading]) => lines(title, heading, spend.by[d])),
-      ...spend.it.map((c) => lines(vendorsTitle(c.code), 'Merchant', c.vendors)),
+      ...BREAKDOWNS.filter(([d]) => spend.by[d].top.length > 0 && !(spend.scope === 'own' && d === 'employee')).map(([d, title, heading]) => lines(title, heading, d === 'client' ? 'Share of billable spend' : 'Share of spend', spend.by[d])),
+      ...spend.it.map((c) => lines(vendorsTitle(c.code), 'Merchant', 'Share of this category', c.vendors)),
       ...(budgets.items.length > 0 ? [budgetTable(budgets)] : []),
     ];
     const about = aboutOf(actor, q, spend.scope, company, named(filters, spend.by.employee), 'Approved claims, by expense date. Budgets cover their own full periods.');
@@ -152,8 +152,8 @@ export class ReportsService {
         figures: [
           { label: 'Spend', value: moneyText(spend.total, currency), note: `${countText(spend.count)}. ${period(spend.previous)}: ${compared}` },
           { label: 'Awaiting approval', value: moneyText(spend.awaiting.total, currency), note: `${countText(spend.awaiting.count)}, not counted as spend yet` },
-          { label: 'Typical time to approve', value: duration(spend.times.approvalHours), note: `Half of ${countText(spend.times.approvals)} were quicker, from the last submission` },
-          { label: 'Typical time to pay', value: duration(spend.times.paymentHours), note: `Half of ${countText(spend.times.payments)} were quicker, after approval, without corporate cards` },
+          { label: 'Typical time to approve', value: duration(spend.times.approvalHours), note: spend.times.approvals === 0 ? 'Nothing approved yet' : `Half of ${countText(spend.times.approvals)} were quicker, from the last submission` },
+          { label: 'Typical time to pay', value: duration(spend.times.paymentHours), note: spend.times.payments === 0 ? 'Nothing paid yet' : `Half of ${countText(spend.times.payments)} were quicker, after approval, without corporate cards` },
         ],
         overTime: {
           title: daily ? 'Spend per day' : 'Spend per month',

@@ -7,8 +7,8 @@ import { withoutControls } from './report';
 const FONTS = join(__dirname, '../../assets/fonts');
 const SCRIPTS = ['Devanagari', 'Bengali', 'Gujarati', 'Gurmukhi', 'Kannada', 'Malayalam', 'Oriya', 'Tamil', 'Telugu'] as const;
 type Script = (typeof SCRIPTS)[number];
-/** The punctuation that Indian scripts share is in the Devanagari block. */
-const SCRIPT_OF = SCRIPTS.map((s): [Script, RegExp] => [s, new RegExp(`\\p{Script=${s}}`, 'u')]);
+/** The full stops । and ॥ belong to no single script in Unicode; the Devanagari font has them. */
+const SCRIPT_OF = SCRIPTS.map((s): [Script, RegExp] => [s, new RegExp(s === 'Devanagari' ? '[\\p{Script=Devanagari}\u0964\u0965]' : `\\p{Script=${s}}`, 'u')]);
 
 /** Read once, on the first PDF. */
 const files = new Map<string, Buffer>();
@@ -110,7 +110,8 @@ export class PdfText {
 const ASCENT = 1.069;
 const LETTERS = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
-function runs(text: string, style: Style): Run[] {
+/** The text cut where the font has to change. */
+export function runs(text: string, style: Style): Run[] {
   const latin = style.bold ? 'NotoSans-SemiBold' : 'NotoSans-Regular';
   // Nearly everything.
   if (/^[ -ɏ‐-…₹]*$/.test(text)) return text ? [{ font: latin, text }] : [];

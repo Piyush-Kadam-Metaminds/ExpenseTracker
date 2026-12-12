@@ -28,7 +28,12 @@ export async function toXlsx(tables: Table[], about: About, currency: string): P
     `<Relationships xmlns="${PACKAGE_RELS}">${numbered.map((s) => `<Relationship Id="rId${s.n}" Type="${OFFICE_RELS}/worksheet" Target="worksheets/sheet${s.n}.xml"/>`).join('')}<Relationship Id="rId${numbered.length + 1}" Type="${OFFICE_RELS}/styles" Target="styles.xml"/></Relationships>`,
   );
   add('xl/styles.xml', styles(currency));
-  for (const s of numbered) zip.addReadStream(Readable.from(sheetXml(s), { objectMode: false }), `xl/worksheets/sheet${s.n}.xml`);
+  for (const s of numbered) {
+    const sheet = Readable.from(sheetXml(s), { objectMode: false });
+    // yazl does not listen for these, and an unheard error would stop the whole API.
+    sheet.on('error', (e) => (zip.outputStream as Readable).destroy(e));
+    zip.addReadStream(sheet, `xl/worksheets/sheet${s.n}.xml`);
+  }
   zip.end();
 
   const parts: Buffer[] = [];
@@ -48,13 +53,13 @@ const ABOUT_COLUMNS: Column[] = [
 const ROWS_AT_ONCE = 500;
 
 /** Positions in the cellXfs list below. */
-const STYLE: Record<Kind | 'heading', number> = { text: 0, heading: 1, date: 2, money: 3, count: 4, percent: 5 };
+const STYLE: Record<Kind | 'heading', number> = { text: 0, heading: 1, date: 2, money: 3, count: 4, percent: 5, hours: 6 };
 
 function styles(currency: string): string {
   // Excel groups digits by thousands unless told otherwise; rupees are grouped in lakhs and crores.
   const money = currency === 'INR' ? '[>=10000000]##\\,##\\,##\\,##0.00;[>=100000]##\\,##\\,##0.00;##,##0.00' : '#,##0.00';
   const format = (id: number, extra = '') => `<xf numFmtId="${id}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"${extra}/>`;
-  return `<styleSheet xmlns="${SHEET_ML}"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd\\-mmm\\-yyyy"/><numFmt numFmtId="165" formatCode="${escape(money)}"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>${format(164)}${format(165)}${format(3)}${format(9)}</cellXfs></styleSheet>`;
+  return `<styleSheet xmlns="${SHEET_ML}"><numFmts count="3"><numFmt numFmtId="164" formatCode="dd\\-mmm\\-yyyy"/><numFmt numFmtId="165" formatCode="${escape(money)}"/><numFmt numFmtId="166" formatCode="#,##0.0"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>${format(164)}${format(165)}${format(3)}${format(9)}${format(166)}</cellXfs></styleSheet>`;
 }
 
 /** Written a few hundred rows at a time, so a large register neither blocks other requests nor sits in memory twice. */

@@ -134,7 +134,7 @@ function Analytics() {
       <PageHeader
         title="Analytics"
         description={`${who ?? 'Approved spend'}, by expense date. Choose any bar to see only its claims.`}
-        action={complete && <Downloads key={query} query={query} />}
+        action={complete && <Downloads query={query} />}
       />
 
       <div ref={filters} tabIndex={-1} role="group" aria-label="Period and filters" className="mb-6 flex flex-wrap items-center gap-2 outline-none">
@@ -287,7 +287,7 @@ function Figures({ spend }: { spend: Spend }) {
     <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <Figure label="Spend" value={money(total, currency)} notes={[claims(count), compared]} />
       <Figure label="Awaiting approval" value={money(awaiting.total, currency)} notes={[claims(awaiting.count), 'Not counted as spend yet']} />
-      <Figure label="Typical time to approve" value={duration(times.approvalHours)} notes={[`Half of ${claims(times.approvals)} were quicker`, 'From the last submission']} />
+      <Figure label="Typical time to approve" value={duration(times.approvalHours)} notes={[times.approvals === 0 ? 'Nothing approved yet' : `Half of ${claims(times.approvals)} were quicker`, 'From the last submission']} />
       <Figure label="Typical time to pay" value={duration(times.paymentHours)} notes={[times.payments === 0 ? 'Nothing paid yet' : `Half of ${claims(times.payments)} were quicker`, 'After approval, without corporate cards']} />
     </dl>
   );
@@ -437,6 +437,7 @@ function Downloads({ query }: { query: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { label, path, formats } = REPORT[report];
+  useEffect(() => setError(null), [query]);
 
   async function download(format: keyof typeof FORMAT) {
     if (busy) return;
@@ -457,7 +458,7 @@ function Downloads({ query }: { query: string }) {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) {
-      setError(errorMessage(e));
+      setError(`${label}: ${errorMessage(e)}`);
     } finally {
       setBusy(null);
     }
@@ -478,7 +479,7 @@ function Downloads({ query }: { query: string }) {
           {Object.entries(REPORT).map(([key, r]) => <option key={key} value={key}>{r.label}</option>)}
         </Select>
         {formats.map((f) => (
-          <Button key={f} type="button" variant="secondary" aria-label={`Download ${label.toLowerCase()} as ${FORMAT[f]}`} onClick={() => void download(f)}>
+          <Button key={f} type="button" variant="secondary" className={busy ? 'opacity-50' : undefined} aria-disabled={busy !== null} aria-label={`Download ${label.toLowerCase()} as ${FORMAT[f]}`} onClick={() => void download(f)}>
             {FORMAT[f]}
           </Button>
         ))}

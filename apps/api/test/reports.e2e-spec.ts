@@ -1,7 +1,8 @@
 import { INestApplication } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { inflateRawSync } from 'node:zlib';
-import { PdfText } from '../src/analytics/pdf-text';
+import { PdfText, runs } from '../src/analytics/pdf-text';
+import { toXlsx } from '../src/analytics/xlsx';
 import { categoryId, createApp, invite, registerCompany, Session } from './helpers';
 
 const RANGE = 'from=2026-04-01&to=2026-06-30';
@@ -161,6 +162,9 @@ describe('Report files', () => {
       const rows = (await workbook(s, 'claims.xlsx'))['Expense register'];
       expect(rows.reduce((sum, r) => sum + Number(r.Amount.slice(3)), 0)).toBe(total);
       expect(rows.some((r) => 'Description' in r || 'Payment reference' in r)).toBe(s === fin);
+      const csv = (await get(s, 'claims.csv')).body.toString().trim().split('\r\n').slice(1);
+      expect(csv).toHaveLength(rows.length);
+      rows.forEach((r, i) => expect(csv[i]).toContain(r['Claim ID'].slice(2)));
       const summary = await workbook(s, 'summary.xlsx');
       expect(summary.Summary[0]).toEqual({ Figure: 't:Spend', Claims: `n4:${rows.length}`, 'Amount (INR)': `n3:${total}.00` });
       expect('Employees' in summary).toBe(s === fin || s === lead);
@@ -227,6 +231,24 @@ describe('Report files', () => {
     expect(total).toBeGreaterThan(3);
     // Headings on every page.
     expect(pages.filter((l) => l === 'Merchant')).toHaveLength(total);
+  });
+
+  it('draw Indian full stops, and keep a summary of very long names on its pages', async () => {
+    const wide = (i: number) => `${i} ${'W'.repeat(115)}`;
+    await prisma.expense.createMany({ data: Array.from({ length: 12 }, (_, i) => data(dev, 100 - i, { merchant: i === 0 ? 'शर्मा एंड संस। শর্মা॥' : wide(i) })) });
+    const line = jest.spyOn(PdfText.prototype, 'line');
+    const { body } = await get(fin, 'summary.pdf');
+    const lowest = Math.max(...line.mock.calls.filter((c) => !/^Page |Spend summary$/.test(c[0])).map((c) => c[1].y));
+    line.mockRestore();
+    expect(lowest).toBeLessThan(842 - 34 - 8);
+    // Noto Sans has no glyph for these two; the Devanagari font does.
+    expect(body.toString('latin1')).toMatch(/NotoSansDevanagari/);
+    expect(runs('।॥', { size: 8 }).map((r) => r.font)).toEqual(['NotoSansDevanagari-Regular']);
+  });
+
+  it('fail on their own when a sheet cannot be written, without stopping the API', async () => {
+    const value = { toString: () => { throw new Error('broken cell'); } } as unknown as string;
+    await expect(toXlsx([{ title: 'T', columns: [{ heading: 'A', kind: 'text', width: 9 }], rows: [[value]] }], [], 'INR')).rejects.toThrow('broken cell');
   });
 
   it('refuse a PDF of more than 5,000 claims but make the workbook', async () => {

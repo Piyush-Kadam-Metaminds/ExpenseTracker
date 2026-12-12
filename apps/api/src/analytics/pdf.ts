@@ -43,7 +43,7 @@ function cover(p: Page, company: string, title: string, about: About) {
   for (const [label, value] of about) {
     const at = p.y;
     p.text.line(label, { x: MARGIN, y: at }, { size: 8.5, color: SOFT });
-    paragraph(p, value, { size: 8.5 }, p.width - 90, MARGIN + 90);
+    paragraph(p, value.trim() || '(blank)', { size: 8.5 }, p.width - 90, MARGIN + 90);
   }
   p.y += 14;
 }
@@ -207,7 +207,12 @@ function drawOverTime(p: Page, { title, points }: SummaryPdf['overTime'], curren
 
 const NAME: Style = { size: 8 };
 const BAR_ROW = 9;
-const named = (p: Page, name: string, width: number) => p.text.wrap(name, width * 0.58, NAME);
+/** So that ten bars always fit on a page. The registers and the Excel file have the whole name. */
+const MAX_NAME_LINES = 4;
+function named(p: Page, name: string, width: number): string[] {
+  const lines = p.text.wrap(name, width * 0.58, NAME);
+  return lines.length <= MAX_NAME_LINES ? lines : [...lines.slice(0, MAX_NAME_LINES - 1), `${lines[MAX_NAME_LINES - 1]}…`];
+}
 const rowHeight = (lines: number) => lines * NAME.size * 1.35 + BAR_ROW;
 const barsHeight = (p: Page, s: Bars, width: number) => 24 + s.bars.reduce((sum, b) => sum + rowHeight(named(p, b.name, width).length), 0) + (s.rest ? rowHeight(1) : 0) + 14;
 

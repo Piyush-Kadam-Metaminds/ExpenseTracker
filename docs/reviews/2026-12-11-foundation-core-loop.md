@@ -274,3 +274,22 @@ One round, one fresh reviewer (correctness plus a harm check, because the helper
 | 6 | nit | Calling the helper inside itself failed only after 10 seconds, with a misleading message | Fixed: it fails at once |
 | 7 | nit | Giving up on a turn looked like an ordinary clash and was not logged | Fixed: its own message, and a warning in the log |
 | 8 | nit | Receipt uploads stay in memory while they wait | Recorded: at most 10 MB each for at most 10 seconds |
+
+# Review record: Excel and PDF reports (PR #19)
+
+One round, one fresh reviewer (correctness plus a harm check, because of the new libraries and fonts), on commit 88ed53b. "Fixed" means fixed in the commit "Fix review findings on report files".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | The guide gave a typical page count as a maximum, and said every file states what it covers, which the CSV does not | Fixed: wording |
+| 2 | must-fix | The Indian full stops । and ॥ printed as empty boxes in PDFs | Fixed, with a test |
+| 3 | should-fix | An error while writing a sheet would stop the whole API | Fixed: only that download fails, with a test |
+| 4 | should-fix | Ten very long names could run off the page of the PDF summary | Fixed: names there stop after four lines, with a test; registers and Excel have the whole name |
+| 5 | should-fix | Two of the largest PDFs at once take about 780 MB of memory | Recorded: 1 GB for each instance is in the deployment steps |
+| 6 | should-fix | Waits under half an hour showed as 0 hours in Excel | Fixed: one decimal |
+| 7 | should-fix | "Share of spend" was the share of billable spend or of one category on some sheets | Fixed: the headings say which |
+| 8 | should-fix | The test that compares with the CSV never downloaded it | Fixed |
+| 9 | nit | "Half of 0 claims were quicker"; an empty merchant filter printed over the next line | Fixed |
+| 10 | nit | Download buttons ignored clicks silently while busy, and errors did not say which file failed or were lost after a filter change | Fixed |
+| 11 | nit | Negative rupees are grouped by thousands in Excel | Recorded: Excel allows too few rules in one number format; the values are right |
+| 12 | nit | The CSV file names changed | Recorded: now the same pattern as the other files |

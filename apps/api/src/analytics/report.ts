@@ -1,6 +1,6 @@
 /** What a report file says, before it becomes a spreadsheet or a PDF. */
 
-export type Kind = 'text' | 'date' | 'money' | 'count' | 'percent';
+export type Kind = 'text' | 'date' | 'money' | 'count' | 'percent' | 'hours';
 /** Dates are YYYY-MM-DD and amounts are decimal text, exactly as stored. */
 export type Value = string | number | null;
 

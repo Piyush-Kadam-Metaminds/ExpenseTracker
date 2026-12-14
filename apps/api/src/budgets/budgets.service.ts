@@ -70,6 +70,17 @@ export class BudgetsService {
     return { items: rows.map((b) => present(b, usage.get(b.id)!)), total: all.length };
   }
 
+  /** Of the company's budgets that run today: how many are overspent or past an alert, and the fullest of those. */
+  async needingAttention(tx: Prisma.TransactionClient, tenantId: string, today: Date, limit: number) {
+    const all = await tx.budget.findMany({ where: { tenantId, startDate: { lte: today }, endDate: { gte: today } }, include: BUDGET_INCLUDE });
+    const usage = await usageOfMany(tx, tenantId, all);
+    const share = (b: BudgetRow) => used(usage.get(b.id)!).div(b.allocated);
+    const over = all.filter((b) => used(usage.get(b.id)!).gt(b.allocated));
+    const near = all.filter((b) => !over.includes(b) && levelReached(b.thresholds, b.allocated, usage.get(b.id)!) > 0);
+    const fullest = [...over, ...near].sort((a, b) => share(b).comparedTo(share(a))).slice(0, limit);
+    return { running: all.length, over: over.length, near: near.length, fullest: fullest.map((b) => present(b, usage.get(b.id)!)) };
+  }
+
   async create(actor: AuthUser, dto: CreateBudgetDto) {
     if (!isRealDate(dto.date)) throw new BadRequestException('date is not a real date');
     await this.assertRefs(actor.tenantId, dto);

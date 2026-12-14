@@ -10,6 +10,7 @@ import type { Role } from '@/lib/types';
 import { useSession } from './session';
 
 const NAV: { href: string; label: string; roles?: Role[]; only?: 'approves' | 'seesBudgets' }[] = [
+  { href: '/overview', label: 'Overview', roles: ['FINANCE', 'ADMIN', 'AUDITOR'] },
   { href: '/expenses', label: 'My expenses' },
   { href: '/approvals', label: 'Approvals', only: 'approves' },
   { href: '/finance', label: 'Payouts', roles: ['FINANCE', 'ADMIN', 'AUDITOR'] },

@@ -93,7 +93,7 @@ export default function ApproveFromEmailPage() {
               {claim.department && <Detail label="Department">{claim.department}</Detail>}
               {claim.project && <Detail label="Project">{claim.project}</Detail>}
               {claim.description && <Detail label="Description">{claim.description}</Detail>}
-              <Detail label="Receipts">{claim.receipts === 0 ? 'None attached' : `${claim.receipts} attached. Sign in to open them`}</Detail>
+              <Detail label="Receipts">{claim.receipts === 0 ? (claim.missingReceiptReason ? `Declared missing: ${claim.missingReceiptReason}` : 'None attached') : `${claim.receipts} attached. Sign in to open them`}</Detail>
             </dl>
             {!done && <Breaches items={view.brokenRules} />}
             {!done && view.mustOpen === 'SIGN_OFF' && view.brokenRules.some((b) => b.effect === 'EXTRA_APPROVAL') && (

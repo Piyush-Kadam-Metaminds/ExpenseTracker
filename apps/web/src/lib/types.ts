@@ -24,7 +24,7 @@ export interface Me {
 /** The signed-in person's own; never the full account number. */
 export interface BankDetails { holderName: string; ending: string; ifsc: string; updatedAt: string }
 
-export interface Company { id: string; name: string; approvalSlaHours: number; emailApprovals: boolean; gstin: string | null }
+export interface Company { id: string; name: string; approvalSlaHours: number; emailApprovals: boolean; gstin: string | null; receiptDeclarationUpTo: string }
 
 /** What an Approve link shows before the claim is approved. */
 export interface ApprovalLinkView {
@@ -42,6 +42,7 @@ export interface ApprovalLinkView {
     department: string | null;
     project: string | null;
     receipts: number;
+    missingReceiptReason: string | null;
   };
   /** Why approving here would be refused: finance signs off an overrun in the app, or a budget has no room. */
   mustOpen: 'SIGN_OFF' | 'BLOCKED' | null;
@@ -219,6 +220,7 @@ export interface ExpenseListItem {
   expectedPayDate: string | null;
   /** Spending rules it broke when it was submitted. */
   brokenRules: number;
+  missingReceiptReason: string | null;
   _count: { receipts: number };
 }
 
@@ -259,6 +261,7 @@ export interface Expense {
   details: Details;
   /** Names of the fields still needed to submit. */
   missingDetails: string[];
+  missingReceiptReason: string | null;
   /** Spending rules it breaks: as it stands while its owner can change it, else as it was submitted. */
   breaches: Breach[];
   department: Ref | null;
@@ -275,7 +278,7 @@ export interface Expense {
   events: ExpenseEvent[];
   /** The payment batch that is paying or has paid it. */
   batch: { id: string; number: number; mode: PayoutMode; payDate: string } | null;
-  permissions: { canEdit: boolean; canDecide: boolean; canSchedule: boolean; canPay: boolean; canEditGst: boolean };
+  permissions: { canEdit: boolean; canDecide: boolean; canSchedule: boolean; canPay: boolean; canEditGst: boolean; canDeclareReceipt: boolean };
 }
 
 export type PayoutMode = 'NEFT' | 'IMPS' | 'UPI' | 'CHEQUE' | 'PAYROLL';

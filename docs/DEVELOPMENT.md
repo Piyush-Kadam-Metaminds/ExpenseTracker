@@ -13,7 +13,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Organization | Company profile, departments, projects with client and billable flag | ORG-01 (no PAN or address), ORG-04 (no start and end dates) |
 | Employees | Invite, edit, roles, reporting manager, deactivate (pending approvals move to the person's own manager) | EMP-01 (no CSV yet), EMP-02 (no phone number or cost centre), EMP-03 (not one person on several projects), EMP-04, EMP-06 |
 | Expenses | Create and delete drafts, edit drafts and sent-back claims, submit, status tracking, full history (a submitted claim can no longer be deleted) | EXP-01, EXP-03, EXP-11, EXP-12 |
-| Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default 500 in the company's base currency) | RCP-01, RCP-07 (local disk, not write-once yet) |
+| Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default 500 in the company's base currency). Up to an amount that admins set on the Organization page, a claim whose receipt is lost can go without it, with a reason that approvers, the history and the register show | RCP-01, RCP-06, RCP-07 (local disk, not write-once yet) |
 | Approvals | Multi-level chains from admin rules matched on amount, category, department, project and grade; steps are reporting manager, project manager, department head, finance or a named person. Steps nobody fills, the filer, or a repeat approver are skipped with the reason shown. Without a matching rule the reporting manager approves. Approve, send back or reject (comment required for the last two); nobody approves their own claim. Admins manage rules on the Approval rules page (auditors see it read-only) and set department heads and project managers on Organization; each claim shows its approval path | APR-01, APR-02, APR-03, APR-09 |
 | Delegation | From the account page, an approver hands their approvals to a colleague between two dates; admins can do it for anyone. The delegate sees and decides claims waiting on that person by name, marked "for X", and the history says who they acted for. Cancelled or ended delegations give no access | APR-05 |
 | Bulk approval | Tick claims in the Approvals list and approve them together, with an optional shared comment. Each is checked, recorded and notified as if approved alone; the ones that could not be approved are listed with the reason | APR-04 |
@@ -295,6 +295,20 @@ SET app.system = 'on';
 UPDATE "Expense" SET "policyFlags" = '[]' WHERE "policyFlags" <> '[]' AND "submittedAt" >= '2026-12-15 10:00';
 ```
 
+### Missing receipts
+
+Run `prisma migrate deploy`, then start the new API, then the new web app. The two migrations add a column each, to companies and to claims, without rewriting the tables. Each waits for running queries on its table while others wait behind it, so a long report can hold the app up for a few seconds.
+
+To go back, switch both to the older version. It asks for a receipt again on drafts and sent-back claims. Claims already submitted with a reason go on, and only their history shows it.
+
+The older version does not remove a reason when the receipt is added or the claim is changed. Before coming forward again, with the API stopped, do that as the owner. People then declare again on their drafts:
+
+```sql
+SET app.system = 'on';
+UPDATE "Expense" e SET "missingReceiptReason" = NULL WHERE e."missingReceiptReason" IS NOT NULL
+  AND (e."status" IN ('DRAFT', 'SENT_BACK') OR EXISTS (SELECT 1 FROM "Receipt" r WHERE r."expenseId" = e."id"));
+```
+
 ### The audit log
 
 Database triggers write the log, in the same transaction as the change. So no code path can forget it, and a change that cannot be logged is not made. The API's role can only read it. A change or deletion by the owner is refused too, which stops mistakes. It cannot stop an owner who first switches the triggers off, so keep that login to very few people.
@@ -467,6 +481,7 @@ These were settled by the working session and can be overruled.
 | 2026-12-14 | A subscription leaves the list when no approved claim came for about twice its billing period (62 days for monthly, 186 for quarterly), and one paid yearly 90 days after its renewal date passed (400 days after the last claim when that date is not known) | A forgotten renewal should be seen for a while, and one that ended should not stay for ever |
 | 2026-12-14 | The IT spend report downloads as Excel only, and its links lead to the claims in Analytics | It is four lists with many columns. The claims themselves download as PDF and CSV from Analytics (ANL-06) |
 | 2026-12-14 | Cloud bills count in the month they are for, everything else by expense date | Two bills are often paid in one month, which would show a jump that is not there |
+| 2026-12-14 | No company accepts a reason instead of a receipt until an admin sets an amount | A company may not want it at all, and GST credit needs the bill |
 | 2026-12-12 | People schedule reports only for themselves, and what a report holds is decided when it is sent | Nobody is sent figures they may not see, and a role taken away counts from the next report. Once sent, a file is out of the app's control; the mail says so |
 | 2026-12-12 | Scheduled reports cover the whole of what the person sees, without filters, and leave out CSV | Filters can name a project or person who is gone by then; CSV is for programs. Both can follow if people ask |
 | 2026-12-12 | A report may, rarely, arrive more than once, but is not silently lost: after a long stop the account page names the latest period that was skipped, and the log has every one | Recording it before the mail server has accepted it would lose it when anything fails in between |
@@ -492,7 +507,7 @@ Must items come first, in the order we plan to build them. We went through the B
 
 1. Spending rules that need more than one claim or a list kept elsewhere: hotel limits by city, class of travel by grade, meals for each person in a day (today one claim at a time), gifts for each client in a year, a cloud bill that jumps from one month to the next, late cabs, an asset record for each hardware purchase, a check for two tools that do the same, and paying back training when someone leaves early.
 2. AI layer, starting with reading receipts (RCP-04, EXP-02), then questions in plain language (ANL-08) and the rest of the AI section.
-3. Grouping claims into one report, such as a trip (EXP-04), the missing-receipt declaration (RCP-06), and claims in a currency other than the company's (EXP-01).
+3. Grouping claims into one report, such as a trip (EXP-04), and claims in a currency other than the company's (EXP-01).
 4. Google and Microsoft sign-in (AUTH-02), checking new passwords against known leaks (AUTH-04), changing an email address, and freeing an address that someone registered without ever confirming it.
 5. Setup wizard (ORG-02), CSV or Excel upload of employees (EMP-01), cost centres (ADM-02), the admin's overview of open work (ADM-01), and the missing fields: company PAN and address (ORG-01), project start and end dates (ORG-04), phone number (EMP-02) and several projects for one person (EMP-03).
 6. Object storage with write-once retention for receipts (RCP-07), and the iOS and Android app with camera capture and cropping (RCP-02).

@@ -4,7 +4,7 @@ import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
 import { FILERS } from '../common/roles';
 import { ReceiptsService } from '../receipts/receipts.service';
-import { BulkApproveDto, CheckExpenseDto, CommentDto, CreateExpenseDto, GstDto, ListExpensesQuery, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
+import { BulkApproveDto, CheckExpenseDto, CommentDto, CreateExpenseDto, GstDto, ListExpensesQuery, MissingReceiptDto, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
 import { ExpensesService } from './expenses.service';
 
 @Controller('expenses')
@@ -42,6 +42,13 @@ export class ExpensesController {
   @Roles(...FILERS)
   update(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateExpenseDto) {
     return this.expenses.update(u, id, dto);
+  }
+
+  /** Declares that the receipt is missing, with the reason. */
+  @Put(':id/missing-receipt')
+  @Roles(...FILERS)
+  missingReceipt(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MissingReceiptDto) {
+    return this.expenses.declareMissingReceipt(u, id, dto.reason);
   }
 
   @Put(':id/gst')

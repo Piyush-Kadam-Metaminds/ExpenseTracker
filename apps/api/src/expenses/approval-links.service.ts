@@ -42,6 +42,7 @@ export class ApprovalLinksService {
         department: e.department?.name ?? null,
         project: e.project?.name ?? null,
         receipts: e.receipts.length,
+        missingReceiptReason: e.missingReceiptReason,
       },
       // Set when pressing Approve here would be refused, so the page can send them to the claim instead.
       mustOpen: mustOpenToApprove(over, e.breaches, actor.roles, last),

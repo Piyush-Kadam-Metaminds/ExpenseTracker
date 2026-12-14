@@ -77,6 +77,7 @@ const FIELD_LABEL: Record<string, string> = {
   merchants: 'Approved merchants',
   mimeType: 'File type',
   minAmount: 'From amount',
+  missingReceiptReason: 'Why there is no receipt',
   mode: 'Paid by',
   ownerId: 'Owner',
   p256dh: 'First key',
@@ -88,6 +89,7 @@ const FIELD_LABEL: Record<string, string> = {
   people: 'Number of people',
   policyFlags: 'Spending rules broken',
   projectId: 'Project',
+  receiptDeclarationUpTo: 'Reason instead of a receipt up to',
   receiptRequiredAbove: 'Receipt needed above',
   recoveryCodes: 'Recovery codes',
   resetTokenHash: 'Password reset link',
@@ -104,7 +106,7 @@ const FIELD_LABEL: Record<string, string> = {
 };
 /** Where the claim's own history says it in a way that does not fit before "claim". */
 const CLAIM_VERB: Record<string, string> = { CREATED: 'Added', CHANGED: 'Changed', DELETED: 'Removed', SCHEDULED: 'Scheduled payment of' };
-const AMOUNTS = new Set(['amount', 'allocated', 'cgst', 'igst', 'limit', 'minAmount', 'receiptRequiredAbove', 'sgst', 'total']);
+const AMOUNTS = new Set(['amount', 'allocated', 'cgst', 'igst', 'limit', 'minAmount', 'receiptDeclarationUpTo', 'receiptRequiredAbove', 'sgst', 'total']);
 const words = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/([A-Z])/g, (c) => ` ${c.toLowerCase()}`);
 const sentence = (code: string) => code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ');
 export const fieldLabel = (field: string) => FIELD_LABEL[field] ?? words(field);

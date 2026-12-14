@@ -38,15 +38,17 @@ function ExpenseDetail() {
   }, [load]);
 
   /** Runs an action, shows its error, and replaces the expense with the API's answer. */
-  async function act(fn: () => Promise<Expense | void>) {
+  async function act(fn: () => Promise<Expense | void>): Promise<boolean> {
     setBusy(true);
     setError(null);
     try {
       const updated = await fn();
       if (updated) setExpense(updated);
       else await load();
+      return true;
     } catch (e) {
       setError(errorMessage(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -157,10 +159,10 @@ function ExpenseDetail() {
             )}
           </Card>
 
-          {p.canEdit && receiptNeeded && (
+          {p.canEdit && receiptNeeded && !(expense.missingReceiptReason && p.canDeclareReceipt) && (
             <Notice>
               Attach a receipt before submitting: {expense.category.name} claims above{' '}
-              {money(expense.category.receiptRequiredAbove, expense.currency)} need one.
+              {money(expense.category.receiptRequiredAbove, expense.currency)} need one.{p.canDeclareReceipt && ' If it is lost, say why under Receipts.'}
             </Notice>
           )}
 
@@ -241,11 +243,53 @@ function ApprovalChain({ steps }: { steps: ApprovalStep[] }) {
   );
 }
 
-type Act = (fn: () => Promise<Expense | void>) => Promise<void>;
+/** Answers whether it worked. */
+type Act = (fn: () => Promise<Expense | void>) => Promise<boolean>;
+
+/** For a small claim whose receipt is lost: the reason goes with it instead. */
+function MissingReceipt({ expense, busy, act, onDone }: { expense: Expense; busy: boolean; act: Act; onDone: (said: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const declared = expense.missingReceiptReason;
+  async function save(reason: string | null) {
+    if (!(await act(() => api<Expense>(`/expenses/${expense.id}/missing-receipt`, { method: 'PUT', body: { reason } })))) return;
+    setOpen(false);
+    onDone(reason === null ? 'Taken back. The claim needs its receipt again.' : 'Saved. The claim can go without its receipt.');
+  }
+  if (!open) {
+    return (
+      <div className="mt-2 flex gap-4 text-sm">
+        {expense.permissions.canDeclareReceipt && <button type="button" disabled={busy} className="text-brand-700 hover:underline disabled:opacity-50" onClick={() => setOpen(true)}>{declared ? 'Change the reason' : 'The receipt is lost'}</button>}
+        {declared && <button type="button" disabled={busy} className="text-red-600 hover:underline disabled:opacity-50" onClick={() => void save(null)}>Take it back</button>}
+      </div>
+    );
+  }
+  return (
+    <form
+      method="post"
+      className="mt-3 space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save(String(new FormData(e.currentTarget).get('reason')));
+      }}
+    >
+      <Field label="Why is there no receipt?" hint="Whoever approves the claim sees this.">
+        <Input name="reason" required maxLength={300} autoFocus defaultValue={declared ?? ''} />
+      </Field>
+      <p className="text-sm text-slate-600">By saving this you declare that this amount was spent for work and that you cannot get the receipt again.</p>
+      <div className="flex gap-3">
+        <Button type="submit" disabled={busy}>Declare it missing</Button>
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => { setOpen(false); onDone(''); }}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
 
 function Receipts({ expense, busy, act }: { expense: Expense; busy: boolean; act: Act }) {
   const canEdit = expense.permissions.canEdit;
-  if (!canEdit && expense.receipts.length === 0) return null;
+  const declared = expense.missingReceiptReason;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [said, setSaid] = useState('');
+  if (!canEdit && expense.receipts.length === 0 && !declared) return null;
 
   async function upload(file: File) {
     const form = new FormData();
@@ -255,9 +299,10 @@ function Receipts({ expense, busy, act }: { expense: Expense; busy: boolean; act
 
   return (
     <Card className="p-6">
-      <h2 className="text-sm font-semibold text-slate-900">Receipts</h2>
+      <h2 ref={heading} tabIndex={-1} className="text-sm font-semibold text-slate-900 outline-none">Receipts</h2>
+      <p role="status" className="text-sm text-slate-600">{said}</p>
       {expense.receipts.length === 0 ? (
-        <p className="mt-2 text-sm text-slate-500">No receipts attached.</p>
+        <p className="mt-2 text-sm text-slate-500">{declared ? <>Declared missing: {declared}</> : 'No receipts attached.'}</p>
       ) : (
         <ul className="mt-3 divide-y divide-slate-100">
           {expense.receipts.map((r) => (
@@ -281,6 +326,16 @@ function Receipts({ expense, busy, act }: { expense: Expense; busy: boolean; act
           ))}
         </ul>
       )}
+      {(expense.permissions.canDeclareReceipt || (canEdit && declared)) && <MissingReceipt
+          expense={expense}
+          busy={busy}
+          act={act}
+          onDone={(text) => {
+            setSaid(text);
+            // What was pressed is gone, so the keyboard goes on from here.
+            heading.current?.focus();
+          }}
+        />}
       {canEdit && (
         <label className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-md bg-white px-3.5 py-2 text-sm font-medium text-slate-800 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
           Add receipt

@@ -5,6 +5,7 @@ import { activeFinanceIds, chainCanFinish, CoverageStep } from '../approvals/fin
 import { addFinanceReview, assertNotBlocked, financeStep, needsFinance, nobodyInFinanceNow, Reasons } from '../budgets/budget-control';
 import { budgetNames, budgetsOver } from '../budgets/budget-usage';
 import { BudgetsService } from '../budgets/budgets.service';
+import { moneyText } from '../analytics/report';
 import { AuthUser } from '../common/auth-user';
 import { fromDateString, isRealDate, toDateString, todayIn } from '../common/dates';
 import { assertGst, GstDetails } from '../common/gst';
@@ -41,6 +42,7 @@ const LIST_SELECT = {
   user: { select: { id: true, name: true } },
   approver: { select: { id: true, name: true } },
   payout: { select: { batch: { select: { payDate: true } } } },
+  missingReceiptReason: true,
   _count: { select: { receipts: true } },
 } satisfies Prisma.ExpenseSelect;
 
@@ -88,6 +90,10 @@ const DETAIL_INCLUDE = {
 } satisfies Prisma.ExpenseInclude;
 
 type Tx = Prisma.TransactionClient;
+
+const needsReceipt = (e: { amount: Prisma.Decimal; category: { receiptRequiredAbove: Prisma.Decimal } }, receipts: number) => receipts === 0 && e.amount.gt(e.category.receiptRequiredAbove);
+const declarationRefused = (limit: Prisma.Decimal, currency: string) =>
+  limit.lte(0) ? 'Your company does not accept claims without their receipt' : `Without its receipt, a claim can be at most ${moneyText(limit, currency)}`;
 
 /** With one wait for a turn on top, this stays under the 30 seconds the web app's proxy allows. */
 const BULK_MAX_MS = 18_000;
@@ -197,6 +203,8 @@ export class ExpensesService {
       budgets: expense.status === ExpenseStatus.SUBMITTED && (canDecide || this.isOrgWide(actor)) ? await this.budgets.impact(expense) : [],
       permissions: {
         canEdit,
+        // Whether saying why there is no receipt would let it be submitted.
+        canDeclareReceipt: canEdit && needsReceipt(expense, expense.receipts.length) && expense.amount.lte(await this.declarationLimit(this.prisma, actor.tenantId)),
         canDecide,
         canSchedule: payable && expense.status === ExpenseStatus.APPROVED,
         canEditGst: this.canPay(actor, expense) && SETTLED.includes(expense.status) && expense.currency === 'INR',
@@ -282,6 +290,13 @@ export class ExpensesService {
     const recategorized = dto.categoryId !== undefined && dto.categoryId !== expense.categoryId;
     const { details } = await this.detailsFor(actor.tenantId, dto.categoryId ?? expense.categoryId, dto, recategorized ? undefined : expense);
     const subcategoryId = dto.subcategoryId ?? (recategorized ? null : dto.subcategoryId);
+    // The person declared the receipt of one purchase missing. Another amount, day or merchant is another purchase.
+    const undeclared =
+      expense.missingReceiptReason !== null &&
+      (recategorized ||
+        (amount !== undefined && !amount.eq(expense.amount)) ||
+        (dto.merchant !== undefined && dto.merchant !== expense.merchant) ||
+        (dto.expenseDate !== undefined && dto.expenseDate !== toDateString(expense.expenseDate)));
 
     await this.prisma.$transaction(async (tx) => {
       const res = await tx.expense.updateMany({
@@ -309,12 +324,38 @@ export class ExpensesService {
           projectId: dto.projectId,
           billable: dto.billable,
           paymentMode: dto.paymentMode,
+          missingReceiptReason: undeclared ? null : undefined,
         },
       });
       if (res.count !== 1) throw new ConflictException('This expense was changed or submitted a moment ago. Open it again to see how it stands');
-      await this.log(tx, actor, id, ExpenseAction.UPDATED, expense.status, expense.status);
+      await this.log(tx, actor, id, ExpenseAction.UPDATED, expense.status, expense.status, undeclared ? 'The missing-receipt declaration no longer applies' : undefined);
     });
     return this.get(actor, id);
+  }
+
+  /** Says why there is no receipt, so that a small claim can go without one. Null takes it back. */
+  async declareMissingReceipt(actor: AuthUser, id: string, reason: string | null) {
+    await this.ownedEditable(actor, id);
+    await serializable(this.prisma, async (tx) => {
+      const expense = await tx.expense.findFirst({
+        where: { id, tenantId: actor.tenantId, userId: actor.id, status: { in: EDITABLE } },
+        include: { category: { select: { receiptRequiredAbove: true } }, _count: { select: { receipts: true } } },
+      });
+      if (!expense) throw new ConflictException('This expense is locked because it has been submitted');
+      if (reason !== null) {
+        if (!needsReceipt(expense, expense._count.receipts)) throw new BadRequestException('This claim does not need a reason: it has a receipt or is small enough to go without');
+        const limit = await this.declarationLimit(tx, actor.tenantId);
+        if (expense.amount.gt(limit)) throw new BadRequestException(declarationRefused(limit, expense.currency));
+      }
+      if (reason === expense.missingReceiptReason) return;
+      await tx.expense.update({ where: { id }, data: { missingReceiptReason: reason } });
+      await this.log(tx, actor, id, ExpenseAction.UPDATED, expense.status, expense.status, reason === null ? 'Took back the missing-receipt declaration' : `Declared the receipt missing: ${reason}`);
+    });
+    return this.get(actor, id);
+  }
+
+  private async declarationLimit(db: Pick<Tx, 'tenant'>, tenantId: string): Promise<Prisma.Decimal> {
+    return (await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { receiptDeclarationUpTo: true } })).receiptDeclarationUpTo;
   }
 
   /**
@@ -375,10 +416,17 @@ export class ExpensesService {
         throw new ConflictException('This expense is locked because it has been submitted');
       }
       const { category } = expense;
-      if (expense.amount.gt(category.receiptRequiredAbove) && expense._count.receipts === 0) {
-        throw new BadRequestException(
-          `A receipt is required for ${category.name} expenses above ${category.receiptRequiredAbove.toFixed(2)}`,
-        );
+      // A reason that is not needed any more goes, so nobody reads that a claim lacks something it has.
+      const missingReceiptReason = needsReceipt(expense, expense._count.receipts) ? expense.missingReceiptReason : null;
+      if (needsReceipt(expense, expense._count.receipts)) {
+        const limit = await this.declarationLimit(tx, actor.tenantId);
+        if (missingReceiptReason === null) {
+          throw new BadRequestException(
+            `A receipt is required for ${category.name} expenses above ${category.receiptRequiredAbove.toFixed(2)}${expense.amount.lte(limit) ? '. If it is lost, say why on the claim' : ''}`,
+          );
+        }
+        // The amount or the company's limit changed since.
+        if (expense.amount.gt(limit)) throw new BadRequestException(declarationRefused(limit, expense.currency));
       }
       const missing = missingDetails(fieldsOf(category), detailsOf(expense));
       if (missing.length > 0) throw new BadRequestException(`Fill in before submitting: ${missing.join(', ')}`);
@@ -413,6 +461,7 @@ export class ExpensesService {
           submittedAt: now,
           decidedAt: null,
           policyFlags: breaches as unknown as Prisma.InputJsonValue,
+          missingReceiptReason,
         },
       });
       const routed = chain.ruleName
@@ -423,7 +472,8 @@ export class ExpensesService {
         : undefined;
       const overBudget = over.length > 0 ? `Over the ${budgetNames(over)} budget` : undefined;
       const broken = breaches.length > 0 ? `Breaks ${breaches.length === 1 ? 'a spending rule' : `${breaches.length} spending rules`}: ${breaches.map((b) => b.message).join(' ')}` : undefined;
-      const notes = [routed, overBudget, broken].filter(Boolean).join('\n') || undefined;
+      const noReceipt = missingReceiptReason && `No receipt: ${missingReceiptReason}`;
+      const notes = [routed, overBudget, broken, noReceipt].filter(Boolean).join('\n') || undefined;
       await this.log(tx, actor, id, ExpenseAction.SUBMITTED, expense.status, ExpenseStatus.SUBMITTED, notes);
     });
     await this.notifications.expenseChanged(actor, id, ExpenseAction.SUBMITTED);

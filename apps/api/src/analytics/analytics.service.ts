@@ -58,7 +58,7 @@ interface Beside {
 
 /** A claim of a register, as text. Dates are YYYY-MM-DD in the company's time zone. */
 export type RegisterRow = Record<
-  | 'date' | 'employee' | 'employeeCode' | 'department' | 'category' | 'subcategory' | 'glCode' | 'details' | 'rules' | 'projectCode' | 'project' | 'client' | 'billable' | 'merchant' | 'description'
+  | 'date' | 'employee' | 'employeeCode' | 'department' | 'category' | 'subcategory' | 'glCode' | 'details' | 'rules' | 'noReceipt' | 'projectCode' | 'project' | 'client' | 'billable' | 'merchant' | 'description'
   | 'amount' | 'currency' | 'paidWith' | 'status' | 'submitted' | 'approved' | 'paid' | 'reference' | 'id',
   string | null
 >;
@@ -191,7 +191,8 @@ export class AnalyticsService {
         SELECT to_char(e."expenseDate", 'YYYY-MM-DD') AS "date", u."name" AS "employee", u."employeeCode" AS "employeeCode",
                d."name" AS "department", c."name" AS "category", sc."name" AS "subcategory", coalesce(sc."glCode", c."glCode") AS "glCode",
                e."categoryId"::text AS "categoryId", CASE WHEN ${scope.kind === 'org'}::boolean THEN e."details" END AS "answers",
-               CASE WHEN ${scope.kind === 'org'}::boolean THEN (SELECT string_agg(f ->> 'message', ' ') FROM jsonb_array_elements(e."policyFlags") f) END AS "rules", p."code" AS "projectCode", p."name" AS "project",
+               CASE WHEN ${scope.kind === 'org'}::boolean THEN (SELECT string_agg(f ->> 'message', ' ') FROM jsonb_array_elements(e."policyFlags") f) END AS "rules",
+               CASE WHEN ${scope.kind === 'org'}::boolean THEN e."missingReceiptReason" END AS "noReceipt", p."code" AS "projectCode", p."name" AS "project",
                CASE WHEN e."billable" THEN p."client" END AS "client", CASE WHEN e."billable" THEN 'Yes' ELSE 'No' END AS "billable",
                e."merchant", e."description", e."amount"::text AS "amount", e."currency", e."paymentMode"::text AS "paidWith", e."status"::text AS "status",
                ${localDay('submittedAt')} AS "submitted", ${localDay('decidedAt')} AS "approved", ${localDay('paidAt')} AS "paid",

@@ -74,6 +74,8 @@ model Tenant {
   approvalSlaHours     Int      @default(48)
   // Whether approval emails carry a link that approves without signing in.
   emailApprovals       Boolean  @default(true)
+  // Up to this amount, a claim whose receipt is lost can be submitted with a reason. 0: never.
+  receiptDeclarationUpTo Decimal @default(0) @db.Decimal(14, 2)
   // The last payment batch number given out; batches count up from 1 in each company.
   lastBatchNumber      Int      @default(0)
   createdAt            DateTime @default(now())
@@ -306,6 +308,8 @@ model Expense {
   details          Json            @default("{}")
   // The spending rules it broke when it was last submitted: a list of Breach (see policies/policy-check.ts).
   policyFlags      Json            @default("[]")
+  // Why there is no receipt, in the filer's words. Only while there is none.
+  missingReceiptReason String?     @db.VarChar(300)
   departmentId     String?         @db.Uuid
   department       Department?     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   projectId        String?         @db.Uuid

@@ -90,6 +90,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </header>
+      {me.needsSetup && pathname !== '/admin/setup' && (
+        <p className="border-b border-brand-100 bg-brand-50 px-4 py-2 text-center text-sm text-brand-800">
+          Your company is not set up yet. <Link href="/admin/setup" className="font-medium underline">Go on with the setup</Link>
+        </p>
+      )}
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">{children}</main>
     </div>
   );

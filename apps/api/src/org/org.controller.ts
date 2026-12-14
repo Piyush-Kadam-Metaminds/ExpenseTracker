@@ -18,7 +18,7 @@ export class OrgController {
   @Patch('company')
   @Roles(Role.ADMIN)
   updateCompany(@CurrentUser() u: AuthUser, @Body() dto: UpdateCompanyDto) {
-    return this.org.updateCompany(u.tenantId, dto);
+    return this.org.updateCompany(u, dto);
   }
 
   @Get('departments')

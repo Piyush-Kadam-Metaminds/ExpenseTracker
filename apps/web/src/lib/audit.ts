@@ -33,6 +33,7 @@ const ENTITY_LABEL: Record<string, string> = {
 
 const FIELD_LABEL: Record<string, string> = {
   active: 'In use',
+  address: 'Address',
   allocated: 'Amount',
   auth: 'Second key',
   appSecret: 'Authenticator app',
@@ -76,7 +77,7 @@ const FIELD_LABEL: Record<string, string> = {
   kind: 'Kind',
   lastSignInAt: 'Last signed in',
   layout: 'File layout',
-  legalName: 'Legal name',
+  legalName: 'Registered name',
   lockedUntil: 'Sign-in blocked until',
   managerId: 'Manager',
   limit: 'Limit',
@@ -94,6 +95,7 @@ const FIELD_LABEL: Record<string, string> = {
   paymentReference: 'Payment reference',
   payoutId: 'Payment batch',
   people: 'Number of people',
+  pan: 'PAN',
   percent: 'Percent above the month before',
   policyFlags: 'Spending rules broken',
   projectId: 'Project',
@@ -104,6 +106,7 @@ const FIELD_LABEL: Record<string, string> = {
   resetTokenHash: 'Password reset link',
   sealed: 'Account',
   sealedAccount: 'Company account',
+  setupDoneAt: 'Setup finished',
   sgst: 'SGST',
   startDate: 'First day',
   steps: 'Approved by',

@@ -3,6 +3,7 @@ import { BudgetControl, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { fromDateString, isRealDate, toDateString, todayIn } from '../common/dates';
 import { NotificationsService } from '../notifications/notifications.service';
+import { serializable } from '../common/serializable';
 import { PrismaService } from '../prisma/prisma.service';
 import { answersFor, BUDGET_INCLUDE, BudgetRow, budgetName, budgetsFor, ClaimForBudget, levelReached, periodBounds, Usage, usageOf, usageOfMany, used } from './budget-usage';
 import { CreateBudgetDto, ListBudgetsQuery, UpdateBudgetDto } from './budgets.dto';
@@ -72,21 +73,24 @@ export class BudgetsService {
   async create(actor: AuthUser, dto: CreateBudgetDto) {
     if (!isRealDate(dto.date)) throw new BadRequestException('date is not a real date');
     await this.assertRefs(actor.tenantId, dto);
-    const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
     try {
-      const { id } = await this.prisma.budget.create({
-        data: {
-          tenantId: actor.tenantId,
-          departmentId: dto.departmentId ?? null,
-          projectId: dto.projectId ?? null,
-          categoryId: dto.categoryId ?? null,
-          period: dto.period,
-          ...periodBounds(dto.period, dto.date, tenant.fiscalYearStartMonth),
-          allocated: new Prisma.Decimal(dto.allocated.toFixed(2)),
-          control: dto.control,
-          thresholds: dto.thresholds && sorted(dto.thresholds),
-          ownerId: dto.ownerId ?? null,
-        },
+      // Takes turns with a change of the fiscal year, which looks for budgets first.
+      const { id } = await serializable(this.prisma, async (tx) => {
+        const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
+        return tx.budget.create({
+          data: {
+            tenantId: actor.tenantId,
+            departmentId: dto.departmentId ?? null,
+            projectId: dto.projectId ?? null,
+            categoryId: dto.categoryId ?? null,
+            period: dto.period,
+            ...periodBounds(dto.period, dto.date, tenant.fiscalYearStartMonth),
+            allocated: new Prisma.Decimal(dto.allocated.toFixed(2)),
+            control: dto.control,
+            thresholds: dto.thresholds && sorted(dto.thresholds),
+            ownerId: dto.ownerId ?? null,
+          },
+        });
       });
       // A budget set partway through its period may already be past a threshold.
       await this.alert(actor.tenantId, [id], actor.id);

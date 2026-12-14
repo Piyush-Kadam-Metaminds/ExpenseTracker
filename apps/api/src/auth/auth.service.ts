@@ -186,11 +186,13 @@ export class AuthService {
         designation: true,
         department: { select: { id: true, name: true } },
         manager: { select: { id: true, name: true } },
-        tenant: { select: { id: true, name: true, baseCurrency: true, timezone: true, fiscalYearStartMonth: true } },
+        tenant: { select: { id: true, name: true, baseCurrency: true, timezone: true, fiscalYearStartMonth: true, setupDoneAt: true } },
       },
     });
     const actor = { ...user, tenantId };
-    return { ...user, approves: await this.approves(actor), seesBudgets: await this.seesBudgets(actor), needsBankDetails: await this.needsBankDetails(actor) };
+    const { setupDoneAt, ...tenant } = user.tenant;
+    const needsSetup = !setupDoneAt && user.roles.includes(Role.ADMIN);
+    return { ...user, tenant, needsSetup, approves: await this.approves(actor), seesBudgets: await this.seesBudgets(actor), needsBankDetails: await this.needsBankDetails(actor) };
   }
 
   /** The company pays by bank file and this person, who can file claims, has not said where to pay them. */

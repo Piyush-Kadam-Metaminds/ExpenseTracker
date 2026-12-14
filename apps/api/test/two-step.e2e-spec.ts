@@ -35,8 +35,9 @@ describe('Two-step sign-in', () => {
 
   async function setUpApp(p: Person) {
     const { secret, uri } = (await p.agent.post('/me/two-step/app').send({ currentPassword: PASSWORD }).expect(200)).body as { secret: string; uri: string };
-    const { recoveryCodes } = (await p.agent.post('/me/two-step/app/confirm').send({ code: now(secret) }).expect(200)).body as { recoveryCodes: string[] };
-    return { secret, uri, recoveryCodes };
+    const used = now(secret);
+    const { recoveryCodes } = (await p.agent.post('/me/two-step/app/confirm').send({ code: used }).expect(200)).body as { recoveryCodes: string[] };
+    return { secret, uri, used, recoveryCodes };
   }
 
   it('makes the codes of the standard', () => {
@@ -187,7 +188,7 @@ describe('Two-step sign-in', () => {
     const other = await password(p.email);
     await prisma.$executeRaw`SELECT pg_sleep(1.1)`; // sessions are told apart by whole seconds
     await p.agent.post('/me/two-step/app').send({ currentPassword: 'wrong-password-123' }).expect(400);
-    const { secret, uri, recoveryCodes } = await setUpApp(p);
+    const { secret, uri, used, recoveryCodes } = await setUpApp(p);
     expect(uri).toBe(`otpauth://totp/${encodeURIComponent(`IT Expense Tracker:${p.email}`)}?secret=${secret}&issuer=IT%20Expense%20Tracker`);
     expect(new Set(recoveryCodes).size).toBe(10);
     expect(recoveryCodes.every((c) => /^([A-Z2-7]{4}-){3}[A-Z2-7]{4}$/.test(c))).toBe(true);
@@ -202,8 +203,9 @@ describe('Two-step sign-in', () => {
     expect(body.step).toBe('APP');
     expect(subjects(p.email)).not.toContain('Your sign-in code');
     await agent.post('/auth/step/resend').expect(400);
-    const again = await code(agent, now(secret), 400); // used to set it up
-    expect(again.body.message).toMatch(/used already|not right/); // not right, if 30 seconds have just begun
+    // The very code from the setup: a new one would be right if 30 seconds have just begun.
+    const again = await code(agent, used, 400);
+    expect(again.body.message).toMatch(/used already|not right/);
     await forgetUsed(p);
     const value = now(secret);
     const twice = await Promise.all([password(p.email), password(p.email)]);

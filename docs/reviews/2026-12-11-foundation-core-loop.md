@@ -576,3 +576,32 @@ One round, one fresh reviewer (correctness and security, plus a harm check, beca
 | 16 | nit | The database password was in the process list for a moment | Fixed |
 | 17 | nit | An update removed unused images of other projects | Fixed |
 | 18 | question | Is it fine for the pilot that names, claims and receipts are not encrypted by the app itself? | Open, for the product owner. The guide asks for an encrypted disk, which is what the BRD's encryption at rest needs at least |
+
+# Review record: setup guide and company details (PR #34)
+
+One round, one fresh reviewer (correctness, security, accessibility and true texts, plus a short harm check of the migration), on commit 4f0915f. "Fixed" means fixed in the commit "Fix what the review of the setup guide found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Saving company details did not look again whether the caller is still an admin | Fixed, with a test |
+| 2 | must-fix | "Everything is saved as you go" was not true | Fixed: the text says each form is saved by its button, and leaving a changed form asks first |
+| 3 | must-fix | The focus moved after a fixed 50 ms, so possibly before the new step was there, and not at all with the browser's Back | Fixed: it moves when the step changes |
+| 4 | must-fix | The guide promised a link back that is gone once the setup is finished | Fixed: said only while it is there |
+| 5 | must-fix | The last step said people can file claims while their manager had not joined | Fixed: it names them |
+| 6 | must-fix | The guide showed limited rules as if they were for everyone | Fixed: same wording as on their own pages |
+| 7 | must-fix | Texts about a new company also appeared in an older one, and one pointed to a list that the guide does not have | Fixed |
+| 8 | must-fix | "Everyone in the company can see it" had no page behind it | Fixed: the account page has what a bill needs |
+| 9 | must-fix | Four statements in the development guide were not true | Fixed |
+| 10 | should-fix | Saving put back what another admin had changed meanwhile | Fixed: only changed fields are sent |
+| 11 | should-fix | Chrome does not list Asia/Kolkata | Fixed |
+| 12 | should-fix | Quick clicks on categories were ignored | Fixed: they are saved one after another |
+| 13 | should-fix | The focus was lost after adding the approval rule | Fixed |
+| 14 | should-fix | The People page could show an invite link that a newer one had replaced | Fixed: the page keeps only the latest |
+| 15 | should-fix | A budget made at the same moment could get the old fiscal year | Fixed: both take turns. No test for the moment itself |
+| 16 | should-fix | The deploy note left out the wait for `Tenant` | Fixed |
+| 17 | should-fix | The Organization page opened, with errors, for employees who typed its address | Fixed |
+| 18 | should-fix | A tab in an address was refused with an unclear message | Fixed, with a test |
+| 19 | nit | Two lists with the same id on the People page | Fixed |
+| 20 | nit | A hint spoke of numbers that other countries do not see | Fixed |
+| 21 | nit | The step and the card have nearly the same heading | Fixed for company details. The cards for departments and projects keep theirs, as the Organization page needs them |
+| 22 | nit | A stray space | Fixed |

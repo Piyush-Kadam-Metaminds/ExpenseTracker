@@ -19,12 +19,27 @@ export interface Me {
   seesBudgets: boolean;
   /** The company pays by bank file and this person has not added their bank details. */
   needsBankDetails: boolean;
+  /** They are an admin, and nobody has finished the setup guide yet. */
+  needsSetup: boolean;
 }
 
 /** The signed-in person's own; never the full account number. */
 export interface BankDetails { holderName: string; ending: string; ifsc: string; updatedAt: string }
 
-export interface Company { id: string; name: string; approvalSlaHours: number; emailApprovals: boolean; gstin: string | null; receiptDeclarationUpTo: string }
+export interface Company {
+  id: string;
+  name: string;
+  legalName: string | null;
+  pan: string | null;
+  gstin: string | null;
+  address: string | null;
+  baseCurrency: string;
+  fiscalYearStartMonth: number;
+  timezone: string;
+  approvalSlaHours: number;
+  emailApprovals: boolean;
+  receiptDeclarationUpTo: string;
+}
 
 /** What an Approve link shows before the claim is approved. */
 export interface ApprovalLinkView {

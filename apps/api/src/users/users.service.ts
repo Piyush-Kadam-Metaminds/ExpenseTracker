@@ -1,9 +1,10 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { assertFinanceCoverage } from '../approvals/finance-coverage';
 import { fromDateString, toDateString, todayIn } from '../common/dates';
 import { serializable } from '../common/serializable';
+import { assertStillAdmin } from '../common/still-admin';
 import { INVITE_TTL_DAYS, newToken } from '../common/security';
 import { APP_ENV, AppEnv } from '../config/env';
 import { MailService } from '../notifications/mail.service';
@@ -84,7 +85,7 @@ export class UsersService {
     }
     try {
       return await serializable(this.prisma, async (tx) => {
-        await this.assertStillAdmin(tx, actor);
+        await assertStillAdmin(tx, actor);
         const existing = await this.findInTenant(actor.tenantId, id, tx);
         await this.assertRefs(actor.tenantId, id, dto.departmentId, dto.managerId, tx);
         const losesFinance = existing.roles.includes(Role.FINANCE) && dto.roles !== undefined && !dto.roles.includes(Role.FINANCE);
@@ -127,7 +128,7 @@ export class UsersService {
     const result = await serializable(this.prisma, async (tx) => {
       moved = undefined;
       ended = [];
-      await this.assertStillAdmin(tx, actor);
+      await assertStillAdmin(tx, actor);
       user = await this.findInTenant(actor.tenantId, id, tx);
       if (user.status === UserStatus.DEACTIVATED) return tx.user.findFirstOrThrow({ where: { id, tenantId: actor.tenantId }, select: USER_SELECT });
       const pendingWhere = { tenantId: actor.tenantId, approverId: id, status: ExpenseStatus.SUBMITTED };
@@ -243,12 +244,6 @@ export class UsersService {
 
   private get(tenantId: string, id: string) {
     return this.prisma.user.findFirstOrThrow({ where: { id, tenantId }, select: USER_SELECT });
-  }
-
-  /** Read again in the transaction: another admin may have removed them while they waited their turn. */
-  async assertStillAdmin(tx: Prisma.TransactionClient, actor: AuthUser): Promise<void> {
-    const admin = await tx.user.count({ where: { id: actor.id, tenantId: actor.tenantId, status: UserStatus.ACTIVE, roles: { has: Role.ADMIN } } });
-    if (admin === 0) throw new ForbiddenException('You are no longer an admin here');
   }
 
   private async findInTenant(tenantId: string, id: string, db: Pick<Prisma.TransactionClient, 'user'> = this.prisma) {

@@ -6,7 +6,8 @@ import { EmailApprovalsCard } from '@/components/email-approvals';
 import { useSession } from '@/components/session';
 import { Button, Card, EmptyState, ErrorBanner, Field, Input, PageHeader, Select, Spinner } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
-import { money, STEP_KIND_LABEL } from '@/lib/format';
+import { approversOf, claimsOf } from '@/lib/approvals';
+import { STEP_KIND_LABEL } from '@/lib/format';
 import type { ApprovalRule, ApprovalStepKind, Category, Department, Person, Project } from '@/lib/types';
 
 const KINDS: ApprovalStepKind[] = ['REPORTING_MANAGER', 'PROJECT_MANAGER', 'DEPARTMENT_HEAD', 'FINANCE', 'SPECIFIC_USER'];
@@ -131,17 +132,6 @@ export default function ApprovalRulesPage() {
     }
   }
 
-  const describe = (r: ApprovalRule) => {
-    const parts = [
-      r.minAmount !== null && `${money(r.minAmount, me.tenant.baseCurrency)} or more`,
-      r.category?.name,
-      r.department && `${r.department.name} department`,
-      r.project && `project ${r.project.code}`,
-      r.grade && `grade ${r.grade}`,
-    ].filter(Boolean);
-    return parts.length ? parts.join(' · ') : 'Every claim';
-  };
-
   if (!rules) return error ? <ErrorBanner message={error} /> : <Spinner />;
 
   return (
@@ -167,9 +157,9 @@ export default function ApprovalRulesPage() {
                       {r.name}
                       {!r.active && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-normal text-slate-600">off</span>}
                     </p>
-                    <p className="mt-0.5 text-sm text-slate-600">When: {describe(r)}</p>
+                    <p className="mt-0.5 text-sm text-slate-600">When: {claimsOf(r, me.tenant.baseCurrency)}</p>
                     <p className="mt-1 text-sm text-slate-800">
-                      {r.steps.map((s) => (s.kind === 'SPECIFIC_USER' ? (s.user?.name ?? 'Removed person') : STEP_KIND_LABEL[s.kind])).join(' → ')}
+                      {approversOf(r)}
                     </p>
                   </div>
                   {canEdit && (

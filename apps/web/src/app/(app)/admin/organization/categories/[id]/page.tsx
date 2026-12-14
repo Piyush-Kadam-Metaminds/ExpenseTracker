@@ -8,7 +8,7 @@ import { Button, Card, ErrorBanner, Field, Input, Notice, PageHeader, Select, Sp
 import { api, errorMessage } from '@/lib/api';
 import type { Category, CategoryField, FieldType, Subcategory } from '@/lib/types';
 
-const TYPE_LABEL: Record<FieldType, string> = { TEXT: 'Text', NUMBER: 'Number', DATE: 'Date', MONTH: 'Month', CHOICE: 'One from a list' };
+const TYPE_LABEL: Record<FieldType, string> = { TEXT: 'Text', NUMBER: 'Number', DATE: 'Date', MONTH: 'Month', TIME: 'Time', CHOICE: 'One from a list' };
 
 /** `row` keeps an input with its line while lines are added and moved. Saved ones use their own id. */
 type FieldRow = Omit<CategoryField, 'key' | 'options'> & { row: string; key?: string; options: string };

@@ -79,10 +79,12 @@ export const POLICY_KIND_LABEL: Record<PolicyKind, string> = {
   YEAR_LIMIT: 'Limit a year for each person or client',
   UNIT_LIMIT: 'Limit for each person, night or seat',
   ONCE_A_MONTH: 'One claim a month',
+  MONTH_JUMP: 'Not much more than the month before',
   PROJECT_REQUIRED: 'Project needed',
   ALLOWED_ANSWERS: 'Only certain answers, such as the travel class',
   APPROVED_MERCHANTS: 'Approved merchants only',
   WEEKEND: 'Not on weekends',
+  TIME_OF_DAY: 'Only at certain times, such as late cabs',
   TOO_OLD: 'Claim in time',
 };
 

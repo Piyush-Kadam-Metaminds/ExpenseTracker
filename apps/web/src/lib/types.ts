@@ -51,7 +51,7 @@ export interface ApprovalLinkView {
 }
 export interface Delegation { id: string; startDate: string; endDate: string; delegator: Ref; delegate: Ref }
 
-export type FieldType = 'TEXT' | 'NUMBER' | 'DATE' | 'MONTH' | 'CHOICE';
+export type FieldType = 'TEXT' | 'NUMBER' | 'DATE' | 'MONTH' | 'TIME' | 'CHOICE';
 /** Something a category asks about its claims. One out of use still names earlier answers. */
 export interface CategoryField { key: string; label: string; type: FieldType; required: boolean; options?: string[]; active: boolean }
 export interface Subcategory { id: string; name: string; glCode: string | null; active: boolean }
@@ -181,7 +181,7 @@ export interface BudgetImpact {
   remainingAfter: string;
 }
 
-export type PolicyKind = 'CLAIM_LIMIT' | 'DAY_LIMIT' | 'MONTH_LIMIT' | 'YEAR_LIMIT' | 'UNIT_LIMIT' | 'ONCE_A_MONTH' | 'ALLOWED_ANSWERS' | 'PROJECT_REQUIRED' | 'APPROVED_MERCHANTS' | 'WEEKEND' | 'TOO_OLD';
+export type PolicyKind = 'CLAIM_LIMIT' | 'DAY_LIMIT' | 'MONTH_LIMIT' | 'YEAR_LIMIT' | 'UNIT_LIMIT' | 'ONCE_A_MONTH' | 'MONTH_JUMP' | 'TIME_OF_DAY' | 'ALLOWED_ANSWERS' | 'PROJECT_REQUIRED' | 'APPROVED_MERCHANTS' | 'WEEKEND' | 'TOO_OLD';
 export type PolicyEffect = 'WARN' | 'EXTRA_APPROVAL' | 'BLOCK';
 export interface PolicyRule {
   id: string;
@@ -197,6 +197,9 @@ export interface PolicyRule {
   grade: string | null;
   limit: string | null;
   days: number | null;
+  percent: number | null;
+  fromTime: string | null;
+  toTime: string | null;
   fieldKey: string | null;
   merchants: string[];
   answers: string[];

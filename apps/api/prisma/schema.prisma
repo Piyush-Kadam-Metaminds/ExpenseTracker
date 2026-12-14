@@ -624,10 +624,12 @@ enum PolicyKind {
   YEAR_LIMIT
   UNIT_LIMIT
   ONCE_A_MONTH
+  MONTH_JUMP
   ALLOWED_ANSWERS
   PROJECT_REQUIRED
   APPROVED_MERCHANTS
   WEEKEND
+  TIME_OF_DAY
   TOO_OLD
 }
 
@@ -663,8 +665,13 @@ model PolicyRule {
   limit         Decimal?            @db.Decimal(14, 2)
   // For TOO_OLD.
   days          Int?
-  // One of the category's own fields: the number to divide by, what may be claimed once a month or has
-  // a limit a year, or what must have one of `answers`.
+  // For MONTH_JUMP: how much more than the month before is fine.
+  percent       Int?
+  // For TIME_OF_DAY, as HH:MM, both included. It goes past midnight when fromTime is the later one.
+  fromTime      String?             @db.VarChar(5)
+  toTime        String?             @db.VarChar(5)
+  // One of the category's own fields: the number to divide by, what may be claimed once a month, has
+  // a limit a year or is compared with the month before, what must have one of `answers`, or the time.
   fieldKey      String?
   // For ALLOWED_ANSWERS.
   answers       String[]            @default([])

@@ -5,6 +5,7 @@ import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsEnum, IsInt, IsISO8601
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const present = (_o: unknown, v: unknown) => v !== null && v !== undefined;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** One line, with at least one letter or number. */
 const LINE = /^(?=.*[\p{L}\p{N}])[^\p{Cc}\p{Cs}]+$/u;
 
@@ -52,6 +53,15 @@ export class PolicyRuleDto {
 
   @ValidateIf(present) @IsInt() @Min(1) @Max(3650)
   days?: number | null;
+
+  @ValidateIf(present) @IsInt() @Min(0) @Max(1000)
+  percent?: number | null;
+
+  @ValidateIf(present) @Matches(TIME, { message: 'Write the time as HH:MM' })
+  fromTime?: string | null;
+
+  @ValidateIf(present) @Matches(TIME, { message: 'Write the time as HH:MM' })
+  toTime?: string | null;
 
   @ValidateIf(present) @IsString() @MaxLength(60)
   fieldKey?: string | null;

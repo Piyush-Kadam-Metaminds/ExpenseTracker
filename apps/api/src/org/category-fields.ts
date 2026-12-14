@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { isRealDate } from '../common/dates';
 
-export const FIELD_TYPES = ['TEXT', 'NUMBER', 'DATE', 'MONTH', 'CHOICE'] as const;
+export const FIELD_TYPES = ['TEXT', 'NUMBER', 'DATE', 'MONTH', 'TIME', 'CHOICE'] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 /** Something a category asks about its claims, such as the seats of a subscription. Stored in ExpenseCategory.fields. */
@@ -28,6 +28,7 @@ export const detailsOf = (expense: { details: Prisma.JsonValue }) => expense.det
 // No control characters, and no half characters, which the database refuses.
 const TEXT = /^[^\p{Cc}\p{Cs}]{1,200}$/u;
 const MONTH = /^(19|20)\d{2}-(0[1-9]|1[0-2])$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^(19|20)\d{2}-\d{2}-\d{2}$/;
 
 /**
@@ -69,6 +70,7 @@ function problemWith({ type, options }: CategoryField, value: unknown): string |
   if (typeof value !== 'string') return 'enter text';
   if (type === 'DATE') return DATE.test(value) && isRealDate(value) ? null : 'enter a date';
   if (type === 'MONTH') return MONTH.test(value) ? null : 'enter a month';
+  if (type === 'TIME') return TIME.test(value) ? null : 'enter a time';
   if (type === 'CHOICE') return options?.includes(value) ? null : 'choose one from the list';
   return TEXT.test(value) ? null : 'use at most 200 characters on one line';
 }

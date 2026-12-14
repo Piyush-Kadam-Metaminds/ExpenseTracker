@@ -10,15 +10,17 @@ import type { Category, CategoryField, FieldType, Person, PolicyEffect, PolicyKi
 
 const LIMITS: PolicyKind[] = ['CLAIM_LIMIT', 'DAY_LIMIT', 'MONTH_LIMIT', 'YEAR_LIMIT', 'UNIT_LIMIT'];
 /** These ask about one of the category's own fields, or compare claims within it. */
-const NEEDS_CATEGORY: PolicyKind[] = ['UNIT_LIMIT', 'ONCE_A_MONTH', 'ALLOWED_ANSWERS'];
+const NEEDS_CATEGORY: PolicyKind[] = ['UNIT_LIMIT', 'ONCE_A_MONTH', 'MONTH_JUMP', 'ALLOWED_ANSWERS', 'TIME_OF_DAY'];
 /** These add up or compare claims, so they cannot depend on an answer. */
-const COMPARES: PolicyKind[] = ['DAY_LIMIT', 'MONTH_LIMIT', 'YEAR_LIMIT', 'ONCE_A_MONTH'];
+const COMPARES: PolicyKind[] = ['DAY_LIMIT', 'MONTH_LIMIT', 'YEAR_LIMIT', 'ONCE_A_MONTH', 'MONTH_JUMP'];
 /** The kinds that use a field, which types it can have, and how the form asks for it. Without `none` it is needed. */
 const FIELD: Partial<Record<PolicyKind, { types: FieldType[]; label: string; none?: string; missing: string }>> = {
   DAY_LIMIT: { types: ['NUMBER'], label: 'Share each bill among', none: 'Nobody: count it in full', missing: '' },
   YEAR_LIMIT: { types: ['TEXT'], label: 'The same', none: 'Person', missing: '' },
   UNIT_LIMIT: { types: ['NUMBER'], label: 'Divide the amount by', missing: 'This category asks for no number yet. Add a field, such as the number of people, on its page under Organization.' },
   ONCE_A_MONTH: { types: ['TEXT'], label: 'The same', none: 'Person', missing: '' },
+  MONTH_JUMP: { types: ['TEXT'], label: 'The same', none: 'Person', missing: '' },
+  TIME_OF_DAY: { types: ['TIME'], label: 'Field', missing: 'This category asks for no time yet. Add a field, such as the time of a cab, on its page under Organization.' },
   ALLOWED_ANSWERS: { types: ['TEXT', 'CHOICE'], label: 'Field', missing: 'This category asks for no text or choice yet. Add a field, such as the travel class, on its page under Organization.' },
 };
 
@@ -34,6 +36,9 @@ interface Draft {
   grade: string;
   limit: string;
   days: string;
+  percent: string;
+  fromTime: string;
+  toTime: string;
   fieldKey: string;
   merchants: string;
   answers: string;
@@ -43,7 +48,7 @@ interface Draft {
   advice: string;
 }
 
-const EMPTY: Draft = { kind: 'CLAIM_LIMIT', effect: 'WARN', active: true, categoryId: '', subcategoryIds: [], grade: '', limit: '', days: '', fieldKey: '', merchants: '', answers: '', whenKey: '', whenAnswers: '', whenNot: false, advice: '' };
+const EMPTY: Draft = { kind: 'CLAIM_LIMIT', effect: 'WARN', active: true, categoryId: '', subcategoryIds: [], grade: '', limit: '', days: '', percent: '', fromTime: '', toTime: '', fieldKey: '', merchants: '', answers: '', whenKey: '', whenAnswers: '', whenNot: false, advice: '' };
 
 const subcategoriesOf = (r: PolicyRule) => (r.subcategoryId ? [r.subcategoryId, ...r.otherSubcategoryIds] : []);
 
@@ -58,6 +63,9 @@ const toDraft = (r: PolicyRule): Draft => ({
   grade: r.grade ?? '',
   limit: r.limit ?? '',
   days: r.days === null ? '' : String(r.days),
+  percent: r.percent === null ? '' : String(r.percent),
+  fromTime: r.fromTime ?? '',
+  toTime: r.toTime ?? '',
   fieldKey: r.fieldKey ?? '',
   merchants: r.merchants.join('\n'),
   answers: r.answers.join('\n'),
@@ -119,6 +127,9 @@ export default function SpendingRulesPage() {
       grade: draft.grade.trim() || null,
       limit: LIMITS.includes(kind) && draft.limit !== '' ? Number(draft.limit) : null,
       days: kind === 'TOO_OLD' && draft.days !== '' ? Number(draft.days) : null,
+      percent: kind === 'MONTH_JUMP' && draft.percent !== '' ? Number(draft.percent) : null,
+      fromTime: kind === 'TIME_OF_DAY' ? draft.fromTime || null : null,
+      toTime: kind === 'TIME_OF_DAY' ? draft.toTime || null : null,
       fieldKey: FIELD[kind] ? draft.fieldKey || null : null,
       merchants: kind === 'APPROVED_MERCHANTS' ? linesOf(draft.merchants) : null,
       answers: kind === 'ALLOWED_ANSWERS' ? linesOf(draft.answers) : null,
@@ -211,6 +222,8 @@ function sentence(r: PolicyRule, categories: Category[], currency: string): stri
     case 'ALLOWED_ANSWERS': return `${label} must be one of: ${marked(r.answers, field)}`;
     case 'UNIT_LIMIT': return `At most ${limit} when the amount is divided by ${label}`;
     case 'ONCE_A_MONTH': return r.fieldKey ? `One claim a month for the same ${label}` : 'One claim a month for each person';
+    case 'MONTH_JUMP': return `${r.percent ? `At most ${r.percent}% more` : 'Not more'} than the month before, for ${r.fieldKey ? `the same ${label}` : 'each person'}`;
+    case 'TIME_OF_DAY': return `${label} must be between ${r.fromTime} and ${r.toTime}`;
     case 'PROJECT_REQUIRED': return 'A project is needed';
     case 'APPROVED_MERCHANTS': return `Only these merchants: ${few(r.merchants)}`;
     case 'WEEKEND': return 'Not on a Saturday or Sunday';
@@ -255,6 +268,17 @@ function RuleEditor({ draft, setDraft, categories, busy, onSave, onCancel, curre
           )}
           {kind === 'TOO_OLD' && (
             <Field label="Days"><Input type="number" required min="1" max="3650" value={draft.days} onChange={(e) => set({ days: e.target.value })} /></Field>
+          )}
+          {kind === 'MONTH_JUMP' && (
+            <Field label="At most this much more (%)" hint="Goes by the billing month if the category asks for one, or else by the date. The first bill has nothing to be compared with.">
+              <Input type="number" required min="0" max="1000" step="1" inputMode="numeric" value={draft.percent} onChange={(e) => set({ percent: e.target.value })} />
+            </Field>
+          )}
+          {kind === 'TIME_OF_DAY' && (
+            <>
+              <Field label="From" hint="For the night, choose a later time than in “To”."><Input type="time" required value={draft.fromTime} onChange={(e) => set({ fromTime: e.target.value })} /></Field>
+              <Field label="To"><Input type="time" required value={draft.toTime} onChange={(e) => set({ toTime: e.target.value })} /></Field>
+            </>
           )}
           {uses && category && (
             <Field label={uses.label} hint={fields.length === 0 && uses.missing ? uses.missing : kind === 'YEAR_LIMIT' && draft.fieldKey ? 'Capitals, spaces and signs do not matter, but “Acme” and “Acme Corp” each get a limit of their own.' : undefined}>

@@ -3,7 +3,7 @@ import type { CategoryField, Details, FieldType } from '@/lib/types';
 import { Field, Input, Select } from './ui';
 
 const PREFIX = 'detail.';
-const inputType: Partial<Record<FieldType, string>> = { NUMBER: 'number', DATE: 'date', MONTH: 'month' };
+const inputType: Partial<Record<FieldType, string>> = { NUMBER: 'number', DATE: 'date', MONTH: 'month', TIME: 'time' };
 
 /** The inputs for a category's own fields. Read them with detailsFrom. */
 export function DetailFields({ fields, initial = {} }: { fields: CategoryField[]; initial?: Details }) {

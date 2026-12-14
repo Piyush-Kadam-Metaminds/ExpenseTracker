@@ -84,10 +84,12 @@ same "a restore repairs a damaged receipt" "$(receipt_sum)" "$(sha256sum < "$wor
 
 mkdir "$new_version"
 echo 'CREATE TABLE "SmokeTest" ("id" integer PRIMARY KEY);' > "$new_version/migration.sql"
+backups=$(docker compose exec -T backup sh -c 'ls /backups/db | wc -l')
 ./update.sh
 same "the update changed the database" "$(sql "SELECT count(*) FROM pg_class WHERE relname = 'SmokeTest'")" 1
-newest=$(docker compose exec -T backup backup which)
-same "and made its backup before that" "$(docker compose exec -T backup pg_restore --list "/backups/db/$newest" | grep -c SmokeTest || true)" 0
+# The first one since then. The backup container makes another when it starts again.
+before=$(docker compose exec -T backup ls /backups/db | sed -n "$((backups + 1))p")
+same "and made its backup before that" "$(docker compose exec -T backup pg_restore --list "/backups/db/$before" | grep -c SmokeTest || true)" 0
 same "the app runs after an update, still signed in" "$(call "$web/api/auth/me" | field email)" asha@example.test
 
 call -X DELETE "$web/api/receipts/$receipt" > /dev/null

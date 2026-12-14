@@ -14,8 +14,11 @@ if ! docker compose run --rm --no-deps -T backup backup once; then
   echo "The backup failed, so nothing was changed. The app runs again" >&2
   exit 1
 fi
+# The newest now. The backup service makes another one when it starts with the new version.
+before=$(docker compose run --rm --no-deps -T backup backup which)
 if ! docker compose up -d --wait --wait-timeout 300 proxy backup; then
   echo "The new version did not start. See why with: docker compose logs migrate api web proxy" >&2
+  echo "The backup from before the update is $before" >&2
   exit 1
 fi
 # The images of older versions of this installation only.

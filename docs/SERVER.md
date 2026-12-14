@@ -80,7 +80,7 @@ docker compose exec db dropdb -U expense expense_tracker_before_20261218061500
 git pull && ./update.sh
 ```
 
-It builds the new version with the latest security updates of what the app runs on, stops the app, makes a backup, changes the database and starts the app again. The app is away for about a minute. Do this at least once a month, also when the app itself has nothing new. If the new version does not start, the old one is not started by itself: read the log, and for going back see the part about that version in [DEVELOPMENT.md](DEVELOPMENT.md).
+It builds the new version with the latest security updates of what the app runs on, stops the app, makes a backup, changes the database and starts the app again. The app is away for about a minute. Do this at least once a month, also when the app itself has nothing new. If the new version does not start, the old one is not started by itself, and the script names the backup from just before the change: read the log, and for going back see the part about that version in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Looking after it
 

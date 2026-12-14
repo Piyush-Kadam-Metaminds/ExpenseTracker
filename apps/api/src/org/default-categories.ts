@@ -24,7 +24,8 @@ type DefaultRule = { kind: PolicyKind; limit?: number; fieldKey?: string; advice
  * The ten IT expense categories every new company starts with (BRD: IT expense categories).
  * GST on meals, cabs and gifts can normally not be claimed back, so those start without credit; admins can change it.
  * The BRD's vendor and provider are the claim's merchant, except for cloud, where spend is compared by provider.
- * The category_fields migration gave companies from before it the same lists, with nothing required and without the number of people.
+ * The category_fields migration gave companies from before it the same lists, with nothing required and without the number of people. Nor do companies from
+ * before them have the class, city and nights of travel: their admins can add those.
  * The spending rules only warn, so a new company can work before anyone has looked at them.
  */
 export const DEFAULT_CATEGORIES: readonly DefaultCategory[] = [
@@ -91,7 +92,11 @@ export const DEFAULT_CATEGORIES: readonly DefaultCategory[] = [
     code: 'TRAVEL',
     name: 'Business travel',
     subcategories: ['Flights', 'Trains', 'Hotel', 'Local conveyance', 'Per diem', 'Visa'],
-    fields: [field('tripId', 'Trip ID', 'TEXT'), field('from', 'From', 'TEXT'), field('to', 'To', 'TEXT'), field('startDate', 'First day', 'DATE'), field('endDate', 'Last day', 'DATE'), field('purpose', 'Purpose', 'TEXT')],
+    fields: [
+      field('tripId', 'Trip ID', 'TEXT'), field('from', 'From', 'TEXT'), field('to', 'To', 'TEXT'), field('startDate', 'First day', 'DATE'), field('endDate', 'Last day', 'DATE'), field('purpose', 'Purpose', 'TEXT'),
+      field('travelClass', 'Class (flights and trains)', 'CHOICE', false, ['Economy', 'Premium economy', 'Business', 'First', 'Sleeper', 'AC 3 tier', 'AC 2 tier', 'AC first class', 'Chair car']),
+      field('city', 'City (hotel)', 'TEXT'), field('nights', 'Number of nights (hotel)', 'NUMBER'),
+    ],
   },
   {
     // Project, client and billable are on every claim.

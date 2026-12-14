@@ -1,3 +1,4 @@
+import { applyDecorators } from '@nestjs/common';
 import { PolicyEffect, PolicyKind } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsInt, IsISO8601, IsNotEmpty, IsNumber, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
@@ -6,6 +7,18 @@ const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? val
 const present = (_o: unknown, v: unknown) => v !== null && v !== undefined;
 /** One line, with at least one letter or number. */
 const LINE = /^(?=.*[\p{L}\p{N}])[^\p{Cc}\p{Cs}]+$/u;
+
+/** Names or answers, each on one line. */
+const Lines = (message: string) =>
+  applyDecorators(
+    ValidateIf(present),
+    Transform(({ value }: { value: unknown }) => (Array.isArray(value) ? value.map((v: unknown) => (typeof v === 'string' ? v.trim() : v)) : value)),
+    IsArray(),
+    ArrayMaxSize(300),
+    IsString({ each: true }),
+    MaxLength(120, { each: true }),
+    Matches(LINE, { each: true, message }),
+  );
 
 /** The whole rule, for a new one and for a change. What its kind does not use is left out of what is stored. */
 export class PolicyRuleDto {
@@ -36,11 +49,22 @@ export class PolicyRuleDto {
   @ValidateIf(present) @IsString() @MaxLength(60)
   fieldKey?: string | null;
 
-  @ValidateIf(present)
-  @Transform(({ value }: { value: unknown }) => (Array.isArray(value) ? value.map((v: unknown) => (typeof v === 'string' ? v.trim() : v)) : value))
-  @IsArray() @ArrayMaxSize(300)
-  @IsString({ each: true }) @MaxLength(120, { each: true }) @Matches(LINE, { each: true, message: 'Each name on the approved list needs a letter or number, on one line' })
+  @Lines('Each name on the approved list needs a letter or number, on one line')
   merchants?: string[] | null;
+
+  @Lines('Each answer needs a letter or number, on one line')
+  answers?: string[] | null;
+
+  /** The field whose answer decides whether the rule is about a claim. */
+  @ValidateIf(present) @IsString() @MaxLength(60)
+  whenKey?: string | null;
+
+  @Lines('Each answer needs a letter or number, on one line')
+  whenAnswers?: string[] | null;
+
+  /** For every other answer than those. */
+  @ValidateIf(present) @IsBoolean()
+  whenNot?: boolean | null;
 
   @ValidateIf((_o, v) => present(_o, v) && v !== '') @Transform(trim) @IsString() @MaxLength(200) @Matches(LINE, { message: 'Write the advice on one line' })
   advice?: string | null;

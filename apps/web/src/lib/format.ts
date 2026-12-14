@@ -74,10 +74,13 @@ export const BUDGET_CONTROL_LABEL: Record<BudgetControl, string> = {
 
 export const POLICY_KIND_LABEL: Record<PolicyKind, string> = {
   CLAIM_LIMIT: 'Limit for one claim',
+  DAY_LIMIT: 'Limit a day for each person',
   MONTH_LIMIT: 'Limit a month for each person',
+  YEAR_LIMIT: 'Limit a year for each person or client',
   UNIT_LIMIT: 'Limit for each person, night or seat',
   ONCE_A_MONTH: 'One claim a month',
   PROJECT_REQUIRED: 'Project needed',
+  ALLOWED_ANSWERS: 'Only certain answers, such as the travel class',
   APPROVED_MERCHANTS: 'Approved merchants only',
   WEEKEND: 'Not on weekends',
   TOO_OLD: 'Claim in time',

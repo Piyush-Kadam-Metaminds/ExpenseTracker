@@ -176,7 +176,7 @@ export class AuditService {
   private changes(row: Row, names: Map<string, string>): Change[] {
     const show = (field: string, value: Prisma.JsonValue | undefined): Prisma.JsonValue => {
       if (value === undefined || value === null) return null;
-      if (field === 'fieldKey') return names.get(`${text(row.data.categoryId)} ${text(value)}`) ?? value;
+      if (field === 'fieldKey' || field === 'whenKey') return names.get(`${text(row.data.categoryId)} ${text(value)}`) ?? value;
       if (field in REFERENCES) return names.get(text(value)) ?? 'Unknown';
       // Stored in UTC without saying so.
       if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+$/.test(value)) return `${value}Z`;

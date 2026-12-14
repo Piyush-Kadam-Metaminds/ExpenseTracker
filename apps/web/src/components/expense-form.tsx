@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
-import { api, errorMessage } from '@/lib/api';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, ApiError, errorMessage } from '@/lib/api';
 import { PAYMENT_MODE_LABEL, todayIn } from '@/lib/format';
-import type { Category, Department, Details, Expense, PaymentMode, Project } from '@/lib/types';
+import type { Breach, Category, Department, Details, Expense, PaymentMode, Project } from '@/lib/types';
+import { Breaches } from './breaches';
 import { DetailFields, detailsFrom } from './detail-fields';
 import { GstFields, gstFrom, hasGst, type GstValues } from './gst-fields';
 import { useSession } from './session';
@@ -60,6 +61,52 @@ export function ExpenseForm({
       .catch((e: unknown) => setError(errorMessage(e)));
   }, []);
 
+  const form = useRef<HTMLFormElement>(null);
+  const [breaches, setBreaches] = useState<Breach[]>([]);
+  const [unchecked, setUnchecked] = useState(false);
+  const checks = useRef<{ timer?: ReturnType<typeof setTimeout>; last: number }>({ last: 0 });
+  const claimId = initial?.id;
+  /** Asks which spending rules the claim breaks so far, shortly after the last change. */
+  const recheck = useCallback(() => {
+    const own = checks.current;
+    clearTimeout(own.timer);
+    // An answer to an earlier question is of no use any more.
+    const asked = ++own.last;
+    own.timer = setTimeout(() => {
+      const show = (found: Breach[]) => {
+        if (asked !== own.last) return;
+        setBreaches(found);
+        setUnchecked(false);
+      };
+      if (!form.current) return;
+      const f = new FormData(form.current);
+      const text = (name: string) => ((f.get(name) as string | null) ?? '').trim();
+      const amount = Number(text('amount'));
+      if (!text('categoryId') || !text('expenseDate') || !(amount > 0)) return show([]);
+      api<{ breaches: Breach[] }>('/expenses/check', {
+        body: {
+          id: claimId,
+          expenseDate: text('expenseDate'),
+          merchant: text('merchant'),
+          amount,
+          categoryId: text('categoryId'),
+          subcategoryId: text('subcategoryId') || null,
+          projectId: text('projectId') || null,
+          details: detailsFrom(category?.fields ?? [], f),
+        },
+      })
+        .then((r) => show(r.breaches))
+        .catch((e: unknown) => {
+          // What is wrong with a half-typed value is said on saving.
+          if (e instanceof ApiError && e.status === 400) return show([]);
+          if (asked === own.last) setUnchecked(true);
+        });
+    }, 500);
+  }, [claimId, category]);
+  // When the form opens and when the category brings other fields.
+  useEffect(recheck, [recheck]);
+  useEffect(() => () => clearTimeout(checks.current.timer), []);
+
   async function handle(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -95,7 +142,7 @@ export function ExpenseForm({
   const today = todayIn(me.tenant.timezone);
 
   return (
-    <form method="post" onSubmit={(e) => void handle(e)} className="space-y-5">
+    <form ref={form} method="post" onChange={recheck} onSubmit={(e) => void handle(e)} className="space-y-5">
       <ErrorBanner message={error} />
       <div className="grid gap-5 sm:grid-cols-2">
         <Field label="Date">
@@ -176,6 +223,10 @@ export function ExpenseForm({
           <Input name="receipt" type="file" accept="image/jpeg,image/png,image/heic,application/pdf,.heic" />
         </Field>
       )}
+      <div aria-live="polite">
+        <Breaches items={breaches} draft />
+        {unchecked && <p className="mt-2 text-sm text-slate-600">The spending rules could not be checked just now. They are checked again when you submit.</p>}
+      </div>
       <div className="flex gap-3">
         <Button type="submit" disabled={busy}>
           {busy ? 'Saving…' : submitLabel}

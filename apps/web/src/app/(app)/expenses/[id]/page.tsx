@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ExpenseForm } from '@/components/expense-form';
+import { Breaches } from '@/components/breaches';
 import { detailText } from '@/components/detail-fields';
 import { GstFields, gstFrom, hasGst } from '@/components/gst-fields';
 import { useSession } from '@/components/session';
@@ -166,6 +167,8 @@ function ExpenseDetail() {
           {p.canEdit && !editing && expense.missingDetails.length > 0 && (
             <Notice>Edit the claim before submitting. Still needed: {expense.missingDetails.join(', ')}.</Notice>
           )}
+
+          {!editing && <Breaches items={expense.breaches} draft={p.canEdit} decided={!p.canEdit && expense.status !== 'SUBMITTED'} />}
 
           <Receipts expense={expense} busy={busy} act={act} />
           {!editing && <GstCard expense={expense} onSaved={setExpense} />}

@@ -73,6 +73,9 @@ export function ExpenseTable({
                 </Link>
                 {e.project && <span className="ml-2 text-xs text-slate-500">{e.project.code}</span>}
                 {e._count.receipts === 0 && <span className="ml-2 text-xs text-slate-400">no receipt</span>}
+                {showOwner && e.brokenRules > 0 && (
+                  <span className="ml-2 whitespace-nowrap rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800 ring-1 ring-inset ring-amber-200">breaks {e.brokenRules === 1 ? 'a rule' : `${e.brokenRules} rules`}</span>
+                )}
                 {approverId && e.approver && e.approver.id !== approverId && (
                   <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">for {e.approver.name}</span>
                 )}

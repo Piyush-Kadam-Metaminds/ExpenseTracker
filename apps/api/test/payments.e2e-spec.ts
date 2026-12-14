@@ -243,7 +243,7 @@ describe('Payment batches', () => {
   it('handles a full batch of 500 claims', async () => {
     const seed = await prisma.expense.findUniqueOrThrow({ where: { id: await approved(dev, 1) } });
     const owners = [dev.id, dana.id, lead.id];
-    await prisma.expense.createMany({ data: Array.from({ length: 499 }, (_, i) => ({ ...seed, id: undefined, details: {}, userId: owners[i % 3] })) });
+    await prisma.expense.createMany({ data: Array.from({ length: 499 }, (_, i) => ({ ...seed, id: undefined, details: {}, policyFlags: [], userId: owners[i % 3] })) });
     const ids = (await prisma.expense.findMany({ select: { id: true } })).map((e) => e.id);
     const batch = await batchOf(...ids);
     expect(batch).toMatchObject({ total: '500' });

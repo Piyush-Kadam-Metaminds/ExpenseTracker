@@ -91,7 +91,7 @@ export class AuthService {
             timezone: dto.timezone ?? 'Asia/Kolkata',
           },
         });
-        await createDefaultCategories(tx, tenant.id);
+        await createDefaultCategories(tx, tenant);
         return tx.user.create({
           data: {
             tenantId: tenant.id,

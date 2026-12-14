@@ -50,6 +50,22 @@ describe('Approving from an email link', () => {
   const claim = async (id: string) =>
     (await admin.agent.get(`/expenses/${id}`).expect(200)).body as { status: string; approver: { id: string }; events: { action: string; comment: string }[] };
 
+  it('says which spending rules a claim breaks, and leaves signing one off to the app', async () => {
+    const rule = { kind: 'CLAIM_LIMIT', active: true, limit: 50 };
+    await admin.agent.post('/policy-rules').send({ ...rule, effect: 'WARN' }).expect(201);
+    const { token } = await waiting();
+    const says = '₹120.00 is over the limit of ₹50.00 for one claim.';
+    expect(lastTo(lead.email)!.text).toContain(says);
+    expect((await call('view', token).expect(200)).body).toMatchObject({ mustOpen: null, brokenRules: [{ message: says, effect: 'WARN' }] });
+    await admin.agent.post('/policy-rules').send({ ...rule, effect: 'EXTRA_APPROVAL' }).expect(201);
+    const next = await waiting();
+    await call('approve', next.token).expect(200);
+    // Finance gets the email without an Approve link.
+    expect(lastTo(finance.email)!.text).toContain(says);
+    expect(tokenIn(lastTo(finance.email))).toBeUndefined();
+    await prisma.policyRule.deleteMany({});
+  });
+
   it('shows the claim, changes nothing until approved, and records how it was approved', async () => {
     const { id, token } = await waiting();
     const mailSent = lastTo(lead.email)!;
@@ -74,6 +90,7 @@ describe('Approving from an email link', () => {
         project: null,
         receipts: 0,
       },
+      brokenRules: [],
       mustOpen: null,
       overBudget: [],
     });

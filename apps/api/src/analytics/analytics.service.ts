@@ -53,11 +53,12 @@ interface Beside {
   approvals: number;
   paymentHours: number | null;
   payments: number;
+  outsideRules: number;
 }
 
 /** A claim of a register, as text. Dates are YYYY-MM-DD in the company's time zone. */
 export type RegisterRow = Record<
-  | 'date' | 'employee' | 'employeeCode' | 'department' | 'category' | 'subcategory' | 'glCode' | 'details' | 'projectCode' | 'project' | 'client' | 'billable' | 'merchant' | 'description'
+  | 'date' | 'employee' | 'employeeCode' | 'department' | 'category' | 'subcategory' | 'glCode' | 'details' | 'rules' | 'projectCode' | 'project' | 'client' | 'billable' | 'merchant' | 'description'
   | 'amount' | 'currency' | 'paidWith' | 'status' | 'submitted' | 'approved' | 'paid' | 'reference' | 'id',
   string | null
 >;
@@ -118,6 +119,8 @@ export class AnalyticsService {
       previous: { ...before, ...beside.previous },
       awaiting: beside.awaiting,
       times: beside.times,
+      /** Claims of the total that broke a spending rule when they were submitted. */
+      outsideRules: beside.outsideRules,
       overTime: { unit: daily ? 'day' : 'month', points: fill(q, daily, of('time')) },
       by: await this.named(tx, actor.tenantId, {
         category: categories,
@@ -187,7 +190,8 @@ export class AnalyticsService {
       const found = await tx.$queryRaw<(Omit<RegisterRow, 'details'> & { categoryId: string; answers: Details | null })[]>`
         SELECT to_char(e."expenseDate", 'YYYY-MM-DD') AS "date", u."name" AS "employee", u."employeeCode" AS "employeeCode",
                d."name" AS "department", c."name" AS "category", sc."name" AS "subcategory", coalesce(sc."glCode", c."glCode") AS "glCode",
-               e."categoryId"::text AS "categoryId", CASE WHEN ${scope.kind === 'org'}::boolean THEN e."details" END AS "answers", p."code" AS "projectCode", p."name" AS "project",
+               e."categoryId"::text AS "categoryId", CASE WHEN ${scope.kind === 'org'}::boolean THEN e."details" END AS "answers",
+               CASE WHEN ${scope.kind === 'org'}::boolean THEN (SELECT string_agg(f ->> 'message', ' ') FROM jsonb_array_elements(e."policyFlags") f) END AS "rules", p."code" AS "projectCode", p."name" AS "project",
                CASE WHEN e."billable" THEN p."client" END AS "client", CASE WHEN e."billable" THEN 'Yes' ELSE 'No' END AS "billable",
                e."merchant", e."description", e."amount"::text AS "amount", e."currency", e."paymentMode"::text AS "paidWith", e."status"::text AS "status",
                ${localDay('submittedAt')} AS "submitted", ${localDay('decidedAt')} AS "approved", ${localDay('paidAt')} AS "paid",
@@ -306,7 +310,7 @@ export class AnalyticsService {
   private async beside(tx: Tx, where: Prisma.Sql, range: Range) {
     const [row] = await tx.$queryRaw<Beside[]>`
       WITH t AS MATERIALIZED (
-        SELECT e."amount",
+        SELECT e."amount", e."policyFlags" <> '[]'::jsonb AS "broken",
                CASE WHEN e."status" = 'SUBMITTED' THEN 'awaiting' WHEN e."expenseDate" < ${sqlDate(range.from)} THEN 'previous' ELSE 'current' END AS "part",
                CASE WHEN e."decidedAt" >= e."submittedAt" THEN date_part('epoch', e."decidedAt" - e."submittedAt") / 3600 END AS "approval",
                -- The company pays its corporate cards itself, so nobody waits for that money.
@@ -319,11 +323,12 @@ export class AnalyticsService {
              percentile_cont(0.5) WITHIN GROUP (ORDER BY "approval") FILTER (WHERE "part" = 'current') AS "approvalHours",
              (COUNT("approval") FILTER (WHERE "part" = 'current'))::int AS "approvals",
              percentile_cont(0.5) WITHIN GROUP (ORDER BY "payment") FILTER (WHERE "part" = 'current') AS "paymentHours",
-             (COUNT("payment") FILTER (WHERE "part" = 'current'))::int AS "payments"
+             (COUNT("payment") FILTER (WHERE "part" = 'current'))::int AS "payments",
+             (COUNT(*) FILTER (WHERE "part" = 'current' AND "broken"))::int AS "outsideRules"
       FROM t`;
     const zero = new Prisma.Decimal(0);
-    const { previousTotal, previousCount, awaitingTotal, awaitingCount, ...times } = row;
-    return { previous: { total: previousTotal ?? zero, count: previousCount }, awaiting: { total: awaitingTotal ?? zero, count: awaitingCount }, times };
+    const { previousTotal, previousCount, awaitingTotal, awaitingCount, outsideRules, ...times } = row;
+    return { previous: { total: previousTotal ?? zero, count: previousCount }, awaiting: { total: awaitingTotal ?? zero, count: awaitingCount }, times, outsideRules };
   }
 
   private async named(tx: Tx, tenantId: string, by: Record<Dimension, Breakdown>) {

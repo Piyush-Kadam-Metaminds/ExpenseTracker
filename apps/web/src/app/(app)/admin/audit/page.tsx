@@ -127,12 +127,14 @@ function Act({ act, company }: { act: AuditAct; company: Company }) {
   );
 }
 
+const isBlank = (value: unknown) => value === null || value === undefined || (Array.isArray(value) && value.length === 0);
+
 function Entry({ line, company }: { line: AuditLine; company: Company }) {
   const title = auditTitle(line);
   const href = line.action === 'DELETED' ? null : line.entity === 'Expense' ? `/expenses/${line.entityId}` : line.entity === 'PaymentBatch' ? `/finance/batches/${line.entityId}` : null;
   // A change is the news. What a new or removed record held is there for those who look.
   const isChange = line.action !== 'CREATED' && line.action !== 'DELETED';
-  const changes = line.changes.filter((c) => isChange || c.hidden || (c.from ?? c.to) !== null);
+  const changes = line.changes.filter((c) => c.hidden || !isBlank(c.from) || !isBlank(c.to));
   const list = (
     <dl className="mt-1 space-y-0.5 text-slate-600">
       {changes.map((c, i) => (

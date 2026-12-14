@@ -15,6 +15,7 @@ import { HealthController } from './health/health.controller';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OrgModule } from './org/org.module';
 import { PaymentsModule } from './payments/payments.module';
+import { PoliciesModule } from './policies/policies.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { UsersModule } from './users/users.module';
 
@@ -46,6 +47,7 @@ class EnvModule {}
     ApprovalsModule,
     DelegationsModule,
     BudgetsModule,
+    PoliciesModule,
     PaymentsModule,
     BankDetailsModule,
     AnalyticsModule,

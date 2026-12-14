@@ -245,7 +245,7 @@ function Section({ title, note, nested, children }: { title: string; note?: stri
 }
 
 function Figures({ spend }: { spend: Spend }) {
-  const { total, previous, awaiting, times, currency, count } = spend;
+  const { total, previous, awaiting, times, currency, count, outsideRules } = spend;
   const before = Number(previous.total);
   const change = before > 0 ? Math.round(((Number(total) - before) / before) * 100) : null;
   const span = `${day(previous.from)} to ${day(previous.to)}`;
@@ -253,14 +253,18 @@ function Figures({ spend }: { spend: Spend }) {
     change === null ? `Nothing from ${span}` : change === 0 ? `About the same as ${span}` : `${Math.abs(change).toLocaleString('en-IN')}% ${change > 0 ? 'more' : 'less'} than ${span}`;
   const claims = (n: number) => `${n.toLocaleString('en-IN')} ${n === 1 ? 'claim' : 'claims'}`;
   return (
-    <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6 lg:[&>*]:col-span-2 lg:[&>*:nth-child(-n+2)]:col-span-3">
       <Figure label="Spend" value={money(total, currency)} notes={[claims(count), compared]} />
       <Figure label="Awaiting approval" value={money(awaiting.total, currency)} notes={[claims(awaiting.count), 'Not counted as spend yet']} />
       <Figure label="Typical time to approve" value={duration(times.approvalHours)} notes={[times.approvals === 0 ? 'Nothing approved yet' : `Half of ${claims(times.approvals)} were quicker`, 'From the last submission']} />
       <Figure label="Typical time to pay" value={duration(times.paymentHours)} notes={[times.payments === 0 ? 'Nothing paid yet' : `Half of ${claims(times.payments)} were quicker`, 'After approval, without corporate cards']} />
+      <Figure label="Broke a spending rule" value={count === 0 ? '–' : `${share(outsideRules, count)}%`} notes={[`${outsideRules.toLocaleString('en-IN')} of ${claims(count)}`, 'As found when submitted']} />
     </dl>
   );
 }
+
+/** Never 0% when there is one, nor 100% when one is missing. */
+const share = (part: number, whole: number) => (part === 0 ? 0 : part === whole ? 100 : Math.min(99, Math.max(1, Math.round((part / whole) * 100))));
 
 function Figure({ label, value, notes }: { label: string; value: string; notes: string[] }) {
   return (

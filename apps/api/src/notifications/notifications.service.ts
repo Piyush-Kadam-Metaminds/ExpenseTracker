@@ -6,15 +6,17 @@ import { mustOpenToApprove } from '../budgets/budget-control';
 import { BudgetRow, budgetsOver } from '../budgets/budget-usage';
 import { APP_ENV, AppEnv } from '../config/env';
 import { cannotCover, inForceToday } from '../delegations/active-delegations';
+import { Breach, breachesOf } from '../policies/policy-check';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from './mail.service';
 import { PushService } from './push.service';
 import { renderEmail } from './templates';
 
-/** A waiting claim that can be approved from email, and the budgets it would overrun. */
+/** A waiting claim that can be approved from email, with the budgets it would overrun and the spending rules it breaks. */
 interface Approvable {
   claim: { id: string; tenantId: string; position: number; submittedAt: Date };
   over: BudgetRow[];
+  breaches: Breach[];
   lastStep: boolean;
 }
 
@@ -347,6 +349,8 @@ export class NotificationsService {
       });
       recipients.push(...holders.map((u) => ({ userId: u.id, lines: notice.lines })));
     }
+    const broken = breachesOf(e);
+    const rules = broken.length > 0 ? [`Breaks ${broken.length === 1 ? 'a spending rule' : `${broken.length} spending rules`}:`, ...broken.map((b) => b.message)] : [];
     const told = recipients.filter((r) => r.userId !== e.userId && r.userId !== exceptId);
     const approve = told.length > 0 ? await this.approvable(e) : undefined;
     for (const r of told) {
@@ -355,7 +359,7 @@ export class NotificationsService {
         userId: r.userId,
         type: notice.type,
         title: notice.title,
-        body: [describe(e), ...r.lines].join('\n'),
+        body: [describe(e), ...r.lines, ...rules].join('\n'),
         link: `/expenses/${e.id}`,
         actionLabel: 'Review it',
         approve,
@@ -488,8 +492,8 @@ export class NotificationsService {
   /** The same notice on the devices where this person turned notifications on. */
   private async toDevices(user: { id: string; roles: Role[] }, n: Notice) {
     for (const device of await this.push.devicesOf(n.tenantId, user.id)) {
-      // A notification has no room to explain an overrun, so a claim over any budget is opened first.
-      const approve = n.approve && n.approve.over.length === 0 ? await this.approvalToken(user, n.approve, device.id) : undefined;
+      // A notification has no room to explain an overrun or a broken rule, so such a claim is opened first.
+      const approve = n.approve && n.approve.over.length + n.approve.breaches.length === 0 ? await this.approvalToken(user, n.approve, device.id) : undefined;
       this.push.send(device, {
         title: n.title,
         // Push services refuse messages over 4 KB.
@@ -512,6 +516,7 @@ export class NotificationsService {
       return {
         claim: { id: e.id, tenantId: e.tenantId, position: currentStep, submittedAt },
         over: await this.prisma.$transaction((tx) => budgetsOver(tx, e)),
+        breaches: breachesOf(e),
         lastStep: later === 0,
       };
     } catch (err) {
@@ -524,8 +529,8 @@ export class NotificationsService {
    * A token that lets this person approve this step of the claim, as submitted now, without
    * signing in. Without one the email or notification still goes out and leads to the app.
    */
-  private async approvalToken(user: { id: string; roles: Role[] }, { claim, over, lastStep }: Approvable, pushDeviceId?: string): Promise<string | undefined> {
-    if (mustOpenToApprove(over, user.roles, lastStep)) return undefined;
+  private async approvalToken(user: { id: string; roles: Role[] }, { claim, over, breaches, lastStep }: Approvable, pushDeviceId?: string): Promise<string | undefined> {
+    if (mustOpenToApprove(over, breaches, user.roles, lastStep)) return undefined;
     try {
       const { token, hash } = newToken();
       await this.prisma.approvalLink.create({

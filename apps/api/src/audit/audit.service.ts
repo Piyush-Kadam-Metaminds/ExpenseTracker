@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { isRealDate } from '../common/dates';
 import { CategoryField, Details, fieldsOf } from '../org/category-fields';
+import type { Breach } from '../policies/policy-check';
 import { PrismaService } from '../prisma/prisma.service';
 import { AUDIT_KINDS } from './audit-kinds';
 import { AuditQuery } from './audit.dto';
@@ -174,6 +175,7 @@ export class AuditService {
   private changes(row: Row, names: Map<string, string>): Change[] {
     const show = (field: string, value: Prisma.JsonValue | undefined): Prisma.JsonValue => {
       if (value === undefined || value === null) return null;
+      if (field === 'fieldKey') return names.get(`${text(row.data.categoryId)} ${text(value)}`) ?? value;
       if (field in REFERENCES) return names.get(text(value)) ?? 'Unknown';
       // Stored in UTC without saying so.
       if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+$/.test(value)) return `${value}Z`;
@@ -183,12 +185,14 @@ export class AuditService {
     const fields = Object.keys(row.action === 'CHANGED' ? (row.was ?? {}) : row.data).filter((f) => !UNSHOWN.has(f) && !(row.entity === 'PaymentBatch' && f === 'cancelledAt'));
     const answers = fields.includes('details') ? this.answers(row, names) : [];
     const asked = (value: Prisma.JsonValue | undefined) => ((value ?? []) as unknown as CategoryField[]).map((f) => `${f.label} (${[f.options ? `one of: ${f.options.join(' / ')}` : f.type.toLowerCase(), f.required && 'required', !f.active && 'not in use'].filter(Boolean).join('; ')})`);
+    const broken = (value: Prisma.JsonValue | undefined) => ((value ?? []) as unknown as Breach[]).map((b) => b.message);
     return fields
       .filter((f) => f !== 'details')
       .map((field): Change => {
         const from = row.action === 'CHANGED' ? row.was?.[field] : row.action === 'DELETED' ? row.data[field] : null;
         const to = row.action === 'DELETED' ? null : row.data[field];
         if (field === 'fields') return { field, from: asked(from), to: asked(to) };
+        if (field === 'policyFlags') return { field, from: broken(from), to: broken(to) };
         // Whether there was one before and is one now can be said.
         if (isHidden(from) || isHidden(to)) return { field, from: isHidden(from), to: isHidden(to), hidden: true };
         return { field, from: show(field, from), to: show(field, to) };
@@ -232,6 +236,8 @@ export class AuditService {
         return name(data.userId);
       case 'Delegation':
         return `${name(data.delegatorId)} to ${name(data.delegateId)}`;
+      case 'PolicyRule':
+        return `${text(data.kind)}${data.categoryId ? ` ${name(data.subcategoryId) || name(data.categoryId)}` : ''}`;
       case 'BankFileSetup':
         return '';
       default:

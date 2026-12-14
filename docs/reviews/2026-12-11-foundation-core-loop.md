@@ -393,3 +393,27 @@ One round, one fresh reviewer (correctness and security, plus a harm check, beca
 | 12 | nit | Two admins at once could retire the last two categories | Fixed: the check and the change are one serializable transaction, with a test |
 | 13 | nit | Repeated key in the audit list, lost keyboard focus after Move up and Remove, and a page description that was hard to read | Fixed |
 | 14 | nit | A field retired while someone had the form open made saving fail | Fixed: that answer is left out and the rest is saved, with a test |
+
+# Review record: spending rules (PR #25)
+
+One round, one fresh reviewer (correctness and security, plus a harm check, because it has a migration on the claims table and changes submitting and approving), on commit c804c85. "Fixed" means fixed in the commit "Fix what the review of spending rules found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Leaving the sub-category empty avoided the rules of every sub-category | Fixed: such a claim is told to choose one, with the effect of the strictest of those rules, with a test |
+| 2 | must-fix | A merchant such as "--" passed "approved merchants only" | Fixed, with a test |
+| 3 | must-fix | Nobody could set a person's grade in the web app, so rules for a grade never applied | Fixed: grade is on the People page, and a rule says when nobody has its grade. The gaps list is corrected |
+| 4 | must-fix | Finance could be emptied while a claim still needed it for a rule, and the error then gave advice that did not help | Fixed: that change is refused, and the message names the two ways out, with a test |
+| 5 | must-fix | The gaps list left out parts of the BRD's default rules, and "the BRD's examples" claimed too much | Fixed in the guide |
+| 6 | must-fix | The guide still said that there is no policy violation rate | Fixed |
+| 7 | should-fix | Decided claims still said that finance must approve them | Fixed |
+| 8 | should-fix | A test named companies in other currencies but checked none | Fixed: it registers one |
+| 9 | should-fix | After going back and coming forward, an old finding could send a corrected claim to finance | Fixed: the guide has a statement that clears them |
+| 10 | should-fix | "Once a month" read every claim ever filed in the category | Fixed: only claims dated in that month, or from a year before a billing month |
+| 11 | should-fix | The page did not say that a rule for a grade adds to the general one | Fixed |
+| 12 | should-fix | Phone numbers appeared in emails, on locked phones and on the signed-out approval page | Fixed: the message leaves the number out |
+| 13 | should-fix | Edit and Delete threw away a rule being edited | Fixed: they wait until it is saved or cancelled |
+| 14 | should-fix | A failed check looked like a claim without problems | Fixed: the warnings stay and the form says that it could not check |
+| 15 | should-fix | Cancel lost the keyboard's place | Fixed |
+| 16 | nit | "₹500.00 each. The limit is ₹500.00"; "none" in the audit log; a 500 for the year 9999; an old answer shown for a second; a claim's history not saying why it went to finance; the index also blocks reading | Fixed |
+| 17 | nit | Typing a description also checks the rules again | Recorded: it changes nothing and costs about 10 ms |

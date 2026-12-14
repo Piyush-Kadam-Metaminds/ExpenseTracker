@@ -88,6 +88,7 @@ model Tenant {
   receipts      Receipt[]
   events        ExpenseEvent[]
   notifications Notification[]
+  policyRules PolicyRule[]
   approvalRules ApprovalRule[]
   ruleSteps     ApprovalRuleStep[]
   approvalSteps ExpenseApproval[]
@@ -260,6 +261,7 @@ model ExpenseCategory {
   expenses      Expense[]
   approvalRules ApprovalRule[]
   budgets       Budget[]
+  policyRules   PolicyRule[]
 
   @@unique([tenantId, code])
 }
@@ -277,6 +279,7 @@ model ExpenseSubcategory {
   createdAt  DateTime        @default(now())
   updatedAt  DateTime        @updatedAt
 
+  policyRules PolicyRule[]
   expenses Expense[]
 
   @@unique([categoryId, name])
@@ -301,6 +304,8 @@ model Expense {
   subcategory      ExpenseSubcategory? @relation(fields: [subcategoryId], references: [id], onDelete: Restrict)
   // Answers to the category's own fields, by key.
   details          Json            @default("{}")
+  // The spending rules it broke when it was last submitted: a list of Breach (see policies/policy-check.ts).
+  policyFlags      Json            @default("[]")
   departmentId     String?         @db.Uuid
   department       Department?     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   projectId        String?         @db.Uuid
@@ -340,6 +345,7 @@ model Expense {
   @@index([tenantId, status])
   @@index([tenantId, expenseDate])
   @@index([subcategoryId])
+  @@index([tenantId, categoryId, expenseDate])
   @@index([payoutId])
 }
 
@@ -579,6 +585,54 @@ model ApprovalRule {
   updatedAt    DateTime           @updatedAt
 
   @@index([tenantId, active, priority])
+}
+
+enum PolicyKind {
+  CLAIM_LIMIT
+  MONTH_LIMIT
+  UNIT_LIMIT
+  ONCE_A_MONTH
+  PROJECT_REQUIRED
+  APPROVED_MERCHANTS
+  WEEKEND
+  TOO_OLD
+}
+
+enum PolicyEffect {
+  WARN
+  EXTRA_APPROVAL
+  BLOCK
+}
+
+// What a company allows its people to claim. Checked while a claim is filled in and when it is submitted.
+model PolicyRule {
+  id            String              @id @default(uuid()) @db.Uuid
+  tenantId      String              @db.Uuid
+  tenant        Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  kind          PolicyKind
+  // Not "action": the audit log would read that as what happened to the row.
+  effect        PolicyEffect        @default(WARN)
+  active        Boolean             @default(true)
+  // Which claims it is about; a null one means all.
+  categoryId    String?             @db.Uuid
+  category      ExpenseCategory?    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  subcategoryId String?             @db.Uuid
+  subcategory   ExpenseSubcategory? @relation(fields: [subcategoryId], references: [id], onDelete: Cascade)
+  grade         String?
+  // Amount in the company's currency, for the three limits.
+  limit         Decimal?            @db.Decimal(14, 2)
+  // For TOO_OLD.
+  days          Int?
+  // One of the category's own fields: the number to divide by, or what may be claimed once a month.
+  fieldKey      String?
+  // For APPROVED_MERCHANTS.
+  merchants     String[]            @default([])
+  // Shown with the warning, such as whom to ask.
+  advice        String?             @db.VarChar(200)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@index([tenantId, categoryId])
 }
 
 model ApprovalRuleStep {

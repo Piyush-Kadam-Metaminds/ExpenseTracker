@@ -106,6 +106,7 @@ export class ReportsService {
           ['Awaiting approval, not counted as spend', spend.awaiting.count, spend.awaiting.total.toFixed(2), null],
           ['Typical time to approve (median)', spend.times.approvals, null, spend.times.approvalHours],
           ['Typical time to pay (median)', spend.times.payments, null, spend.times.paymentHours],
+          ['Broke a spending rule when submitted', spend.outsideRules, null, null],
         ],
       },
       {
@@ -150,6 +151,7 @@ export class ReportsService {
           { label: 'Awaiting approval', value: moneyText(spend.awaiting.total, currency), note: `${countText(spend.awaiting.count)}, not counted as spend yet` },
           { label: 'Typical time to approve', value: duration(spend.times.approvalHours), note: spend.times.approvals === 0 ? 'Nothing approved yet' : `Half of ${countText(spend.times.approvals)} were quicker, from the last submission` },
           { label: 'Typical time to pay', value: duration(spend.times.paymentHours), note: spend.times.payments === 0 ? 'Nothing paid yet' : `Half of ${countText(spend.times.payments)} were quicker, after approval, without corporate cards` },
+          { label: 'Broke a spending rule', value: countText(spend.outsideRules), note: `Of ${countText(spend.count)}, as found when submitted` },
         ],
         overTime: {
           title: daily ? 'Spend per day' : 'Spend per month',
@@ -191,7 +193,7 @@ function fieldsFor(scope: Scope['kind']): Field[] {
     ['billable', text('Billable', 9)],
     ['client', text('Client', 18)],
     ['merchant', text('Merchant', 26)],
-    ...(org ? ([['description', text('Description', 36)], ['details', text('Details', 40)]] as Field[]) : []),
+    ...(org ? ([['description', text('Description', 36)], ['details', text('Details', 40)], ['rules', text('Spending rules broken', 40)]] as Field[]) : []),
     ['amount', { heading: 'Amount', kind: 'money', width: 16 }],
     ['currency', text('Currency', 10)],
     ['paidWith', text('Paid with', 16)],

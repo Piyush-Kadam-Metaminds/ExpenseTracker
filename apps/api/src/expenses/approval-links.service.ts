@@ -44,7 +44,8 @@ export class ApprovalLinksService {
         receipts: e.receipts.length,
       },
       // Set when pressing Approve here would be refused, so the page can send them to the claim instead.
-      mustOpen: mustOpenToApprove(over, actor.roles, last),
+      mustOpen: mustOpenToApprove(over, e.breaches, actor.roles, last),
+      brokenRules: e.breaches.map((b) => ({ message: b.message, effect: b.effect })),
       overBudget: over.map((b) => ({ name: b.name, control: b.control, by: b.remainingAfter.neg() })),
     };
   }

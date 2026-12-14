@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { PAYMENT_MODE_LABEL, todayIn } from '@/lib/format';
-import type { Breach, Category, Department, Details, Expense, PaymentMode, Project } from '@/lib/types';
+import type { Breach, Category, Department, Details, Expense, ExpenseReportSummary, PaymentMode, Project, ReportRef } from '@/lib/types';
 import { Breaches } from './breaches';
 import { DetailFields, detailsFrom } from './detail-fields';
 import { GstFields, gstFrom, hasGst, type GstValues } from './gst-fields';
@@ -20,6 +20,8 @@ export interface ExpenseFormValues {
   details: Details;
   departmentId: string | null;
   projectId: string | null;
+  /** Left out when there is no report to choose. */
+  reportId?: string | null;
   billable: boolean;
   paymentMode: PaymentMode;
   gst?: GstValues;
@@ -30,12 +32,15 @@ export function ExpenseForm({
   initial,
   submitLabel,
   withReceipt = false,
+  reportId,
   onSubmit,
   onCancel,
 }: {
   initial?: Expense;
   submitLabel: string;
   withReceipt?: boolean;
+  /** The expense report a new claim starts in. */
+  reportId?: string;
   onSubmit: (values: ExpenseFormValues, receipt: File | null) => Promise<void>;
   onCancel?: () => void;
 }) {
@@ -43,6 +48,7 @@ export function ExpenseForm({
   const [categories, setCategories] = useState<Category[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [reports, setReports] = useState<ReportRef[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [categoryId, setCategoryId] = useState(initial?.categoryId ?? '');
@@ -52,14 +58,16 @@ export function ExpenseForm({
   const usesGst = me.tenant.baseCurrency === 'INR';
 
   useEffect(() => {
-    Promise.all([api<Category[]>('/categories?includeInactive=true'), api<Project[]>('/projects?includeInactive=true'), api<Department[]>('/departments')])
-      .then(([c, p, d]) => {
+    Promise.all([api<Category[]>('/categories?includeInactive=true'), api<Project[]>('/projects?includeInactive=true'), api<Department[]>('/departments'), api<{ items: ExpenseReportSummary[] }>('/expense-reports?limit=100')])
+      .then(([c, p, d, r]) => {
+        // An older one that the claim is in still has to show.
+        setReports(initial?.report && !r.items.some((x) => x.id === initial.report!.id) ? [...r.items, initial.report] : r.items);
         setCategories(c);
         setProjects(p);
         setDepartments(d);
       })
       .catch((e: unknown) => setError(errorMessage(e)));
-  }, []);
+  }, [initial]);
 
   const form = useRef<HTMLFormElement>(null);
   const [breaches, setBreaches] = useState<Breach[]>([]);
@@ -125,6 +133,7 @@ export function ExpenseForm({
           details: detailsFrom(category?.fields ?? [], f),
           departmentId: (f.get('departmentId') as string) || null,
           projectId: (f.get('projectId') as string) || null,
+          reportId: reports.length > 0 ? (f.get('reportId') as string) || null : undefined,
           billable: f.get('billable') === 'on',
           paymentMode: f.get('paymentMode') as PaymentMode,
           gst: usesGst ? gstFrom(f) : undefined,
@@ -189,6 +198,14 @@ export function ExpenseForm({
             ))}
           </Select>
         </Field>
+        {reports.length > 0 && (
+          <Field label="Expense report" hint="Claims that belong together, such as one trip.">
+            <Select name="reportId" defaultValue={initial ? (initial.report?.id ?? '') : (reportId ?? '')}>
+              <option value="">None</option>
+              {reports.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
+            </Select>
+          </Field>
+        )}
         <Field label="Paid with">
           <Select name="paymentMode" required defaultValue={initial?.paymentMode ?? 'UPI'}>
             {Object.entries(PAYMENT_MODE_LABEL).map(([value, label]) => (

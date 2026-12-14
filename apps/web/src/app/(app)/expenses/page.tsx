@@ -21,7 +21,7 @@ export default function MyExpensesPage() {
 
   return (
     <>
-      <PageHeader title="My expenses" description="Claims you have filed, newest first." action={canFile ? <LinkButton href="/expenses/new">New expense</LinkButton> : undefined} />
+      <PageHeader title="My expenses" description="Claims you have filed, newest first." action={canFile ? <div className="flex flex-wrap gap-3"><LinkButton href="/expense-reports" variant="secondary">Expense reports</LinkButton><LinkButton href="/expenses/new">New expense</LinkButton></div> : undefined} />
       {me.needsBankDetails && (
         <div className="mb-4">
           <Notice>

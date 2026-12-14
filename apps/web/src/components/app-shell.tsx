@@ -48,10 +48,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Link>
           <nav className="flex flex-1 flex-wrap gap-1" aria-label="Main">
             {NAV.filter((n) => (!n.roles || has(...n.roles)) && (!n.only || me[n.only])).map((n) => {
-              // An open expense can belong to someone else, so only the list and New expense light up My expenses.
+              // An open expense can belong to someone else, so only the lists and New expense light up My expenses.
               const active =
                 pathname === n.href ||
-                (n.href === '/expenses' ? pathname === '/expenses/new' : pathname.startsWith(`${n.href}/`));
+                (n.href === '/expenses' ? pathname === '/expenses/new' || pathname === '/expense-reports' : pathname.startsWith(`${n.href}/`));
               return (
                 <Link
                   key={n.href}

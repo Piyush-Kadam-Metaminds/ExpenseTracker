@@ -5,12 +5,14 @@ import { ReceiptsService } from '../receipts/receipts.service';
 import { StorageService } from '../receipts/storage.service';
 import { ApprovalLinksController } from './approval-links.controller';
 import { ApprovalLinksService } from './approval-links.service';
+import { ExpenseReportsController } from './expense-reports.controller';
+import { ExpenseReportsService } from './expense-reports.service';
 import { ExpensesController } from './expenses.controller';
 import { ExpensesService } from './expenses.service';
 
 @Module({
   imports: [BudgetsModule],
-  controllers: [ApprovalLinksController, ExpensesController, ReceiptsController],
-  providers: [ApprovalLinksService, ExpensesService, ReceiptsService, StorageService],
+  controllers: [ApprovalLinksController, ExpenseReportsController, ExpensesController, ReceiptsController],
+  providers: [ApprovalLinksService, ExpenseReportsService, ExpensesService, ReceiptsService, StorageService],
 })
 export class ExpensesModule {}

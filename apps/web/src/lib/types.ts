@@ -221,7 +221,27 @@ export interface ExpenseListItem {
   /** Spending rules it broke when it was submitted. */
   brokenRules: number;
   missingReceiptReason: string | null;
+  report: ReportRef | null;
   _count: { receipts: number };
+}
+
+export interface ReportRef { id: string; title: string }
+
+/** One person's claims for a trip or a month, added up. */
+export interface ExpenseReportSummary extends ReportRef {
+  currency: string;
+  count: number;
+  total: string;
+  statuses: Partial<Record<ExpenseStatus, number>>;
+  firstDate: string | null;
+  lastDate: string | null;
+}
+
+/** With the claims the reader may open; the figures are of those only. */
+export interface ExpenseReport extends ExpenseReportSummary {
+  user: Ref;
+  items: ExpenseListItem[];
+  permissions: { canEdit: boolean; canSubmit: boolean; canRename: boolean; canDelete: boolean };
 }
 
 export interface Receipt { id: string; fileName: string; mimeType: string; sizeBytes: number; sha256: string; createdAt: string }
@@ -265,6 +285,7 @@ export interface Expense {
   /** Spending rules it breaks: as it stands while its owner can change it, else as it was submitted. */
   breaches: Breach[];
   department: Ref | null;
+  report: ReportRef | null;
   project: { id: string; code: string; name: string } | null;
   user: Ref & { email: string };
   approver: Ref | null;

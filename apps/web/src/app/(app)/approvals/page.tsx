@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useState, type FormEvent } from 'react';
 import { LoadMore } from '@/components/load-more';
 import { ExpenseTable } from '@/components/expense-table';
 import { useSession } from '@/components/session';
@@ -21,8 +23,17 @@ interface Outcome {
 const sumOf = (items: ExpenseListItem[]) => items.reduce((acc, e) => acc + Number(e.amount), 0);
 
 export default function ApprovalsPage() {
+  return (
+    <Suspense fallback={<Spinner />}>
+      <Approvals />
+    </Suspense>
+  );
+}
+
+function Approvals() {
+  const report = useSearchParams().get('report');
   const { me } = useSession();
-  const list = useExpenseList('view=approvals');
+  const list = useExpenseList(`view=approvals${report ? `&reportId=${encodeURIComponent(report)}` : ''}`);
   const { items, error, total } = list;
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [comment, setComment] = useState('');
@@ -75,6 +86,12 @@ export default function ApprovalsPage() {
         }
       />
       <div className="space-y-4">
+        {report && (
+          <p className="text-sm text-slate-600">
+            Only the claims in one expense report. <Link href={`/expense-reports/${encodeURIComponent(report)}`} className="text-brand-700 hover:underline">Open the report</Link> or{' '}
+            <Link href="/approvals" onClick={() => setSelected(new Set())} className="text-brand-700 hover:underline">see everything that waits for you</Link>.
+          </p>
+        )}
         <ErrorBanner message={bulkError} />
         <ErrorBanner message={error} />
         {outcome && (
@@ -110,7 +127,7 @@ export default function ApprovalsPage() {
           </Card>
         )}
         <Card>
-          {!items ? !error && <Spinner /> : items.length === 0 ? <EmptyState title="You are all caught up" /> : (
+          {!items ? !error && <Spinner /> : items.length === 0 ? <EmptyState title={report ? 'Nothing in this report waits for you' : 'You are all caught up'} /> : (
             <>
               <ExpenseTable items={items} showOwner approverId={me.id} selection={{ ids: selected, disabled: busy, onChange: setSelected }} />
               <LoadMore shown={items.length} total={total} busy={list.loadingMore || busy} error={list.moreError} onClick={() => void list.loadMore()} />

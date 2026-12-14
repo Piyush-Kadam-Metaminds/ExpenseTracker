@@ -100,6 +100,7 @@ model Tenant {
   approvalLinks ApprovalLink[]
   pushDevices   PushDevice[]
   emailReports  ReportSchedule[]
+  twoSteps      TwoStep[]
 }
 
 model User {
@@ -154,10 +155,38 @@ model User {
   approvalLinks ApprovalLink[]
   pushDevices   PushDevice[]
   emailReports  ReportSchedule[]
+  twoStep       TwoStep?
 
   @@unique([tenantId, employeeCode])
   @@index([tenantId])
   @@index([managerId])
+}
+
+// The second step of signing in. Kept apart from User, which is read in full in many places.
+model TwoStep {
+  userId        String    @id @db.Uuid
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenantId      String    @db.Uuid
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // The authenticator app's key, encrypted. Without it, finance and admins get codes by email.
+  appSecret     String?
+  // A key shown to the person that they have not confirmed with a code yet.
+  newSecret     String?
+  newSecretAt   DateTime?
+  // The time step of the last app code used, so that no code works twice.
+  lastCounter   Int       @default(0)
+  // Hashes of the recovery codes that are left.
+  recoveryCodes String[]
+  // The last emailed code, as a keyed hash.
+  codeHash      String?
+  codeExpiresAt DateTime?
+  codeSentAt    DateTime?
+  wrongCodes    Int       @default(0)
+  lockedUntil   DateTime?
+  // Sessions issued before this moment are rejected (set when the app is added, replaced or removed).
+  changedAt     DateTime?
+
+  @@index([tenantId])
 }
 
 model Department {

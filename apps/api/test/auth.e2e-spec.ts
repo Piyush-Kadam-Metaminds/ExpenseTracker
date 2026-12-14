@@ -1,7 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { PrismaClient } from '@prisma/client';
-import { createApp, invite, PASSWORD, registerCompany, uniqueEmail } from './helpers';
+import { createApp, invite, PASSWORD, registerCompany, takeCode, uniqueEmail } from './helpers';
 
 describe('Auth and employees', () => {
   let app: INestApplication;
@@ -21,10 +21,9 @@ describe('Auth and employees', () => {
 
   it('sets the session as an httpOnly, SameSite=Strict cookie and clears it on logout', async () => {
     const agent = request.agent(app.getHttpServer());
-    const res = await agent
-      .post('/auth/register-company')
-      .send({ companyName: 'Cookie Co', adminName: 'C', email: uniqueEmail('c'), password: PASSWORD })
-      .expect(201);
+    const email = uniqueEmail('c');
+    await agent.post('/auth/register-company').send({ companyName: 'Cookie Co', adminName: 'C', email, password: PASSWORD }).expect(201);
+    const res = await agent.post('/auth/step').send({ code: takeCode(app, email) }).expect(200);
     const cookie = String(res.headers['set-cookie']);
     expect(cookie).toMatch(/et_session=/);
     expect(cookie).toMatch(/HttpOnly/);

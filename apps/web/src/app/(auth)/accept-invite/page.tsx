@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useState, type FormEvent } from 'react';
 import { Button, Card, ErrorBanner, Field, Input } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
+import { enter, type SignedIn } from '@/lib/redirect';
 
 function AcceptInviteForm() {
   const token = useSearchParams().get('token');
@@ -20,8 +21,7 @@ function AcceptInviteForm() {
     setBusy(true);
     setError(null);
     try {
-      await api('/auth/accept-invite', { body: { token, password: f.get('password') } });
-      window.location.href = '/expenses';
+      enter(await api<SignedIn>('/auth/accept-invite', { body: { token, password: f.get('password') } }), '/expenses');
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);

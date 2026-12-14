@@ -201,7 +201,10 @@ export default function PeoplePage() {
                     <td className="px-4 py-3">{p.department?.name ?? '—'}</td>
                     <td className="px-4 py-3">{p.manager?.name ?? '—'}</td>
                     <td className="px-4 py-3 text-xs">{p.roles.map(roleLabel).join(', ')}</td>
-                    <td className="px-4 py-3 text-xs">{p.status === 'INVITED' ? 'Invited' : p.status === 'ACTIVE' ? 'Active' : 'Deactivated'}</td>
+                    <td className="px-4 py-3 text-xs">
+                      {p.status === 'INVITED' ? 'Invited' : p.status === 'ACTIVE' ? 'Active' : 'Deactivated'}
+                      {p.authenticatorApp && <span className="block text-slate-500">Authenticator app</span>}
+                    </td>
                     {isAdmin && (
                       <td className="whitespace-nowrap px-4 py-3 text-right text-xs">
                         {p.status !== 'DEACTIVATED' && (
@@ -221,6 +224,19 @@ export default function PeoplePage() {
                             }
                           >
                             New invite link
+                          </button>
+                        )}
+                        {p.status === 'ACTIVE' && p.authenticatorApp && p.id !== me.id && (
+                          <button
+                            disabled={busy}
+                            className="ml-3 text-brand-700 hover:underline"
+                            onClick={() => {
+                              if (window.confirm(`Remove the authenticator app of ${p.name}? Do this only if they lost their phone and asked you themselves. They will be signed out everywhere.`)) {
+                                void run(() => api(`/users/${p.id}/reset-two-step`, { method: 'POST' }));
+                              }
+                            }}
+                          >
+                            Reset authenticator app
                           </button>
                         )}
                         {p.status !== 'DEACTIVATED' && p.id !== me.id && (

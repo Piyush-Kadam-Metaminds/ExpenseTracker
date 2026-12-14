@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import TestAgent from 'supertest/lib/agent';
 import { AppModule } from '../src/app.module';
+import { MailService } from '../src/notifications/mail.service';
 import { setupApp } from '../src/setup-app';
 
 export const PASSWORD = 'correct-horse-battery';
@@ -44,13 +45,34 @@ export interface Session {
   id: string;
 }
 
-export async function registerCompany(app: INestApplication, company = 'Acme IT'): Promise<Session> {
+/** Takes the newest sign-in code out of the mail to this address, so tests that count mails do not see it. */
+export function takeCode(app: INestApplication, email: string): string {
+  const { sent } = app.get(MailService);
+  const at = sent.findLastIndex((m) => m.to === email && m.subject === 'Your sign-in code');
+  if (at < 0) throw new Error(`No sign-in code was sent to ${email}`);
+  return /code is (\d{6})\./.exec(sent.splice(at, 1)[0].text)![1];
+}
+
+/** Enters the emailed code, for finance and admins. */
+export async function finishSignIn(app: INestApplication, agent: TestAgent, email: string, body: { step?: string }): Promise<void> {
+  if (body.step === 'EMAIL') await agent.post('/auth/step').send({ code: takeCode(app, email) }).expect(200);
+}
+
+/** Signs in again in the same browser, as someone must after joining finance or becoming an admin. */
+export async function signInAgain(app: INestApplication, s: Session & { email: string }): Promise<void> {
+  const res = await s.agent.post('/auth/login').send({ email: s.email, password: PASSWORD }).expect(200);
+  await finishSignIn(app, s.agent, s.email, res.body);
+}
+
+export async function registerCompany(app: INestApplication, company = 'Acme IT'): Promise<Session & { email: string }> {
   const agent = request.agent(app.getHttpServer());
+  const email = uniqueEmail('admin');
   const res = await agent
     .post('/auth/register-company')
-    .send({ companyName: company, adminName: 'Asha Admin', email: uniqueEmail('admin'), password: PASSWORD })
+    .send({ companyName: company, adminName: 'Asha Admin', email, password: PASSWORD })
     .expect(201);
-  return { agent, id: res.body.userId };
+  await finishSignIn(app, agent, email, res.body);
+  return { agent, id: res.body.userId, email };
 }
 
 /** Admin invites someone; they accept with their own browser session. */
@@ -63,7 +85,8 @@ export async function invite(
   const created = await admin.agent.post('/users').send({ ...body, email }).expect(201);
   const token = new URL(created.body.inviteUrl as string).searchParams.get('token');
   const agent = request.agent(app.getHttpServer());
-  await agent.post('/auth/accept-invite').send({ token, password: PASSWORD }).expect(200);
+  const res = await agent.post('/auth/accept-invite').send({ token, password: PASSWORD }).expect(200);
+  await finishSignIn(app, agent, email, res.body);
   return { agent, id: created.body.user.id, email };
 }
 

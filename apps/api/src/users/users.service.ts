@@ -35,12 +35,13 @@ export class UsersService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  list(actor: AuthUser) {
-    return this.prisma.user.findMany({
+  async list(actor: AuthUser) {
+    const people = await this.prisma.user.findMany({
       where: { tenantId: actor.tenantId },
-      select: USER_SELECT,
+      select: { ...USER_SELECT, twoStep: { select: { appSecret: true } } },
       orderBy: { name: 'asc' },
     });
+    return people.map(({ twoStep, ...p }) => ({ ...p, authenticatorApp: !!twoStep?.appSecret }));
   }
 
   /** Creates an invited employee and returns a one-time link for them to set a password. */

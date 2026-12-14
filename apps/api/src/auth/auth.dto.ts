@@ -71,6 +71,21 @@ export class ChangePasswordDto {
   newPassword: string;
 }
 
+/** A code from the app or an email, or a recovery code. Spaces and dashes do not matter. */
+export class CodeDto {
+  @IsString() @IsNotEmpty() @MaxLength(40)
+  code: string;
+}
+
+export class ConfirmChangeDto {
+  @IsString() @IsNotEmpty() @MaxLength(200)
+  currentPassword: string;
+
+  /** Needed once there is an authenticator app. */
+  @IsOptional() @IsString() @MaxLength(40)
+  code?: string;
+}
+
 /** Accepts any IANA name the runtime can format, including aliases such as Asia/Kolkata and Asia/Calcutta. */
 export function isSupportedTimezone(tz: string): boolean {
   try {

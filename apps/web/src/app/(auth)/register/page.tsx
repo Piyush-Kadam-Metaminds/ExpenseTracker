@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { Button, Card, ErrorBanner, Field, Input, Select } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
+import { enter, type SignedIn } from '@/lib/redirect';
 
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'];
 
@@ -21,7 +22,7 @@ export default function RegisterPage() {
     setBusy(true);
     setError(null);
     try {
-      await api('/auth/register-company', {
+      const signedIn = await api<SignedIn>('/auth/register-company', {
         body: {
           companyName: f.get('companyName'),
           baseCurrency: f.get('baseCurrency'),
@@ -31,7 +32,7 @@ export default function RegisterPage() {
           password: f.get('password'),
         },
       });
-      window.location.href = '/admin/organization';
+      enter(signedIn, '/admin/organization');
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);

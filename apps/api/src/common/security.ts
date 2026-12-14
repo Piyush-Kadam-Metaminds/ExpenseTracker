@@ -11,6 +11,12 @@ export const RESET_TTL_MINUTES = 60;
 export const APPROVAL_LINK_DAYS = 3;
 /** One reset email per account per this many seconds, so the form cannot be used to flood an inbox. */
 export const RESET_COOLDOWN_SECONDS = 60;
+/** How long someone has to enter the second step after their password. */
+export const STEP_TTL_MINUTES = 15;
+export const EMAIL_CODE_TTL_MINUTES = 10;
+export const EMAIL_CODE_COOLDOWN_SECONDS = 60;
+export const MAX_WRONG_CODES = 5;
+export const RECOVERY_CODES = 10;
 const BCRYPT_COST = 12;
 
 export function assertPasswordPolicy(password: string): void {

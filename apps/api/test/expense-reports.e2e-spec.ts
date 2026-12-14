@@ -1,5 +1,8 @@
 import { INestApplication } from '@nestjs/common';
+import { serializable } from '../src/common/serializable';
 import { MailService } from '../src/notifications/mail.service';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { asTenant } from '../src/prisma/tenant-context';
 import { categoryId, createApp, invite, registerCompany, Session, today } from './helpers';
 
 interface Item { id: string; merchant: string; status: string; report: { id: string; title: string } | null }
@@ -13,6 +16,8 @@ interface Report {
   firstDate: string | null;
   lastDate: string | null;
   items: Item[];
+  complete: boolean;
+  waitingForMe: number;
   permissions: { canEdit: boolean; canSubmit: boolean; canRename: boolean; canDelete: boolean };
   failed?: { id: string; merchant: string; reason: string }[];
   message?: string;
@@ -62,7 +67,7 @@ describe('Expense reports', () => {
     expect([(await read(trip.id)).count, (await read(later.id)).count]).toEqual([2, 1]);
     const { body } = await dev.agent.patch(`/expenses/${first.id}`).send({ reportId: null }).expect(200);
     expect(body.report).toBeNull();
-    expect(body.events.map((e: { comment: string | null }) => e.comment)).toEqual([null, 'Put in the expense report “November”', 'Taken out of its expense report']);
+    expect(body.events.map((e: { comment: string | null }) => e.comment)).toEqual([null, 'Put in an expense report', 'Taken out of its expense report']);
     // An edit that does not mention it leaves it where it is.
     expect((await dev.agent.patch(`/expenses/${loose[0].id}`).send({ description: 'x' }).expect(200)).body.report.id).toBe(trip.id);
     const none = (await dev.agent.get('/expenses?view=mine&reportId=none').expect(200)).body as { items: Item[] };
@@ -73,6 +78,7 @@ describe('Expense reports', () => {
     const trip = await create('Trip');
     const [cheap, dear] = [await file(400, { reportId: trip.id }), await file(800, { reportId: trip.id })];
     mail.sent.length = 0;
+    expect((await submit((await create('Empty')).id, 409)).message).toBe('There are no claims in this report yet');
     const refused = await submit(trip.id, 400);
     expect(refused.message).toBe('Nothing was submitted, because one claim is not ready');
     expect(refused.failed).toEqual([{ id: dear.id, merchant: 'M800', reason: expect.stringMatching(/^A receipt is required/) }]);
@@ -87,6 +93,7 @@ describe('Expense reports', () => {
     expect(mail.sent[0].text).toContain('INR 850.00 in total');
     expect(mail.sent[0].text).toContain('INR 450.00 at M800');
     expect(mail.sent[0].text).toContain(`/expense-reports/${trip.id}`);
+    expect(mail.sent[0].text).not.toContain('/approve#');
   });
 
   it('counts the claims before it towards a monthly limit', async () => {
@@ -114,13 +121,13 @@ describe('Expense reports', () => {
     // The draft is not the approver's to see, and is not in their total either.
     const seen = await read(trip.id, lead);
     expect(seen.items.map((e) => e.id).sort()).toEqual([one.id, two.id].sort());
-    expect(seen).toMatchObject({ count: 2, total: '23', statuses: { SUBMITTED: 2 }, permissions: { canEdit: false, canSubmit: false, canRename: false, canDelete: false } });
+    expect(seen).toMatchObject({ count: 2, total: '23', complete: false, waitingForMe: 2, statuses: { SUBMITTED: 2 }, permissions: { canEdit: false, canSubmit: false, canRename: false, canDelete: false } });
     const waiting = (await lead.agent.get(`/expenses?view=approvals&reportId=${trip.id}`).expect(200)).body as { items: (Item & { submittedAt: string })[]; total: number };
     expect(waiting.total).toBe(2);
     await lead.agent.post('/expenses/bulk-approve').send({ items: waiting.items.map(({ id, submittedAt }) => ({ id, submittedAt })) }).expect(200);
     // Still readable for who decided, and for admins with everything in it.
-    expect((await read(trip.id, lead)).statuses).toEqual({ APPROVED: 2 });
-    expect((await read(trip.id, admin)).count).toBe(3);
+    expect(await read(trip.id, lead)).toMatchObject({ statuses: { APPROVED: 2 }, waitingForMe: 0 });
+    expect(await read(trip.id, admin)).toMatchObject({ count: 3, complete: true, waitingForMe: 0 });
     await read(trip.id, head, 404);
     const stranger = await registerCompany(app, 'Other');
     for (const s of [head, stranger]) {
@@ -146,12 +153,51 @@ describe('Expense reports', () => {
     expect((await submit(trip.id)).statuses).toEqual({ SUBMITTED: 2 });
     // A single claim gets the message it always gets, with its own way to approve.
     expect(mail.sent.map((m) => m.subject)).toEqual(['Dev sent you an expense to approve']);
+    expect(mail.sent[0].text).toContain('/approve#');
     const other = await create('Elsewhere');
     for (const reportId of [null, other.id]) await dev.agent.patch(`/expenses/${two.id}`).send({ reportId }).expect(409);
     await dev.agent.post(`/expense-reports/${other.id}/expenses`).send({ expenseIds: [two.id] }).expect(409);
     await dev.agent.patch(`/expense-reports/${trip.id}`).send({ title: 'New' }).expect(409);
     await dev.agent.delete(`/expense-reports/${trip.id}`).expect(409);
     expect((await read(trip.id)).title).toBe('Back and forth');
+  });
+
+  it('tells each approver about theirs, with a link to approve only where it is a single claim', async () => {
+    const travel = await categoryId(dev, 'TRAVEL');
+    const cover = await invite(app, admin, { name: 'Cover', managerId: admin.id });
+    await admin.agent.patch(`/categories/${travel}`).send({ receiptRequiredAbove: 10_000 }).expect(200);
+    const fields = (await dev.agent.get('/categories').expect(200)).body.find((c: { id: string }) => c.id === travel).fields as { key: string; label: string; required: boolean }[];
+    expect(fields.filter((f) => f.required)).toEqual([]);
+    // Travel goes to Head and then to Lead, everything else to Lead.
+    const rule = (await admin.agent.post('/approval-rules').send({ name: 'Travel', priority: 1, categoryId: travel, steps: [{ kind: 'SPECIFIC_USER', userId: head.id }, { kind: 'REPORTING_MANAGER' }] }).expect(201)).body.id as string;
+    const handover = (await lead.agent.post('/delegations').send({ delegateId: cover.id, startDate: today(), endDate: today() }).expect(201)).body.id as string;
+    const trip = await create('Mixed');
+    for (const amount of [41, 42]) await file(amount, { reportId: trip.id });
+    const flight = await file(43, { reportId: trip.id, categoryId: travel });
+    mail.sent.length = 0;
+    await submit(trip.id);
+    const about = Object.fromEntries(mail.sent.map((m) => [m.to, m]));
+    expect(mail.sent).toHaveLength(3);
+    expect(about[lead.email].subject).toBe('Dev sent you 2 expenses to approve: Mixed');
+    expect(about[lead.email].text).not.toContain('/approve#');
+    expect(about[cover.email].text).toContain('You are covering approvals for Lead.');
+    expect(about[head.email].subject).toBe('Dev sent you an expense to approve');
+    expect(about[head.email].text).toContain('Part of the expense report “Mixed”.');
+    expect(about[head.email].text).toContain('/approve#');
+    expect((await read(trip.id, head)).items.map((e) => e.id)).toEqual([flight.id]);
+    expect((await read(trip.id, cover)).waitingForMe).toBe(2);
+    // The later step is told about its claim alone.
+    mail.sent.length = 0;
+    await head.agent.post(`/expenses/${flight.id}/approve`).send({}).expect(200);
+    expect(mail.sent.map((m) => m.subject)).toEqual(["Dev's expense needs your approval", "Dev's expense needs your approval"]);
+    await admin.agent.delete(`/approval-rules/${rule}`).expect(204);
+    await lead.agent.delete(`/delegations/${handover}`).expect((r) => expect(r.status).toBeLessThan(300));
+  });
+
+  it('says in plain words when there was not enough time', async () => {
+    const prisma = app.get(PrismaService);
+    const tenantId = (await admin.agent.get('/auth/me').expect(200)).body.tenant.id as string;
+    await expect(asTenant(tenantId, () => serializable(prisma, (tx) => tx.$queryRaw`SELECT pg_sleep(0.3)::text`.then(() => tx.tenant.count()), 100))).rejects.toThrow('This took too long, so nothing was saved');
   });
 
   it('is renamed and removed while nothing in it is submitted, and leaves the claims', async () => {
@@ -186,7 +232,15 @@ describe('Expense reports', () => {
     for (let i = 0; i < 4; i++) {
       const trip = await create(`Race ${i}`);
       const claims = [await file(31, { reportId: trip.id }), await file(32, { reportId: trip.id })];
-      await Promise.all([dev.agent.post(`/expense-reports/${trip.id}/submit`), dev.agent.post(`/expense-reports/${trip.id}/submit`), dev.agent.delete(`/expense-reports/${trip.id}`)]);
+      const loose = await file(33);
+      const answers = await Promise.all([
+        dev.agent.post(`/expense-reports/${trip.id}/submit`),
+        dev.agent.post(`/expense-reports/${trip.id}/submit`),
+        dev.agent.delete(`/expense-reports/${trip.id}`),
+        dev.agent.patch(`/expenses/${loose.id}`).send({ reportId: trip.id }),
+        dev.agent.post('/expenses').send({ expenseDate: today(), merchant: 'New', amount: 1, categoryId: food, paymentMode: 'CASH', reportId: trip.id }),
+      ]);
+      expect(answers.filter((r) => r.status >= 500).map((r) => r.body as unknown)).toEqual([]);
       const after = await Promise.all(claims.map(async (c) => (await dev.agent.get(`/expenses/${c.id}`).expect(200)).body as Item & { events: { action: string }[] }));
       const times = after.map((e) => e.events.filter((x) => x.action === 'SUBMITTED').length);
       expect([times, after.map((e) => !!e.report)]).toEqual(after[0].status === 'SUBMITTED' ? [[1, 1], [true, true]] : [[0, 0], [false, false]]);

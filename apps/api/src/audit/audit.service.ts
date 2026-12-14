@@ -277,6 +277,8 @@ export class AuditService {
       this.prisma.expenseReport.findMany({ where: where('report'), select: { id: true, title: true } }),
     ]);
     return new Map([
+      // One deleted since has its title in the log itself, when it is on the same page.
+      ...rows.filter((r) => r.entity === 'ExpenseReport').map((r): [string, string] => [r.entityId, text(r.data.title)]),
       ...[...people, ...departments, ...projects, ...categories, ...subcategories, ...rules].map((r): [string, string] => [r.id, r.name]),
       ...categories.flatMap((c) => fieldsOf(c).map((f): [string, string] => [`${c.id} ${f.key}`, f.label])),
       ...claims.map((c): [string, string] => [c.id, `${c.merchant} (${c.user.name})`]),

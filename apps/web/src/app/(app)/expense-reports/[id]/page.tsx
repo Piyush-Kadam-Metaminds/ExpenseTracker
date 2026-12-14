@@ -15,6 +15,7 @@ interface Failed { id: string; merchant: string; reason: string }
 
 export default function ExpenseReportPage() {
   const { id } = useParams<{ id: string }>();
+  const path = `/expense-reports/${id}`;
   const router = useRouter();
   const { me } = useSession();
   const [report, setReport] = useState<ExpenseReport | null>(null);
@@ -25,25 +26,27 @@ export default function ExpenseReportPage() {
   const [open, setOpen] = useState<'rename' | 'add' | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
-  const load = useCallback(() => api<ExpenseReport>(`/expense-reports/${id}`).then(setReport, (e: unknown) => setError(errorMessage(e))), [id]);
+  const load = useCallback(() => api<ExpenseReport>(path).then(setReport, (e: unknown) => setError(errorMessage(e))), [path]);
   useEffect(() => void load(), [load]);
 
   /** Does it, shows the report as it is then, and says so. What was pressed may be gone, so the keyboard goes on from the title. */
-  async function act(fn: () => Promise<ExpenseReport | void>, done: string) {
+  async function act(fn: () => Promise<ExpenseReport | void>, done: string | ((now: ExpenseReport) => string)) {
     setBusy(true);
     setError(null);
     setFailed([]);
     setSaid('');
     try {
       const updated = await fn();
-      if (updated) setReport(updated);
-      else await load();
+      const now = updated ?? (await api<ExpenseReport>(path));
+      setReport(now);
       setOpen(null);
-      setSaid(done);
+      setSaid(typeof done === 'string' ? done : done(now));
       heading.current?.focus();
     } catch (e) {
       setError(errorMessage(e));
       if (e instanceof ApiError && Array.isArray(e.data.failed)) setFailed(e.data.failed as Failed[]);
+      // It may have changed elsewhere, which is often why.
+      await load();
     } finally {
       setBusy(false);
     }
@@ -54,8 +57,6 @@ export default function ExpenseReportPage() {
   const p = report.permissions;
   const mine = report.user.id === me.id;
   const unsent = report.items.filter(isOpen);
-  const waiting = report.items.filter((e) => e.status === 'SUBMITTED').length;
-  const path = `/expense-reports/${report.id}`;
 
   async function remove() {
     setBusy(true);
@@ -79,7 +80,7 @@ export default function ExpenseReportPage() {
           <div className="min-w-0">
             <h1 ref={heading} tabIndex={-1} className="break-words text-2xl font-semibold tracking-tight text-slate-900 outline-none">{report.title}</h1>
             <p className="mt-1 text-sm text-slate-600">
-              {[`Expense report of ${mine ? 'yours' : report.user.name}`, reportDates(report), reportStatus(report)].filter(Boolean).join(' · ')}
+              {[mine ? 'Your expense report' : `Expense report of ${report.user.name}`, reportDates(report), reportStatus(report)].filter(Boolean).join(' · ')}
             </p>
           </div>
           <p className="text-2xl font-semibold tabular-nums text-slate-900 sm:text-right">
@@ -87,7 +88,7 @@ export default function ExpenseReportPage() {
             <span className="block text-sm font-normal text-slate-500">{claimCount(report.count)}</span>
           </p>
         </div>
-        {!mine && <p className="mt-2 text-sm text-slate-600">Shows the claims you may open. There can be others in this report.</p>}
+        {!report.complete && <p className="mt-2 text-sm text-slate-600">Shows the claims you may open. There can be others in this report.</p>}
       </div>
 
       <div className="space-y-3">
@@ -107,7 +108,7 @@ export default function ExpenseReportPage() {
       {p.canEdit ? (
         <div className="flex flex-wrap gap-3">
           {p.canSubmit && (
-            <Button disabled={busy} onClick={() => void act(() => api<ExpenseReport>(`${path}/submit`, { method: 'POST' }), `${claimCount(unsent.length)} submitted.`)}>
+            <Button disabled={busy} onClick={() => void act(() => api<ExpenseReport>(`${path}/submit`, { method: 'POST' }), (now) => `Submitted. ${claimCount(now.statuses.SUBMITTED ?? 0)} in this report ${now.statuses.SUBMITTED === 1 ? 'waits' : 'wait'} for approval.`)}>
               {busy ? 'One moment…' : `Submit ${claimCount(unsent.length)}, ${money(sumOf(unsent), report.currency)}`}
             </Button>
           )}
@@ -117,7 +118,7 @@ export default function ExpenseReportPage() {
           {p.canDelete && <Button variant="secondary" disabled={busy} onClick={() => void remove()}>{report.count > 0 ? 'Delete the report, keep its claims' : 'Delete the report'}</Button>}
         </div>
       ) : (
-        !mine && me.approves && waiting > 0 && <LinkButton href={`/approvals?report=${report.id}`}>Approve claims in this report</LinkButton>
+        report.waitingForMe > 0 && <LinkButton href={`/approvals?report=${report.id}`}>{`Approve ${claimCount(report.waitingForMe)} in this report`}</LinkButton>
       )}
 
       {open === 'rename' && (

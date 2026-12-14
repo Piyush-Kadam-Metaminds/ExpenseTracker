@@ -30,6 +30,9 @@ function summaryOf(groups: Group[]) {
   };
 }
 
+/** Fifty claims take about a second here, and several with a slow connection to the database. The web app waits 30. */
+const SUBMIT_MS = 20_000;
+
 const NOT_FOUND = 'Expense report not found';
 
 /**
@@ -60,6 +63,7 @@ export class ExpenseReportsService {
   /** With the claims this person may open. Someone who may open none of them does not find it, unless it is their own. */
   async get(actor: AuthUser, id: string) {
     const visible = await this.expenses.visibleTo(actor);
+    const waitingFor = await this.expenses.waitingFor(actor);
     return this.prisma.$transaction(async (tx) => {
       const report = await tx.expenseReport.findFirst({ where: { id, tenantId: actor.tenantId }, select: { id: true, title: true, user: { select: { id: true, name: true } }, tenant: { select: { baseCurrency: true } } } });
       if (!report) throw new NotFoundException(NOT_FOUND);
@@ -75,6 +79,10 @@ export class ExpenseReportsService {
         currency: tenant.baseCurrency,
         ...summaryOf(await this.groups(tx, where)),
         items: items.map(listItem),
+        /** Whether the reader sees every claim in it, however many there are. */
+        complete: mine || this.expenses.isOrgWide(actor),
+        /** How many of them this reader can decide now. */
+        waitingForMe: await tx.expense.count({ where: { tenantId: actor.tenantId, reportId: id, status: ExpenseStatus.SUBMITTED, OR: waitingFor } }),
         permissions: {
           canEdit,
           canSubmit: canEdit && open > 0,
@@ -121,9 +129,9 @@ export class ExpenseReportsService {
       });
       if (moving.length !== expenseIds.length) throw new ConflictException('One of these claims was submitted or deleted. Nothing was changed. Choose again');
       const added = moving.filter((e) => e.reportId !== id);
-      const title = await this.expenses.assertReport(tx, actor, id, added.length);
+      await this.expenses.assertReport(tx, actor, id, added.length);
       await tx.expense.updateMany({ where: { id: { in: added.map((e) => e.id) }, tenantId }, data: { reportId: id } });
-      for (const e of added) await this.expenses.log(tx, actor, e.id, ExpenseAction.UPDATED, e.status, e.status, `Put in the expense report “${title}”`);
+      for (const e of added) await this.expenses.log(tx, actor, e.id, ExpenseAction.UPDATED, e.status, e.status, 'Put in an expense report');
     });
     return this.get(actor, id);
   }
@@ -133,8 +141,11 @@ export class ExpenseReportsService {
    * and the ones before it already count, as for a monthly limit.
    */
   async submit(actor: AuthUser, id: string) {
-    const report = await this.owned(actor, id);
-    const submitted = await serializable(this.prisma, async (tx) => {
+    await this.owned(actor, id);
+    const { title, submitted } = await serializable(this.prisma, async (tx) => {
+      const report = await tx.expenseReport.findFirst({ where: { id, tenantId: actor.tenantId, userId: actor.id }, select: { title: true, _count: { select: { expenses: true } } } });
+      if (!report) throw new NotFoundException(NOT_FOUND);
+      if (report._count.expenses === 0) throw new ConflictException('There are no claims in this report yet');
       const claims = await tx.expense.findMany({
         where: { reportId: id, tenantId: actor.tenantId, userId: actor.id, status: { in: EDITABLE } },
         select: { id: true, merchant: true },
@@ -161,17 +172,16 @@ export class ExpenseReportsService {
           failed,
         });
       }
-      return claims.map((c) => c.id);
-    });
+      return { title: report.title, submitted: claims.map((c) => c.id) };
+    }, SUBMIT_MS);
     if (submitted.length === 1) await this.notifications.expenseChanged(actor, submitted[0], ExpenseAction.SUBMITTED);
-    else await this.notifications.reportSubmitted(actor, report, submitted);
+    else await this.notifications.reportSubmitted(actor, { id, title }, submitted);
     return this.get(actor, id);
   }
 
-  private async owned(actor: AuthUser, id: string): Promise<{ id: string; title: string }> {
-    const report = await this.prisma.expenseReport.findFirst({ where: { id, tenantId: actor.tenantId, userId: actor.id }, select: { id: true, title: true } });
-    if (!report) throw new NotFoundException(NOT_FOUND);
-    return report;
+  private async owned(actor: AuthUser, id: string): Promise<void> {
+    const found = await this.prisma.expenseReport.count({ where: { id, tenantId: actor.tenantId, userId: actor.id } });
+    if (!found) throw new NotFoundException(NOT_FOUND);
   }
 
   private async groups(tx: Prisma.TransactionClient, where: Prisma.ExpenseWhereInput): Promise<Group[]> {

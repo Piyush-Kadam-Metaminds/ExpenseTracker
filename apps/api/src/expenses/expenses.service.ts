@@ -130,27 +130,7 @@ export class ExpensesService {
       where.userId = actor.id;
       if (q.status) where.status = q.status;
     } else if (view === 'approvals') {
-      // Waiting on me by name, on a role I hold (a finance step), or on someone I am covering
-      // for. Never my own claims.
-      const covered = await delegatorsCoveredBy(this.prisma, actor);
-      where.OR = [
-        { approverId: actor.id },
-        {
-          status: ExpenseStatus.SUBMITTED,
-          userId: { not: actor.id },
-          OR: [{ awaitingRole: { in: actor.roles } }, { approverId: { in: covered.map((d) => d.id) } }],
-          // The same rule as hasOtherStep() and cannotCover(); role steps are never escalated.
-          approvalSteps: {
-            none: {
-              OR: [
-                { decidedById: actor.id, status: ApprovalStepStatus.APPROVED },
-                { approverId: actor.id, status: ApprovalStepStatus.WAITING },
-                { escalatedFrom: { has: actor.id }, status: ApprovalStepStatus.PENDING },
-              ],
-            },
-          },
-        },
-      ];
+      where.OR = await this.waitingFor(actor);
       where.status = q.status ?? ExpenseStatus.SUBMITTED;
     } else {
       if (!this.isOrgWide(actor)) throw new ForbiddenException('Only finance, admins and auditors can see this list');
@@ -311,7 +291,8 @@ export class ExpensesService {
         (dto.expenseDate !== undefined && dto.expenseDate !== toDateString(expense.expenseDate)));
 
     await this.prisma.$transaction(async (tx) => {
-      const title = dto.reportId && dto.reportId !== expense.reportId ? await this.assertReport(tx, actor, dto.reportId) : undefined;
+      const added = !!dto.reportId && dto.reportId !== expense.reportId;
+      if (added) await this.assertReport(tx, actor, dto.reportId!);
       const res = await tx.expense.updateMany({
         where: {
           id,
@@ -344,7 +325,8 @@ export class ExpensesService {
       if (res.count !== 1) throw new ConflictException('This expense was changed or submitted a moment ago. Open it again to see how it stands');
       const notes = [
         undeclared && 'The missing-receipt declaration no longer applies',
-        title !== undefined && `Put in the expense report “${title}”`,
+        // Without its title: whoever approves the claim later may not be allowed to see that report. The audit log has it.
+        added && 'Put in an expense report',
         dto.reportId === null && expense.reportId !== null && 'Taken out of its expense report',
       ].filter(Boolean);
       await this.log(tx, actor, id, ExpenseAction.UPDATED, expense.status, expense.status, notes.join('\n') || undefined);
@@ -866,7 +848,7 @@ export class ExpensesService {
     return (actor.roles.includes(Role.FINANCE) || actor.roles.includes(Role.ADMIN)) && expense.userId !== actor.id;
   }
 
-  private isOrgWide(actor: AuthUser) {
+  isOrgWide(actor: AuthUser) {
     return actor.roles.some((r) => ORG_WIDE.includes(r));
   }
 
@@ -903,12 +885,37 @@ export class ExpensesService {
     return { details: { ...(Object.fromEntries(kept) as Details), ...details } };
   }
 
-  /** Their own report, with room for `adding` more claims. Answers its title. */
-  async assertReport(tx: Tx, actor: AuthUser, reportId: string, adding = 1): Promise<string> {
-    const report = await tx.expenseReport.findFirst({ where: { id: reportId, tenantId: actor.tenantId, userId: actor.id }, select: { title: true, _count: { select: { expenses: true } } } });
+  /** Their own report, with room for `adding` more claims. It cannot be deleted before this transaction ends. */
+  async assertReport(tx: Tx, actor: AuthUser, reportId: string, adding = 1): Promise<void> {
+    await tx.$queryRaw`SELECT 1 FROM "ExpenseReport" WHERE "id" = ${reportId}::uuid AND "tenantId" = ${actor.tenantId}::uuid FOR KEY SHARE`;
+    const report = await tx.expenseReport.findFirst({ where: { id: reportId, tenantId: actor.tenantId, userId: actor.id }, select: { _count: { select: { expenses: true } } } });
     if (!report) throw new BadRequestException('Expense report not found');
     if (report._count.expenses + adding > MAX_IN_REPORT) throw new BadRequestException(`An expense report holds at most ${MAX_IN_REPORT} claims`);
-    return report.title;
+  }
+
+  /** Claims this person may decide, as alternatives for a filter that also asks for the status. */
+  async waitingFor(actor: AuthUser): Promise<Prisma.ExpenseWhereInput[]> {
+    // Waiting on me by name, on a role I hold (a finance step), or on someone I am covering
+    // for. Never my own claims.
+    const covered = await delegatorsCoveredBy(this.prisma, actor);
+    return [
+      { approverId: actor.id },
+      {
+        status: ExpenseStatus.SUBMITTED,
+        userId: { not: actor.id },
+        OR: [{ awaitingRole: { in: actor.roles } }, { approverId: { in: covered.map((d) => d.id) } }],
+        // The same rule as hasOtherStep() and cannotCover(); role steps are never escalated.
+        approvalSteps: {
+          none: {
+            OR: [
+              { decidedById: actor.id, status: ApprovalStepStatus.APPROVED },
+              { approverId: actor.id, status: ApprovalStepStatus.WAITING },
+              { escalatedFrom: { has: actor.id }, status: ApprovalStepStatus.PENDING },
+            ],
+          },
+        },
+      },
+    ];
   }
 
   /** What canView() allows, as a filter. */

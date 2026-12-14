@@ -330,10 +330,16 @@ export class NotificationsService {
     notice: { type: NotificationType; title: string; lines: string[] },
     exceptId?: string,
   ): Promise<string[]> {
+    const told = await this.approversOf(e, exceptId);
+    await this.askToApprove(e, notice, told);
+    return told.map((r) => r.userId);
+  }
+
+  /** Asks these people to approve this one claim, with a link to do so where that is allowed. */
+  private async askToApprove(e: Claim, notice: { type: NotificationType; title: string; lines: string[] }, told: { userId: string; lines: string[] }[]): Promise<void> {
     const broken = breachesOf(e);
     const rules = broken.length > 0 ? [`Breaks ${broken.length === 1 ? 'a spending rule' : `${broken.length} spending rules`}:`, ...broken.map((b) => b.message)] : [];
     const noReceipt = e.missingReceiptReason ? [`No receipt: ${e.missingReceiptReason}`] : [];
-    const told = await this.approversOf(e, exceptId);
     const approve = told.length > 0 ? await this.approvable(e) : undefined;
     for (const r of told) {
       await this.deliver({
@@ -347,7 +353,6 @@ export class NotificationsService {
         approve,
       });
     }
-    return told.map((r) => r.userId);
   }
 
   /** Who can decide the step a claim is waiting on, with what each of them should know about that. */
@@ -374,7 +379,7 @@ export class NotificationsService {
     return recipients.filter((r) => r.userId !== e.userId && r.userId !== exceptId);
   }
 
-  /** Claims submitted together: one message for each approver, however many of them are theirs to decide. */
+  /** Claims submitted together: one message for each first approver, however many of them are theirs to decide. */
   async reportSubmitted(actor: AuthUser, report: { id: string; title: string }, expenseIds: string[]): Promise<void> {
     try {
       const claims = await this.prisma.expense.findMany({ where: { id: { in: expenseIds }, tenantId: actor.tenantId }, include: CLAIM_INCLUDE, orderBy: [{ expenseDate: 'asc' }, { id: 'asc' }] });
@@ -388,16 +393,21 @@ export class NotificationsService {
         }
       }
       for (const [userId, mine] of theirs) {
+        // Just one is theirs: the message it would get alone, which can be answered from the email.
+        if (mine.claims.length === 1) {
+          const [e] = mine.claims;
+          await this.askToApprove(e, { type: NotificationType.EXPENSE_SUBMITTED, title: `${e.user.name} sent you an expense to approve`, lines: [`Part of the expense report “${report.title}”.`] }, [{ userId, lines: [...mine.lines] }]);
+          continue;
+        }
         const look = (e: Claim) => [e.missingReceiptReason !== null && 'no receipt', breachesOf(e).length > 0 && 'breaks a spending rule'].filter(Boolean).join(', ');
         const listed = mine.claims.slice(0, 10).map((e) => [describe(e), look(e)].filter(Boolean).join(': '));
         if (mine.claims.length > listed.length) listed.push(`and ${mine.claims.length - listed.length} more`);
         const total = mine.claims.reduce((sum, e) => sum.add(e.amount), new Prisma.Decimal(0));
-        const count = mine.claims.length === 1 ? 'an expense' : `${mine.claims.length} expenses`;
         await this.deliver({
           tenantId: actor.tenantId,
           userId,
           type: NotificationType.EXPENSE_SUBMITTED,
-          title: `${actor.name} sent you ${count} to approve: ${report.title}`,
+          title: `${actor.name} sent you ${mine.claims.length} expenses to approve: ${report.title}`,
           body: [`${mine.claims[0].currency} ${total.toFixed(2)} in total`, ...mine.lines, ...listed].join('\n'),
           link: `/expense-reports/${report.id}`,
           actionLabel: 'Review the report',

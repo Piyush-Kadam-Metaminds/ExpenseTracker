@@ -241,6 +241,8 @@ export interface ExpenseReportSummary extends ReportRef {
 export interface ExpenseReport extends ExpenseReportSummary {
   user: Ref;
   items: ExpenseListItem[];
+  complete: boolean;
+  waitingForMe: number;
   permissions: { canEdit: boolean; canSubmit: boolean; canRename: boolean; canDelete: boolean };
 }
 

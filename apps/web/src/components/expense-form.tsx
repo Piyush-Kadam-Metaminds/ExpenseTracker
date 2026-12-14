@@ -58,16 +58,15 @@ export function ExpenseForm({
   const usesGst = me.tenant.baseCurrency === 'INR';
 
   useEffect(() => {
-    Promise.all([api<Category[]>('/categories?includeInactive=true'), api<Project[]>('/projects?includeInactive=true'), api<Department[]>('/departments'), api<{ items: ExpenseReportSummary[] }>('/expense-reports?limit=100')])
+    Promise.all([api<Category[]>('/categories?includeInactive=true'), api<Project[]>('/projects?includeInactive=true'), api<Department[]>('/departments'), reportsFor(initial?.report?.id ?? reportId)])
       .then(([c, p, d, r]) => {
-        // An older one that the claim is in still has to show.
-        setReports(initial?.report && !r.items.some((x) => x.id === initial.report!.id) ? [...r.items, initial.report] : r.items);
+        setReports(r);
         setCategories(c);
         setProjects(p);
         setDepartments(d);
       })
       .catch((e: unknown) => setError(errorMessage(e)));
-  }, [initial]);
+  }, [initial, reportId]);
 
   const form = useRef<HTMLFormElement>(null);
   const [breaches, setBreaches] = useState<Breach[]>([]);
@@ -256,6 +255,14 @@ export function ExpenseForm({
       </div>
     </form>
   );
+}
+
+/** The newest reports, and the one that is meant when it is older. Without an answer the form works all the same, and leaves the claim where it is. */
+async function reportsFor(id?: string): Promise<ReportRef[]> {
+  const items = await api<{ items: ExpenseReportSummary[] }>('/expense-reports?limit=100').then((r) => r.items, () => null);
+  // Filing it outside the report that was asked for should not go unnoticed.
+  if (!id || items?.some((r) => r.id === id)) return items ?? [];
+  return [...(items ?? []), await api<ReportRef>(`/expense-reports/${id}`)];
 }
 
 /** What the chosen category asks for. Starts over when another one is chosen. */

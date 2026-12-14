@@ -1,4 +1,4 @@
-import { ConflictException, Logger } from '@nestjs/common';
+import { ConflictException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -27,18 +27,21 @@ const MAX_TURN_MS = 2_000;
  *
  * Anything read before calling this can be seconds old by the time fn runs. fn must read again
  * whatever it decides on, including whether the caller may still do this.
+ *
+ * timeoutMs is for the rare fn that has much to do; Prisma stops others after 5 seconds.
  */
-export function serializable<T>(prisma: PrismaService, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+export function serializable<T>(prisma: PrismaService, fn: (tx: Prisma.TransactionClient) => Promise<T>, timeoutMs?: number): Promise<T> {
   if (insideTurn.getStore()) throw new Error('serializable() was called inside another serializable()');
   const { tenantId } = currentDbContext();
-  return tenantId ? inTurn(tenantId, () => attempt(prisma, fn)) : attempt(prisma, fn);
+  return tenantId ? inTurn(tenantId, () => attempt(prisma, fn, timeoutMs)) : attempt(prisma, fn, timeoutMs);
 }
 
-async function attempt<T>(prisma: PrismaService, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+async function attempt<T>(prisma: PrismaService, fn: (tx: Prisma.TransactionClient) => Promise<T>, timeout?: number): Promise<T> {
   for (let tries = 1; ; tries++) {
     try {
-      return await prisma.$transaction(fn, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      return await prisma.$transaction(fn, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout });
     } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2028') throw new TookTooLong();
       if (!isClash(e)) throw e;
       if (tries === ATTEMPTS) throw tooBusy();
       // A random, growing pause, so two that clashed do not clash again in step.
@@ -48,6 +51,13 @@ async function attempt<T>(prisma: PrismaService, fn: (tx: Prisma.TransactionClie
 }
 
 const tooBusy = () => new ConflictException('Someone else changed this at the same moment. Please try again.');
+
+/** The transaction ran out of time, so the database undid it. */
+export class TookTooLong extends ServiceUnavailableException {
+  constructor() {
+    super('This took too long, so nothing was saved. Please try again in a moment.');
+  }
+}
 
 /** The turn never came. Nothing was done, and nothing will be. */
 export class QueueTimeout extends ConflictException {

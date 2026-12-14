@@ -2,6 +2,8 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** The rest of the API's answer, for a page that shows more than the message. */
+    public readonly data: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -27,13 +29,14 @@ export async function api<T>(path: string, init: { method?: string; body?: Body;
   }
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
+    let data: Record<string, unknown> & { message?: string | string[] } = {};
     try {
-      const data = (await res.json()) as { message?: string | string[] };
+      data = (await res.json()) as typeof data;
       if (data.message) message = Array.isArray(data.message) ? data.message.join('. ') : data.message;
     } catch {
       /* not JSON */
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, data);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

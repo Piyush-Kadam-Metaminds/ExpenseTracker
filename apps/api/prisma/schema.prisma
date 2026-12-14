@@ -98,6 +98,7 @@ model Tenant {
   budgets       Budget[]
   batches       PaymentBatch[]
   payouts       Payout[]
+  expenseReports ExpenseReport[]
   bankAccounts  BankAccount[]
   bankFiles     BankFile[]
   bankFileSetup BankFileSetup?
@@ -153,6 +154,7 @@ model User {
   delegationsBy Delegation[]       @relation("DelegationCreator")
   budgets       Budget[]
   payouts       Payout[]
+  expenseReports ExpenseReport[]
   batchesMade   PaymentBatch[]     @relation("BatchCreator")
   batchesPaid   PaymentBatch[]     @relation("BatchPayer")
   bankAccount   BankAccount?
@@ -336,6 +338,9 @@ model Expense {
   // Set while the claim is in a payment batch, and kept once that batch is paid.
   payoutId         String?         @db.Uuid
   payout           Payout?         @relation(fields: [payoutId], references: [id], onDelete: Restrict)
+  // The expense report it is in. Never another person's.
+  reportId         String?         @db.Uuid
+  report           ExpenseReport?  @relation(fields: [reportId], references: [id], onDelete: SetNull)
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
 
@@ -351,6 +356,22 @@ model Expense {
   @@index([subcategoryId])
   @@index([tenantId, categoryId, expenseDate])
   @@index([payoutId])
+  @@index([reportId])
+}
+
+// One person's claims for a trip or a month, under one title. Each claim keeps its own approval and payment.
+model ExpenseReport {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String    @db.Uuid
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String    @db.VarChar(120)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  expenses  Expense[]
+
+  @@index([tenantId, userId, createdAt])
 }
 
 model Receipt {

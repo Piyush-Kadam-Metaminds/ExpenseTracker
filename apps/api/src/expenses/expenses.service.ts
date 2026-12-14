@@ -20,13 +20,13 @@ import { BulkApproveDto, CheckExpenseDto, CreateExpenseDto, ExpenseView, GstDto,
 import { liveLink } from './live-link';
 
 /** Statuses in which the owner may still edit, attach receipts, delete or (re)submit. */
-const EDITABLE: ExpenseStatus[] = [ExpenseStatus.DRAFT, ExpenseStatus.SENT_BACK];
+export const EDITABLE: ExpenseStatus[] = [ExpenseStatus.DRAFT, ExpenseStatus.SENT_BACK];
 /** From here on the claim is settled, so finance may complete its GST details. */
 const SETTLED: ExpenseStatus[] = [ExpenseStatus.APPROVED, ExpenseStatus.SCHEDULED, ExpenseStatus.PAID];
 /** Roles that see every expense in their company. */
 const ORG_WIDE: Role[] = [Role.FINANCE, Role.ADMIN, Role.AUDITOR];
 
-const LIST_SELECT = {
+export const LIST_SELECT = {
   id: true,
   expenseDate: true,
   merchant: true,
@@ -43,14 +43,25 @@ const LIST_SELECT = {
   approver: { select: { id: true, name: true } },
   payout: { select: { batch: { select: { payDate: true } } } },
   missingReceiptReason: true,
+  report: { select: { id: true, title: true } },
   _count: { select: { receipts: true } },
 } satisfies Prisma.ExpenseSelect;
+
+/** A claim as the lists show it. */
+export const listItem = ({ payout, policyFlags, ...e }: Prisma.ExpenseGetPayload<{ select: typeof LIST_SELECT }>) => ({
+  ...e,
+  // How many spending rules it broke when it was submitted. A draft is checked when it is opened.
+  brokenRules: EDITABLE.includes(e.status) ? 0 : breachesOf({ policyFlags }).length,
+  expenseDate: toDateString(e.expenseDate),
+  expectedPayDate: e.status === ExpenseStatus.SCHEDULED && payout ? toDateString(payout.batch.payDate) : null,
+});
 
 const DETAIL_INCLUDE = {
   category: { select: { id: true, name: true, receiptRequiredAbove: true, fields: true } },
   subcategory: { select: { id: true, name: true } },
   department: { select: { id: true, name: true } },
   project: { select: { id: true, code: true, name: true } },
+  report: { select: { id: true, title: true } },
   user: { select: { id: true, name: true, email: true } },
   approver: { select: { id: true, name: true } },
   payout: { select: { batch: { select: { id: true, number: true, mode: true, payDate: true } } } },
@@ -95,6 +106,9 @@ const needsReceipt = (e: { amount: Prisma.Decimal; category: { receiptRequiredAb
 const declarationRefused = (limit: Prisma.Decimal, currency: string) =>
   limit.lte(0) ? 'Your company does not accept claims without their receipt' : `Without its receipt, a claim can be at most ${moneyText(limit, currency)}`;
 
+/** Submitting a report is one transaction, which must stay short. */
+export const MAX_IN_REPORT = 50;
+
 /** With one wait for a turn on top, this stays under the 30 seconds the web app's proxy allows. */
 const BULK_MAX_MS = 18_000;
 
@@ -116,32 +130,14 @@ export class ExpensesService {
       where.userId = actor.id;
       if (q.status) where.status = q.status;
     } else if (view === 'approvals') {
-      // Waiting on me by name, on a role I hold (a finance step), or on someone I am covering
-      // for. Never my own claims.
-      const covered = await delegatorsCoveredBy(this.prisma, actor);
-      where.OR = [
-        { approverId: actor.id },
-        {
-          status: ExpenseStatus.SUBMITTED,
-          userId: { not: actor.id },
-          OR: [{ awaitingRole: { in: actor.roles } }, { approverId: { in: covered.map((d) => d.id) } }],
-          // The same rule as hasOtherStep() and cannotCover(); role steps are never escalated.
-          approvalSteps: {
-            none: {
-              OR: [
-                { decidedById: actor.id, status: ApprovalStepStatus.APPROVED },
-                { approverId: actor.id, status: ApprovalStepStatus.WAITING },
-                { escalatedFrom: { has: actor.id }, status: ApprovalStepStatus.PENDING },
-              ],
-            },
-          },
-        },
-      ];
+      where.OR = await this.waitingFor(actor);
       where.status = q.status ?? ExpenseStatus.SUBMITTED;
     } else {
       if (!this.isOrgWide(actor)) throw new ForbiddenException('Only finance, admins and auditors can see this list');
       where.status = q.status ?? { in: [ExpenseStatus.APPROVED, ExpenseStatus.SCHEDULED] };
     }
+
+    if (q.reportId) where.reportId = q.reportId === 'none' ? null : q.reportId;
 
     // One transaction, so the page and the total come from the same snapshot.
     const [items, total] = await this.prisma.$transaction((tx) =>
@@ -157,13 +153,7 @@ export class ExpensesService {
       ]),
     );
     return {
-      items: items.map(({ payout, policyFlags, ...e }) => ({
-        ...e,
-        // How many spending rules it broke when it was submitted. A draft is checked when it is opened.
-        brokenRules: EDITABLE.includes(e.status) ? 0 : breachesOf({ policyFlags }).length,
-        expenseDate: toDateString(e.expenseDate),
-        expectedPayDate: e.status === ExpenseStatus.SCHEDULED && payout ? toDateString(payout.batch.payDate) : null,
-      })),
+      items: items.map(listItem),
       total,
     };
   }
@@ -247,6 +237,7 @@ export class ExpensesService {
 
     const owner = await this.prisma.user.findUniqueOrThrow({ where: { id: actor.id } });
     const expense = await this.prisma.$transaction(async (tx) => {
+      if (dto.reportId) await this.assertReport(tx, actor, dto.reportId);
       const created = await tx.expense.create({
         data: {
           tenantId: actor.tenantId,
@@ -262,6 +253,7 @@ export class ExpensesService {
           details: details ?? {},
           departmentId: dto.departmentId ?? owner.departmentId,
           projectId: dto.projectId,
+          reportId: dto.reportId,
           billable: dto.billable ?? false,
           paymentMode: dto.paymentMode,
         },
@@ -299,6 +291,8 @@ export class ExpensesService {
         (dto.expenseDate !== undefined && dto.expenseDate !== toDateString(expense.expenseDate)));
 
     await this.prisma.$transaction(async (tx) => {
+      const added = !!dto.reportId && dto.reportId !== expense.reportId;
+      if (added) await this.assertReport(tx, actor, dto.reportId!);
       const res = await tx.expense.updateMany({
         where: {
           id,
@@ -322,13 +316,20 @@ export class ExpensesService {
           details: details ?? (recategorized ? {} : undefined),
           departmentId: dto.departmentId,
           projectId: dto.projectId,
+          reportId: dto.reportId,
           billable: dto.billable,
           paymentMode: dto.paymentMode,
           missingReceiptReason: undeclared ? null : undefined,
         },
       });
       if (res.count !== 1) throw new ConflictException('This expense was changed or submitted a moment ago. Open it again to see how it stands');
-      await this.log(tx, actor, id, ExpenseAction.UPDATED, expense.status, expense.status, undeclared ? 'The missing-receipt declaration no longer applies' : undefined);
+      const notes = [
+        undeclared && 'The missing-receipt declaration no longer applies',
+        // Without its title: whoever approves the claim later may not be allowed to see that report. The audit log has it.
+        added && 'Put in an expense report',
+        dto.reportId === null && expense.reportId !== null && 'Taken out of its expense report',
+      ].filter(Boolean);
+      await this.log(tx, actor, id, ExpenseAction.UPDATED, expense.status, expense.status, notes.join('\n') || undefined);
     });
     return this.get(actor, id);
   }
@@ -405,79 +406,82 @@ export class ExpensesService {
    */
   async submit(actor: AuthUser, id: string) {
     await this.ownedEditable(actor, id);
-    await serializable(this.prisma, async (tx) => {
-      const expense = await tx.expense.findFirst({
-        where: { id, tenantId: actor.tenantId, userId: actor.id },
-        include: { category: true, user: { select: { departmentId: true, status: true } }, _count: { select: { receipts: true } } },
-      });
-      if (!expense) throw new NotFoundException('Expense not found');
-      if (expense.user.status !== UserStatus.ACTIVE) throw new ForbiddenException('Your account is no longer active');
-      if (!EDITABLE.includes(expense.status)) {
-        throw new ConflictException('This expense is locked because it has been submitted');
-      }
-      const { category } = expense;
-      // A reason that is not needed any more goes, so nobody reads that a claim lacks something it has.
-      const missingReceiptReason = needsReceipt(expense, expense._count.receipts) ? expense.missingReceiptReason : null;
-      if (needsReceipt(expense, expense._count.receipts)) {
-        const limit = await this.declarationLimit(tx, actor.tenantId);
-        if (missingReceiptReason === null) {
-          throw new BadRequestException(
-            `A receipt is required for ${category.name} expenses above ${category.receiptRequiredAbove.toFixed(2)}${expense.amount.lte(limit) ? '. If it is lost, say why on the claim' : ''}`,
-          );
-        }
-        // The amount or the company's limit changed since.
-        if (expense.amount.gt(limit)) throw new BadRequestException(declarationRefused(limit, expense.currency));
-      }
-      const missing = missingDetails(fieldsOf(category), detailsOf(expense));
-      if (missing.length > 0) throw new BadRequestException(`Fill in before submitting: ${missing.join(', ')}`);
-      const breaches = await brokenRules(tx, { ...expense, details: detailsOf(expense) });
-      const blocking = breaches.filter((b) => b.effect === PolicyEffect.BLOCK);
-      if (blocking.length > 0) throw new BadRequestException(`This claim breaks a spending rule, so it cannot be submitted. ${blocking.map((b) => b.message).join(' ')}`);
-      // Fixed here, so a claim cannot leave its department's budget by clearing the department.
-      const departmentId = expense.departmentId ?? expense.user.departmentId;
-      const over = await budgetsOver(tx, { ...expense, departmentId });
-      assertNotBlocked(over);
-      const chain = await buildChain(tx, { ...expense, departmentId });
-      await addFinanceReview(tx, expense, chain, { over: needsFinance(over), breaches: needsSignOff(breaches) });
-      const now = new Date();
-      // A resubmitted claim gets a fresh chain; earlier rounds stay in the history.
-      await tx.expenseApproval.deleteMany({ where: { expenseId: id, tenantId: actor.tenantId } });
-      await tx.expenseApproval.createMany({
-        data: chain.steps.map((step) => ({
-          ...step,
-          tenantId: actor.tenantId,
-          expenseId: id,
-          pendingSince: step === chain.first ? now : null,
-        })),
-      });
-      await tx.expense.update({
-        where: { id },
-        data: {
-          status: ExpenseStatus.SUBMITTED,
-          departmentId,
-          approverId: chain.first.approverId,
-          awaitingRole: chain.first.awaitingRole,
-          currentStep: chain.first.position,
-          submittedAt: now,
-          decidedAt: null,
-          policyFlags: breaches as unknown as Prisma.InputJsonValue,
-          missingReceiptReason,
-        },
-      });
-      const routed = chain.ruleName
-        ? `Routed by the "${chain.ruleName}" rule: ${chain.steps
-            .filter((step) => step.status !== ApprovalStepStatus.SKIPPED)
-            .map((step) => step.label)
-            .join(' → ')}`
-        : undefined;
-      const overBudget = over.length > 0 ? `Over the ${budgetNames(over)} budget` : undefined;
-      const broken = breaches.length > 0 ? `Breaks ${breaches.length === 1 ? 'a spending rule' : `${breaches.length} spending rules`}: ${breaches.map((b) => b.message).join(' ')}` : undefined;
-      const noReceipt = missingReceiptReason && `No receipt: ${missingReceiptReason}`;
-      const notes = [routed, overBudget, broken, noReceipt].filter(Boolean).join('\n') || undefined;
-      await this.log(tx, actor, id, ExpenseAction.SUBMITTED, expense.status, ExpenseStatus.SUBMITTED, notes);
-    });
+    await serializable(this.prisma, (tx) => this.submitIn(tx, actor, id));
     await this.notifications.expenseChanged(actor, id, ExpenseAction.SUBMITTED);
     return this.get(actor, id);
+  }
+
+  /** For use in a serializable transaction. Refuses before it writes anything. */
+  async submitIn(tx: Tx, actor: AuthUser, id: string): Promise<void> {
+    const expense = await tx.expense.findFirst({
+      where: { id, tenantId: actor.tenantId, userId: actor.id },
+      include: { category: true, user: { select: { departmentId: true, status: true } }, _count: { select: { receipts: true } } },
+    });
+    if (!expense) throw new NotFoundException('Expense not found');
+    if (expense.user.status !== UserStatus.ACTIVE) throw new ForbiddenException('Your account is no longer active');
+    if (!EDITABLE.includes(expense.status)) {
+      throw new ConflictException('This expense is locked because it has been submitted');
+    }
+    const { category } = expense;
+    // A reason that is not needed any more goes, so nobody reads that a claim lacks something it has.
+    const missingReceiptReason = needsReceipt(expense, expense._count.receipts) ? expense.missingReceiptReason : null;
+    if (needsReceipt(expense, expense._count.receipts)) {
+      const limit = await this.declarationLimit(tx, actor.tenantId);
+      if (missingReceiptReason === null) {
+        throw new BadRequestException(
+          `A receipt is required for ${category.name} expenses above ${category.receiptRequiredAbove.toFixed(2)}${expense.amount.lte(limit) ? '. If it is lost, say why on the claim' : ''}`,
+        );
+      }
+      // The amount or the company's limit changed since.
+      if (expense.amount.gt(limit)) throw new BadRequestException(declarationRefused(limit, expense.currency));
+    }
+    const missing = missingDetails(fieldsOf(category), detailsOf(expense));
+    if (missing.length > 0) throw new BadRequestException(`Fill in before submitting: ${missing.join(', ')}`);
+    const breaches = await brokenRules(tx, { ...expense, details: detailsOf(expense) });
+    const blocking = breaches.filter((b) => b.effect === PolicyEffect.BLOCK);
+    if (blocking.length > 0) throw new BadRequestException(`This claim breaks a spending rule, so it cannot be submitted. ${blocking.map((b) => b.message).join(' ')}`);
+    // Fixed here, so a claim cannot leave its department's budget by clearing the department.
+    const departmentId = expense.departmentId ?? expense.user.departmentId;
+    const over = await budgetsOver(tx, { ...expense, departmentId });
+    assertNotBlocked(over);
+    const chain = await buildChain(tx, { ...expense, departmentId });
+    await addFinanceReview(tx, expense, chain, { over: needsFinance(over), breaches: needsSignOff(breaches) });
+    const now = new Date();
+    // A resubmitted claim gets a fresh chain; earlier rounds stay in the history.
+    await tx.expenseApproval.deleteMany({ where: { expenseId: id, tenantId: actor.tenantId } });
+    await tx.expenseApproval.createMany({
+      data: chain.steps.map((step) => ({
+        ...step,
+        tenantId: actor.tenantId,
+        expenseId: id,
+        pendingSince: step === chain.first ? now : null,
+      })),
+    });
+    await tx.expense.update({
+      where: { id },
+      data: {
+        status: ExpenseStatus.SUBMITTED,
+        departmentId,
+        approverId: chain.first.approverId,
+        awaitingRole: chain.first.awaitingRole,
+        currentStep: chain.first.position,
+        submittedAt: now,
+        decidedAt: null,
+        policyFlags: breaches as unknown as Prisma.InputJsonValue,
+        missingReceiptReason,
+      },
+    });
+    const routed = chain.ruleName
+      ? `Routed by the "${chain.ruleName}" rule: ${chain.steps
+          .filter((step) => step.status !== ApprovalStepStatus.SKIPPED)
+          .map((step) => step.label)
+          .join(' → ')}`
+      : undefined;
+    const overBudget = over.length > 0 ? `Over the ${budgetNames(over)} budget` : undefined;
+    const broken = breaches.length > 0 ? `Breaks ${breaches.length === 1 ? 'a spending rule' : `${breaches.length} spending rules`}: ${breaches.map((b) => b.message).join(' ')}` : undefined;
+    const noReceipt = missingReceiptReason && `No receipt: ${missingReceiptReason}`;
+    const notes = [routed, overBudget, broken, noReceipt].filter(Boolean).join('\n') || undefined;
+    await this.log(tx, actor, id, ExpenseAction.SUBMITTED, expense.status, ExpenseStatus.SUBMITTED, notes);
   }
 
   async approve(actor: AuthUser, id: string, comment?: string) {
@@ -844,7 +848,7 @@ export class ExpensesService {
     return (actor.roles.includes(Role.FINANCE) || actor.roles.includes(Role.ADMIN)) && expense.userId !== actor.id;
   }
 
-  private isOrgWide(actor: AuthUser) {
+  isOrgWide(actor: AuthUser) {
     return actor.roles.some((r) => ORG_WIDE.includes(r));
   }
 
@@ -879,6 +883,54 @@ export class ExpensesService {
     // The form does not show answers to fields that went out of use, so it cannot clear them either.
     const kept = fields.filter((f) => !f.active && stored[f.key] !== undefined).map((f) => [f.key, stored[f.key]]);
     return { details: { ...(Object.fromEntries(kept) as Details), ...details } };
+  }
+
+  /** Their own report, with room for `adding` more claims. It cannot be deleted before this transaction ends. */
+  async assertReport(tx: Tx, actor: AuthUser, reportId: string, adding = 1): Promise<void> {
+    await tx.$queryRaw`SELECT 1 FROM "ExpenseReport" WHERE "id" = ${reportId}::uuid AND "tenantId" = ${actor.tenantId}::uuid FOR KEY SHARE`;
+    const report = await tx.expenseReport.findFirst({ where: { id: reportId, tenantId: actor.tenantId, userId: actor.id }, select: { _count: { select: { expenses: true } } } });
+    if (!report) throw new BadRequestException('Expense report not found');
+    if (report._count.expenses + adding > MAX_IN_REPORT) throw new BadRequestException(`An expense report holds at most ${MAX_IN_REPORT} claims`);
+  }
+
+  /** Claims this person may decide, as alternatives for a filter that also asks for the status. */
+  async waitingFor(actor: AuthUser): Promise<Prisma.ExpenseWhereInput[]> {
+    // Waiting on me by name, on a role I hold (a finance step), or on someone I am covering
+    // for. Never my own claims.
+    const covered = await delegatorsCoveredBy(this.prisma, actor);
+    return [
+      { approverId: actor.id },
+      {
+        status: ExpenseStatus.SUBMITTED,
+        userId: { not: actor.id },
+        OR: [{ awaitingRole: { in: actor.roles } }, { approverId: { in: covered.map((d) => d.id) } }],
+        // The same rule as hasOtherStep() and cannotCover(); role steps are never escalated.
+        approvalSteps: {
+          none: {
+            OR: [
+              { decidedById: actor.id, status: ApprovalStepStatus.APPROVED },
+              { approverId: actor.id, status: ApprovalStepStatus.WAITING },
+              { escalatedFrom: { has: actor.id }, status: ApprovalStepStatus.PENDING },
+            ],
+          },
+        },
+      },
+    ];
+  }
+
+  /** What canView() allows, as a filter. */
+  async visibleTo(actor: AuthUser): Promise<Prisma.ExpenseWhereInput> {
+    if (this.isOrgWide(actor)) return { tenantId: actor.tenantId };
+    const covered = await delegatorsCoveredBy(this.prisma, actor);
+    return {
+      tenantId: actor.tenantId,
+      OR: [
+        { userId: actor.id },
+        { approverId: actor.id },
+        { status: ExpenseStatus.SUBMITTED, approverId: { in: covered.map((d) => d.id) } },
+        { events: { some: { actorId: actor.id } } },
+      ],
+    };
   }
 
   private async assertRefs(

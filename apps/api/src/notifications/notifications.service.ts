@@ -330,13 +330,38 @@ export class NotificationsService {
     notice: { type: NotificationType; title: string; lines: string[] },
     exceptId?: string,
   ): Promise<string[]> {
+    const told = await this.approversOf(e, exceptId);
+    await this.askToApprove(e, notice, told);
+    return told.map((r) => r.userId);
+  }
+
+  /** Asks these people to approve this one claim, with a link to do so where that is allowed. */
+  private async askToApprove(e: Claim, notice: { type: NotificationType; title: string; lines: string[] }, told: { userId: string; lines: string[] }[]): Promise<void> {
+    const broken = breachesOf(e);
+    const rules = broken.length > 0 ? [`Breaks ${broken.length === 1 ? 'a spending rule' : `${broken.length} spending rules`}:`, ...broken.map((b) => b.message)] : [];
+    const noReceipt = e.missingReceiptReason ? [`No receipt: ${e.missingReceiptReason}`] : [];
+    const approve = told.length > 0 ? await this.approvable(e) : undefined;
+    for (const r of told) {
+      await this.deliver({
+        tenantId: e.tenantId,
+        userId: r.userId,
+        type: notice.type,
+        title: notice.title,
+        body: [describe(e), ...noReceipt, ...notice.lines, ...r.lines, ...rules].join('\n'),
+        link: `/expenses/${e.id}`,
+        actionLabel: 'Review it',
+        approve,
+      });
+    }
+  }
+
+  /** Who can decide the step a claim is waiting on, with what each of them should know about that. */
+  private async approversOf(e: Claim, exceptId?: string): Promise<{ userId: string; lines: string[] }[]> {
     const recipients: { userId: string; lines: string[] }[] = [];
     if (e.approverId) {
-      recipients.push({ userId: e.approverId, lines: notice.lines });
+      recipients.push({ userId: e.approverId, lines: [] });
       const delegateId = await this.delegateFor(e.tenantId, e.id, e.approverId);
-      if (delegateId) {
-        recipients.push({ userId: delegateId, lines: [...notice.lines, `You are covering approvals for ${e.approver?.name ?? 'a colleague'}.`] });
-      }
+      if (delegateId) recipients.push({ userId: delegateId, lines: [`You are covering approvals for ${e.approver?.name ?? 'a colleague'}.`] });
     } else if (e.awaitingRole) {
       const holders = await this.prisma.user.findMany({
         where: {
@@ -349,26 +374,48 @@ export class NotificationsService {
         },
         select: { id: true },
       });
-      recipients.push(...holders.map((u) => ({ userId: u.id, lines: notice.lines })));
+      recipients.push(...holders.map((u) => ({ userId: u.id, lines: [] })));
     }
-    const broken = breachesOf(e);
-    const rules = broken.length > 0 ? [`Breaks ${broken.length === 1 ? 'a spending rule' : `${broken.length} spending rules`}:`, ...broken.map((b) => b.message)] : [];
-    const noReceipt = e.missingReceiptReason ? [`No receipt: ${e.missingReceiptReason}`] : [];
-    const told = recipients.filter((r) => r.userId !== e.userId && r.userId !== exceptId);
-    const approve = told.length > 0 ? await this.approvable(e) : undefined;
-    for (const r of told) {
-      await this.deliver({
-        tenantId: e.tenantId,
-        userId: r.userId,
-        type: notice.type,
-        title: notice.title,
-        body: [describe(e), ...noReceipt, ...r.lines, ...rules].join('\n'),
-        link: `/expenses/${e.id}`,
-        actionLabel: 'Review it',
-        approve,
-      });
+    return recipients.filter((r) => r.userId !== e.userId && r.userId !== exceptId);
+  }
+
+  /** Claims submitted together: one message for each first approver, however many of them are theirs to decide. */
+  async reportSubmitted(actor: AuthUser, report: { id: string; title: string }, expenseIds: string[]): Promise<void> {
+    try {
+      const claims = await this.prisma.expense.findMany({ where: { id: { in: expenseIds }, tenantId: actor.tenantId }, include: CLAIM_INCLUDE, orderBy: [{ expenseDate: 'asc' }, { id: 'asc' }] });
+      const theirs = new Map<string, { claims: Claim[]; lines: Set<string> }>();
+      for (const e of claims) {
+        for (const { userId, lines } of await this.approversOf(e, actor.id)) {
+          const mine = theirs.get(userId) ?? { claims: [], lines: new Set<string>() };
+          theirs.set(userId, mine);
+          mine.claims.push(e);
+          for (const line of lines) mine.lines.add(line);
+        }
+      }
+      for (const [userId, mine] of theirs) {
+        // Just one is theirs: the message it would get alone, which can be answered from the email.
+        if (mine.claims.length === 1) {
+          const [e] = mine.claims;
+          await this.askToApprove(e, { type: NotificationType.EXPENSE_SUBMITTED, title: `${e.user.name} sent you an expense to approve`, lines: [`Part of the expense report “${report.title}”.`] }, [{ userId, lines: [...mine.lines] }]);
+          continue;
+        }
+        const look = (e: Claim) => [e.missingReceiptReason !== null && 'no receipt', breachesOf(e).length > 0 && 'breaks a spending rule'].filter(Boolean).join(', ');
+        const listed = mine.claims.slice(0, 10).map((e) => [describe(e), look(e)].filter(Boolean).join(': '));
+        if (mine.claims.length > listed.length) listed.push(`and ${mine.claims.length - listed.length} more`);
+        const total = mine.claims.reduce((sum, e) => sum.add(e.amount), new Prisma.Decimal(0));
+        await this.deliver({
+          tenantId: actor.tenantId,
+          userId,
+          type: NotificationType.EXPENSE_SUBMITTED,
+          title: `${actor.name} sent you ${mine.claims.length} expenses to approve: ${report.title}`,
+          body: [`${mine.claims[0].currency} ${total.toFixed(2)} in total`, ...mine.lines, ...listed].join('\n'),
+          link: `/expense-reports/${report.id}`,
+          actionLabel: 'Review the report',
+        });
+      }
+    } catch (err) {
+      this.logger.error(`Notification for expense report ${report.id} failed: ${String(err)}`);
     }
-    return told.map((r) => r.userId);
   }
 
   /** Tells the delegate, and the delegator when someone else made the change. */

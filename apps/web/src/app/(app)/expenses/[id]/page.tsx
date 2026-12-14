@@ -104,6 +104,11 @@ function ExpenseDetail() {
                   <Detail label="Amount">{money(expense.amount, expense.currency)}</Detail>
                   <Detail label="Project">{expense.project ? `${expense.project.code} · ${expense.project.name}` : '—'}</Detail>
                   <Detail label="Department">{expense.department?.name ?? '—'}</Detail>
+                  {expense.report && (
+                    <Detail label="Expense report">
+                      <Link href={`/expense-reports/${expense.report.id}`} className="text-brand-700 hover:underline">{expense.report.title}</Link>
+                    </Detail>
+                  )}
                   <Detail label="Paid with">{PAYMENT_MODE_LABEL[expense.paymentMode]}</Detail>
                   <Detail label="Billable">{expense.billable ? 'Yes' : 'No'}</Detail>
                   <Detail label={expense.status === 'SUBMITTED' ? 'Waiting on' : 'Approver'}>

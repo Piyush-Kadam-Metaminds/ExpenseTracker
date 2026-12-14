@@ -456,3 +456,23 @@ One round, one fresh reviewer (correctness and security, plus a harm check, beca
 | 9 | nit | The settings card promised something for amounts that need no receipt anyway | Fixed |
 | 10 | nit | The notice on a draft did not mention the declaration | Fixed |
 | 11 | nit | Tests left out the email link, other companies, sent-back claims and two things at once | Fixed |
+
+# Review record: expense reports (PR #28)
+
+One round, one fresh reviewer (correctness and security, plus a harm check, because it has migrations on the claims table and changes how a claim is submitted and how approvers are told), on commit 1191f04. "Fixed" means fixed in the commit "Fix what the review of expense reports found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | The guide said each approver gets one message, but later steps are told claim by claim | Fixed: the guide says so. Grouping those is listed in the gaps |
+| 2 | must-fix | The guide said every email asking for approval can have an Approve link, but those about a report never had one, not even with one claim | Fixed: an approver with one claim gets the usual message with the link, and the guide and a decision cover the rest, with tests |
+| 3 | must-fix | A claim's history named reports that its approver may not see | Fixed: it leaves out the title, with a test |
+| 4 | should-fix | With a slow connection to the database, a large report always failed with an error 500 | Fixed: 20 seconds instead of 5, and a message that can be understood when that is not enough, with a test of the message |
+| 5 | should-fix | Putting a claim in a report while the report was deleted could give an error 500 | Fixed: the report is locked against deletion first, with a test |
+| 6 | should-fix | Approvers could be sent a title that had just been changed | Fixed: it is read in the same transaction |
+| 7 | should-fix | Going back in the wrong order stopped people from filing claims | Fixed: the guide gives the order, and the form opens without a list of reports |
+| 8 | should-fix | A new claim for an older report could end up outside it without a word | Fixed: that report is always offered, and an unknown one gives an error |
+| 9 | should-fix | The page told finance that claims may be missing, and offered to approve claims that wait for someone else | Fixed: the API says what is complete and what waits for the reader, with a test |
+| 10 | should-fix | Tests did not check the Approve link, error codes in a race, a second step or someone who covers | Fixed |
+| 11 | nit | Submitting an empty report said that everything is submitted; "Expense report of yours"; a count that could be old; the audit log did not name a deleted report | Fixed |
+| 12 | nit | A claim's history does not say that it was filed into a report, or that its report was deleted | Recorded: the audit log says both |
+| 13 | nit | Someone who covers for a colleague cannot tell from the message which claims are whose | Recorded: the Approvals list marks them |

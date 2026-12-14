@@ -115,6 +115,10 @@ export class CreateExpenseDto {
   @IsOptional() @IsUUID()
   projectId?: string;
 
+  /** The person's own expense report to put it in. */
+  @IsOptional() @IsUUID()
+  reportId?: string | null;
+
   @IsOptional() @IsBoolean()
   billable?: boolean;
 
@@ -125,7 +129,7 @@ export class CreateExpenseDto {
   gst?: GstDto | null;
 }
 
-/** Every field optional; send null for departmentId, projectId or subcategoryId to clear it. */
+/** Every field optional; send null for departmentId, projectId, reportId or subcategoryId to clear it. */
 export class UpdateExpenseDto {
   @IsOptional() @Matches(DATE, { message: 'expenseDate must be YYYY-MM-DD' })
   expenseDate?: string;
@@ -155,6 +159,10 @@ export class UpdateExpenseDto {
 
   @ValidateIf((_o, v) => v !== null && v !== undefined) @IsUUID()
   projectId?: string | null;
+
+  /** Null takes it out of its expense report. */
+  @ValidateIf((_o, v) => v !== null && v !== undefined) @IsUUID()
+  reportId?: string | null;
 
   @IsOptional() @IsBoolean()
   billable?: boolean;
@@ -219,6 +227,10 @@ export class ListExpensesQuery {
 
   @IsOptional() @IsEnum(ExpenseStatus)
   status?: ExpenseStatus;
+
+  /** Only claims in this expense report, or with "none" only claims in no report. */
+  @ValidateIf((_o, v) => v !== undefined && v !== 'none') @IsUUID()
+  reportId?: string;
 
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200)
   limit?: number;

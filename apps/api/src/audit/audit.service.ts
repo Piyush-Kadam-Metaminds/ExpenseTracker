@@ -49,7 +49,7 @@ export interface Line {
 }
 
 /** Fields that hold the id of another record, and where its name is found. */
-const REFERENCES: Record<string, 'person' | 'department' | 'project' | 'category' | 'subcategory' | 'claim' | 'batch' | 'payout'> = {
+const REFERENCES: Record<string, 'person' | 'department' | 'project' | 'category' | 'subcategory' | 'claim' | 'batch' | 'payout' | 'report'> = {
   userId: 'person',
   managerId: 'person',
   headId: 'person',
@@ -67,6 +67,7 @@ const REFERENCES: Record<string, 'person' | 'department' | 'project' | 'category
   expenseId: 'claim',
   batchId: 'batch',
   payoutId: 'payout',
+  reportId: 'report',
 };
 
 /** In the log, but of no use to a reader: ids, and times that repeat the time of the act. */
@@ -221,6 +222,8 @@ export class AuditService {
         return names.get(entityId) ?? '';
       case 'Receipt':
         return text(data.fileName);
+      case 'ExpenseReport':
+        return `${text(data.title)} (${name(data.userId)})`;
       case 'Budget':
         return [name(data.departmentId), name(data.projectId), name(data.categoryId)].filter(Boolean).join(', ') || 'Whole company';
       case 'PaymentBatch':
@@ -247,7 +250,7 @@ export class AuditService {
 
   /** Today's names of everything these rows refer to by id. */
   private async names(tenantId: string, rows: Row[]): Promise<Map<string, string>> {
-    const ids: Record<string, Set<string>> = { person: new Set(), department: new Set(), project: new Set(), category: new Set(), subcategory: new Set(), claim: new Set(), batch: new Set(), payout: new Set(), rule: new Set() };
+    const ids: Record<string, Set<string>> = { person: new Set(), department: new Set(), project: new Set(), category: new Set(), subcategory: new Set(), claim: new Set(), batch: new Set(), payout: new Set(), report: new Set(), rule: new Set() };
     for (const row of rows) {
       if (row.actorId) ids.person.add(row.actorId);
       if (row.entity === 'TwoStep') ids.person.add(row.entityId);
@@ -261,7 +264,7 @@ export class AuditService {
     }
     const where = (kind: string) => ({ tenantId, id: { in: [...ids[kind]] } });
     const named = { id: true, name: true };
-    const [people, departments, projects, categories, subcategories, rules, claims, batches, payouts] = await Promise.all([
+    const [people, departments, projects, categories, subcategories, rules, claims, batches, payouts, reports] = await Promise.all([
       this.prisma.user.findMany({ where: where('person'), select: named }),
       this.prisma.department.findMany({ where: where('department'), select: named }),
       this.prisma.project.findMany({ where: where('project'), select: named }),
@@ -271,13 +274,17 @@ export class AuditService {
       this.prisma.expense.findMany({ where: where('claim'), select: { id: true, merchant: true, user: { select: { name: true } } } }),
       this.prisma.paymentBatch.findMany({ where: where('batch'), select: { id: true, number: true } }),
       this.prisma.payout.findMany({ where: where('payout'), select: { id: true, batch: { select: { number: true } } } }),
+      this.prisma.expenseReport.findMany({ where: where('report'), select: { id: true, title: true } }),
     ]);
     return new Map([
+      // One deleted since has its title in the log itself, when it is on the same page.
+      ...rows.filter((r) => r.entity === 'ExpenseReport').map((r): [string, string] => [r.entityId, text(r.data.title)]),
       ...[...people, ...departments, ...projects, ...categories, ...subcategories, ...rules].map((r): [string, string] => [r.id, r.name]),
       ...categories.flatMap((c) => fieldsOf(c).map((f): [string, string] => [`${c.id} ${f.key}`, f.label])),
       ...claims.map((c): [string, string] => [c.id, `${c.merchant} (${c.user.name})`]),
       ...batches.map((b): [string, string] => [b.id, String(b.number)]),
       ...payouts.map((p): [string, string] => [p.id, String(p.batch.number)]),
+      ...reports.map((r): [string, string] => [r.id, r.title]),
     ]);
   }
 }

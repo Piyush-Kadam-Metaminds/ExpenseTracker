@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 import { day, money } from '@/lib/format';
 import type { ExpenseListItem } from '@/lib/types';
 import { StatusBadge } from './ui';
@@ -10,11 +11,17 @@ export function ExpenseTable({
   showOwner = false,
   approverId,
   selection,
+  inReport = false,
+  action,
 }: {
   items: ExpenseListItem[];
   showOwner?: boolean;
   /** On the Approvals list: the reader, so claims they are covering for someone else say so. */
   approverId?: string;
+  /** On the page of a report, where each row would name the same one. */
+  inReport?: boolean;
+  /** Adds a column with what can be done with a claim. */
+  action?: (e: ExpenseListItem) => ReactNode;
   /** Adds a checkbox to each row. */
   selection?: { ids: ReadonlySet<string>; disabled: boolean; onChange: (ids: Set<string>) => void };
 }) {
@@ -48,6 +55,7 @@ export function ExpenseTable({
             <th scope="col" className="px-4 py-3">Category</th>
             <th scope="col" className="px-4 py-3 text-right">Amount</th>
             <th scope="col" className="px-4 py-3">Status</th>
+            {action && <th scope="col" className="px-4 py-3"><span className="sr-only">Action</span></th>}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -73,6 +81,11 @@ export function ExpenseTable({
                 </Link>
                 {e.project && <span className="ml-2 text-xs text-slate-500">{e.project.code}</span>}
                 {e._count.receipts === 0 && !e.missingReceiptReason && <span className="ml-2 text-xs text-slate-400">no receipt</span>}
+                {!inReport && e.report && (
+                  <span className="mt-1 block text-xs text-slate-500">
+                    In <Link href={`/expense-reports/${e.report.id}`} className="text-brand-700 hover:underline">{e.report.title}</Link>
+                  </span>
+                )}
                 {e.missingReceiptReason && <span className="mt-1 block max-w-md break-words text-xs text-amber-800">Receipt declared missing: {e.missingReceiptReason}</span>}
                 {showOwner && e.brokenRules > 0 && (
                   <span className="ml-2 whitespace-nowrap rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800 ring-1 ring-inset ring-amber-200">breaks {e.brokenRules === 1 ? 'a rule' : `${e.brokenRules} rules`}</span>
@@ -89,6 +102,7 @@ export function ExpenseTable({
                 <StatusBadge status={e.status} />
                 {e.expectedPayDate && <span className="ml-2 whitespace-nowrap text-xs text-slate-500">expected {day(e.expectedPayDate)}</span>}
               </td>
+              {action && <td className="whitespace-nowrap px-4 py-3 text-right">{action(e)}</td>}
             </tr>
           ))}
         </tbody>

@@ -15,7 +15,7 @@ export function DetailFields({ fields, initial = {} }: { fields: CategoryField[]
         {f.type === 'CHOICE' ? (
           <Select name={name} defaultValue={value ?? ''}>
             <option value="">Choose one</option>
-            {/* An answer that has since left the list must be chosen again. */}
+            {value !== undefined && !f.options?.includes(String(value)) && <option value={value}>{value} (no longer in the list)</option>}
             {f.options?.map((o) => <option key={o}>{o}</option>)}
           </Select>
         ) : (

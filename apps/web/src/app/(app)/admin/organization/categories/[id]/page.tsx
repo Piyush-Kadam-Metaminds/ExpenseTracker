@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, PageHeader, Select, Spinner, Textarea } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
@@ -13,7 +13,7 @@ const TYPE_LABEL: Record<FieldType, string> = { TEXT: 'Text', NUMBER: 'Number', 
 /** `row` keeps an input with its line while lines are added and moved. Saved ones use their own id. */
 type FieldRow = Omit<CategoryField, 'key' | 'options'> & { row: string; key?: string; options: string };
 type SubRow = Omit<Subcategory, 'id'> & { row: string; id?: string };
-interface Draft { name: string; glCode: string; receiptRequiredAbove: string; gstCredit: boolean; billable: boolean; active: boolean; fields: FieldRow[]; subcategories: SubRow[] }
+interface Draft { updatedAt: string; name: string; glCode: string; receiptRequiredAbove: string; gstCredit: boolean; billable: boolean; active: boolean; fields: FieldRow[]; subcategories: SubRow[] }
 
 const draftOf = (c: Category): Draft => ({
   ...c,
@@ -31,6 +31,11 @@ export default function CategoryPage() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Read out by screen readers, for changes that are only seen otherwise.
+  const [said, setSaid] = useState('');
+  const addSub = useRef<HTMLButtonElement>(null);
+  const addField = useRef<HTMLButtonElement>(null);
+  const canEdit = has('ADMIN');
 
   useEffect(() => {
     api<Category[]>('/categories?includeInactive=true')
@@ -43,7 +48,6 @@ export default function CategoryPage() {
       .catch((e: unknown) => setError(errorMessage(e)));
   }, [id]);
 
-  if (!has('ADMIN')) return <ErrorBanner message="Only admins can change categories" />;
   if (!draft) return error ? <ErrorBanner message={error} /> : <Spinner />;
 
   const set = (change: Partial<Draft>) => {
@@ -53,9 +57,11 @@ export default function CategoryPage() {
   const setField = (row: string, change: Partial<FieldRow>) => set({ fields: draft.fields.map((f) => (f.row === row ? { ...f, ...change } : f)) });
   const setSub = (row: string, change: Partial<SubRow>) => set({ subcategories: draft.subcategories.map((s) => (s.row === row ? { ...s, ...change } : s)) });
   const moveUp = (i: number) => {
+    if (i === 0) return;
     const fields = [...draft.fields];
     [fields[i - 1], fields[i]] = [fields[i], fields[i - 1]];
     set({ fields });
+    setSaid(`${fields[i - 1].label || 'The field'} is now number ${i}`);
   };
 
   async function save(e: FormEvent) {
@@ -64,12 +70,12 @@ export default function CategoryPage() {
     setBusy(true);
     setError(null);
     setSaved(false);
-    const { name, glCode, receiptRequiredAbove, gstCredit, billable, active, fields, subcategories } = draft;
+    const { name, glCode, receiptRequiredAbove, gstCredit, billable, active, updatedAt, fields, subcategories } = draft;
     try {
       const c = await api<Category>(`/categories/${id}`, {
         method: 'PATCH',
         body: {
-          name, glCode, gstCredit, billable, active,
+          updatedAt, name, glCode, gstCredit, billable, active,
           receiptRequiredAbove: Number(receiptRequiredAbove),
           fields: fields.map(({ key, label, type, required, active, options }) => ({ key, label, type, required, active, ...(type === 'CHOICE' && { options: options.split('\n').map((o) => o.trim()).filter(Boolean) }) })),
           subcategories: subcategories.map((s) => ({ id: s.id, name: s.name, glCode: s.glCode, active: s.active })),
@@ -85,12 +91,14 @@ export default function CategoryPage() {
     }
   }
 
+  const add = 'mt-4 rounded-md bg-white px-3.5 py-2 text-sm font-medium text-slate-800 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:text-slate-400';
   const check = 'h-4 w-4 rounded border-slate-300 text-brand-600';
   return (
     <>
       <Link href="/admin/organization" className="text-sm text-slate-500 hover:text-slate-800">← Organization</Link>
-      <div className="mt-2"><PageHeader title={title} description="What claims are asked and when they need a receipt counts each time one is submitted. The name, GL codes and GST setting also show on earlier claims." /></div>
+      <div className="mt-2"><PageHeader title={title} description="Required fields and the receipt limit are checked each time a claim is submitted. The name, GL codes and GST setting also apply to earlier claims." /></div>
       <form method="post" onSubmit={(e) => void save(e)} className="space-y-6">
+        <fieldset disabled={!canEdit} className="min-w-0 space-y-6">
         <Card className="p-6">
           <h2 className="text-sm font-semibold text-slate-900">Settings</h2>
           <div className="mt-4 grid gap-5 sm:grid-cols-3">
@@ -117,11 +125,11 @@ export default function CategoryPage() {
               <li key={s.row} className="flex flex-wrap items-center gap-3">
                 <Input aria-label={`Name of sub-category ${i + 1}`} required maxLength={60} className="!w-56" value={s.name} onChange={(e) => setSub(s.row, { name: e.target.value })} />
                 <Input aria-label={`GL code of sub-category ${i + 1}`} placeholder="GL code" maxLength={30} className="!w-32" value={s.glCode ?? ''} onChange={(e) => setSub(s.row, { glCode: e.target.value })} />
-                <RowEnd saved={!!s.id} active={s.active} onActive={(active) => setSub(s.row, { active })} onRemove={() => set({ subcategories: draft.subcategories.filter((x) => x.row !== s.row) })} />
+                <RowEnd saved={!!s.id} active={s.active} onActive={(active) => setSub(s.row, { active })} onRemove={() => { set({ subcategories: draft.subcategories.filter((x) => x.row !== s.row) }); addSub.current?.focus(); }} />
               </li>
             ))}
           </ul>
-          <Button type="button" variant="secondary" className="mt-4" onClick={() => set({ subcategories: [...draft.subcategories, { row: `new-${++rows}`, name: '', glCode: null, active: true }] })}>Add a sub-category</Button>
+          <button type="button" ref={addSub} className={add} onClick={() => set({ subcategories: [...draft.subcategories, { row: `new-${++rows}`, name: '', glCode: null, active: true }] })}>Add a sub-category</button>
         </Card>
 
         <Card className="p-6">
@@ -138,17 +146,20 @@ export default function CategoryPage() {
                   <Textarea aria-label={`Choices of field ${i + 1}, one on each line`} placeholder="One choice on each line" required rows={Math.min(6, Math.max(2, f.options.split('\n').length))} className="!w-56" value={f.options} onChange={(e) => setField(f.row, { options: e.target.value })} />
                 )}
                 <label className="flex items-center gap-2 py-2 text-sm text-slate-700"><input type="checkbox" className={check} checked={f.required} onChange={(e) => setField(f.row, { required: e.target.checked })} />Required</label>
-                <RowEnd saved={!!f.key} active={f.active} onActive={(active) => setField(f.row, { active })} onRemove={() => set({ fields: draft.fields.filter((x) => x.row !== f.row) })} />
-                {i > 0 && <button type="button" aria-label={`Move ${f.label || 'this field'} up`} className="py-2 text-sm text-brand-700 hover:underline" onClick={() => moveUp(i)}>Move up</button>}
+                <RowEnd saved={!!f.key} active={f.active} onActive={(active) => setField(f.row, { active })} onRemove={() => { set({ fields: draft.fields.filter((x) => x.row !== f.row) }); addField.current?.focus(); }} />
+                {/* Stays at the top too, so the keyboard keeps its place. */}
+                <button type="button" aria-label={`Move ${f.label || 'this field'} up`} aria-disabled={i === 0} className="py-2 text-sm text-brand-700 hover:underline aria-disabled:text-slate-400 aria-disabled:no-underline" onClick={() => moveUp(i)}>Move up</button>
               </li>
             ))}
           </ul>
-          <Button type="button" variant="secondary" className="mt-3" onClick={() => set({ fields: [...draft.fields, { row: `new-${++rows}`, label: '', type: 'TEXT', required: false, active: true, options: '' }] })}>Add a field</Button>
+          <button type="button" ref={addField} className={add} onClick={() => set({ fields: [...draft.fields, { row: `new-${++rows}`, label: '', type: 'TEXT', required: false, active: true, options: '' }] })}>Add a field</button>
         </Card>
+        </fieldset>
 
         <ErrorBanner message={error} />
+        <p aria-live="polite" className="sr-only">{said}</p>
         <div aria-live="polite">{saved && <Notice>Saved.</Notice>}</div>
-        <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</Button>
+        {canEdit && <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</Button>}
       </form>
     </>
   );

@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, UserStatus } from '@prisma/client';
+import { serializable } from '../common/serializable';
 import { PrismaService } from '../prisma/prisma.service';
 import { CategoryField, fieldsOf } from './category-fields';
-import { CategoryFieldDto, CreateCategoryDto, CreateDepartmentDto, CreateProjectDto, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
+import { CategoryFieldDto, CreateCategoryDto, CreateDepartmentDto, CreateProjectDto, MAX_FIELDS, TOO_MANY_FIELDS, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 
 const COMPANY_SELECT = { id: true, name: true, approvalSlaHours: true, emailApprovals: true, gstin: true } satisfies Prisma.TenantSelect;
 const CATEGORY_SELECT = {
@@ -15,6 +16,7 @@ const CATEGORY_SELECT = {
   glCode: true,
   billable: true,
   active: true,
+  updatedAt: true,
   fields: true,
   subcategories: { select: { id: true, name: true, glCode: true, active: true }, orderBy: { name: 'asc' } },
 } satisfies Prisma.ExpenseCategorySelect;
@@ -87,30 +89,35 @@ export class OrgService {
     return this.unique(() => this.prisma.expenseCategory.create({ data: { ...dto, tenantId }, select: CATEGORY_SELECT }));
   }
 
-  updateCategory(tenantId: string, id: string, { fields, subcategories, ...dto }: UpdateCategoryDto) {
+  updateCategory(tenantId: string, id: string, { fields, subcategories, updatedAt, ...dto }: UpdateCategoryDto) {
+    const taken = 'This category already has a sub-category with that name';
     return this.unique(
       () =>
-        this.prisma.$transaction(async (tx) => {
+        serializable(this.prisma, async (tx) => {
           const category = await this.exists(tx.expenseCategory.findFirst({ where: { id, tenantId }, include: { subcategories: true } }), 'Category');
+          if (updatedAt && category.updatedAt.getTime() !== new Date(updatedAt).getTime()) {
+            throw new ConflictException('Someone else has changed this category since you opened it. Open it again to see how it stands');
+          }
           if (dto.active === false && (await tx.expenseCategory.count({ where: { tenantId, active: true, id: { not: id } } })) === 0) {
             throw new BadRequestException('Keep at least one category in use');
           }
-          const res = await tx.expenseCategory.updateMany({
-            // The list of fields is worked out from the one read above.
-            where: { id, tenantId, updatedAt: category.updatedAt },
-            // Set here too: Prisma skips an update without any other change, such as of sub-categories alone.
-            data: { updatedAt: new Date(), ...dto, ...(fields && { fields: mergeFields(fieldsOf(category), fields) as unknown as Prisma.InputJsonValue }) },
+          // Always written, so that updatedAt moves when only the sub-categories change.
+          await tx.expenseCategory.update({
+            where: { id },
+            data: { ...dto, updatedAt: new Date(), ...(fields && { fields: mergeFields(fieldsOf(category), fields) as unknown as Prisma.InputJsonValue }) },
           });
-          if (res.count !== 1) throw new ConflictException('Someone else changed this category a moment ago. Open it again');
-          const known = new Set(category.subcategories.map((s) => s.id));
+          const known = new Map(category.subcategories.map((s) => [s.id, s]));
+          const sent = new Set(subcategories?.map((s) => s.id));
+          const others = new Set(category.subcategories.filter((s) => !sent.has(s.id)).map((s) => s.name.toLowerCase()));
           for (const { id: subId, ...data } of subcategories ?? []) {
+            if (others.has(data.name.toLowerCase())) throw new ConflictException(taken);
             if (!subId) await tx.expenseSubcategory.create({ data: { ...data, tenantId, categoryId: id } });
             else if (known.has(subId)) await tx.expenseSubcategory.update({ where: { id: subId }, data });
             else throw new BadRequestException('Sub-category not found');
           }
           return tx.expenseCategory.findUniqueOrThrow({ where: { id }, select: CATEGORY_SELECT });
         }),
-      'This category already has a sub-category with that name',
+      taken,
     );
   }
 
@@ -151,6 +158,6 @@ function mergeFields(current: CategoryField[], sent: CategoryFieldDto[]): Catego
   const labels = merged.filter((f) => f.active).map((f) => f.label.toLowerCase());
   if (new Set(labels).size !== labels.length) throw new BadRequestException('Two fields have the same name');
   const all = [...merged, ...current.filter((f) => !keys.includes(f.key)).map((f) => ({ ...f, active: false }))];
-  if (all.length > 60) throw new BadRequestException('A category can have at most 60 fields, with those out of use. Use one of those again');
+  if (all.length > MAX_FIELDS) throw new BadRequestException(TOO_MANY_FIELDS);
   return all;
 }

@@ -11,7 +11,9 @@ import { useSession } from '@/components/session';
 import type { Category, Department, Person, Project } from '@/lib/types';
 
 export default function OrganizationPage() {
-  const { me } = useSession();
+  const { me, has } = useSession();
+  // Auditors can look.
+  const canEdit = has('ADMIN');
   const router = useRouter();
   const [departments, setDepartments] = useState<Department[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -95,7 +97,7 @@ export default function OrganizationPage() {
         title="Organization"
         description={`Departments, projects and expense categories for ${me.tenant.name}. Department heads and project managers approve claims when an approval rule includes them.`}
       />
-      <div className="space-y-6">
+      <fieldset disabled={!canEdit} className="min-w-0 space-y-6">
         <ErrorBanner message={error} />
         <div className="grid gap-6 lg:grid-cols-2">
           <Card className="p-6">
@@ -119,7 +121,7 @@ export default function OrganizationPage() {
                 </li>
               ))}
             </ul>
-            <form method="post" onSubmit={(e) => void addDepartment(e)} className="mt-4 flex flex-wrap items-end gap-3">
+            {canEdit && <form method="post" onSubmit={(e) => void addDepartment(e)} className="mt-4 flex flex-wrap items-end gap-3">
               <Field label="Name" className="min-w-40 flex-1">
                 <Input name="name" required maxLength={120} placeholder="Engineering" />
               </Field>
@@ -129,7 +131,7 @@ export default function OrganizationPage() {
               <Button type="submit" variant="secondary" disabled={busy}>
                 Add
               </Button>
-            </form>
+            </form>}
           </Card>
 
           <Card className="p-6">
@@ -164,7 +166,7 @@ export default function OrganizationPage() {
                 </li>
               ))}
             </ul>
-            <form method="post" onSubmit={(e) => void addProject(e)} className="mt-4 grid gap-3 sm:grid-cols-2">
+            {canEdit && <form method="post" onSubmit={(e) => void addProject(e)} className="mt-4 grid gap-3 sm:grid-cols-2">
               <Field label="Code">
                 <Input name="code" required maxLength={30} placeholder="ACME-WEB" />
               </Field>
@@ -183,7 +185,7 @@ export default function OrganizationPage() {
                   Add project
                 </Button>
               </div>
-            </form>
+            </form>}
           </Card>
         </div>
 
@@ -202,7 +204,7 @@ export default function OrganizationPage() {
         <Card className="p-6">
           <h2 className="text-sm font-semibold text-slate-900">Expense categories</h2>
           <p className="mt-1 text-sm text-slate-600">
-            Open one to change its name, GL code, receipt limit, sub-categories and what claims are asked.
+            Open one to {canEdit ? 'change' : 'see'} its name, GL code, receipt limit, sub-categories and what claims are asked.
             {usesGst && ' Tick the ones whose GST your company claims back; the GST report keeps the others apart. GST on meals, cabs and gifts can normally not be claimed. Ask your accountant.'}
           </p>
           <table className="mt-4 min-w-full text-sm">
@@ -242,7 +244,7 @@ export default function OrganizationPage() {
               ))}
             </tbody>
           </table>
-          <form method="post" onSubmit={(e) => void addCategory(e)} className="mt-4 flex flex-wrap items-end gap-3">
+          {canEdit && <form method="post" onSubmit={(e) => void addCategory(e)} className="mt-4 flex flex-wrap items-end gap-3">
             <Field label="Name" className="min-w-40 flex-1">
               <Input name="name" required maxLength={80} placeholder="Office rent" />
             </Field>
@@ -252,9 +254,9 @@ export default function OrganizationPage() {
             <Button type="submit" variant="secondary" disabled={busy}>
               Add category
             </Button>
-          </form>
+          </form>}
         </Card>
-      </div>
+      </fieldset>
     </>
   );
 }

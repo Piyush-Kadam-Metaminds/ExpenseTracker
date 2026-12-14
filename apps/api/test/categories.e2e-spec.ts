@@ -48,6 +48,7 @@ describe('Category settings and fields', () => {
     await bad(cloud, { billingMonth: '2026-13' }, /Billing month: enter a month/);
     await bad(cloud, { accountId: 'x'.repeat(201) }, /at most 200/);
     await bad(cloud, { accountId: 'a\u0000b' }, /on one line/);
+    await bad(cloud, { accountId: 'a\ud800' }, /on one line/);
     await bad(cloud, { accountId: { $ne: 1 } }, /enter text/);
     await bad(cloud, { seats: 1 }, /have changed/);
     await bad(software, { seats: -1 }, /Seats: enter a number/);
@@ -109,16 +110,45 @@ describe('Category settings and fields', () => {
     await bad({ fields: [{ label: ' ', type: 'TEXT', required: false, active: true }] }, /name of a field is needed/);
     await bad({ name: 'New name', subcategories: [{ name: 'Books', active: true }] }, /already has a sub-category/, 409);
     await bad({ subcategories: [{ id: (await get('CLOUD')).subcategories[0].id, name: 'Mine', active: true }] }, /Sub-category not found/);
+    await bad({ subcategories: [{ name: 'BOOKS', active: true }] }, /already has a sub-category/, 409);
+    await bad({ subcategories: [{ name: 5, active: true }] }, /name of a sub-category/);
     await bad({ glCode: 'a;b' }, /GL code/);
     await bad({ active: null }, /active/);
     expect(await get('TRAINING')).toEqual(c);
   });
 
+  it('keeps an answer whose choice has left the list, and skips a field retired while the form was open', async () => {
+    const tools = await get('DEV_TOOLS');
+    const { id } = (await create({ categoryId: tools.id, details: { billingCycle: 'Yearly', seats: 3 } })).body as { id: string };
+    const change = (key: string, to: object) => tools.fields.map((f) => (f.key === key ? { ...f, ...to } : f));
+    await save(tools.id, { fields: change('billingCycle', { options: ['Monthly', 'Annually'] }) });
+    const patch = (details: object, status = 200) => dev.agent.patch(`/expenses/${id}`).send({ details }).expect(status);
+    expect((await patch({ billingCycle: 'Yearly', seats: 4 })).body.details).toEqual({ billingCycle: 'Yearly', seats: 4 });
+    await patch({ billingCycle: 'Quarterly' }, 400);
+    await create({ categoryId: tools.id, details: { billingCycle: 'Yearly' } }, 400);
+    const [act] = ((await admin.agent.get('/audit?kind=settings').expect(200)).body as { items: { lines: { changes: { field: string; from: string[]; to: string[] }[] }[] }[] }).items;
+    expect([act.lines[0].changes[0].from[1], act.lines[0].changes[0].to[1]]).toEqual(['Billed (one of: Monthly / Quarterly / Yearly / One-time)', 'Billed (one of: Monthly / Annually)']);
+    await save(tools.id, { fields: change('seats', { active: false }) });
+    expect((await patch({ billingCycle: 'Yearly', seats: 9 })).body.details).toEqual({ billingCycle: 'Yearly', seats: 4 });
+  });
+
+  it('does not let a page opened earlier undo what someone else changed since', async () => {
+    const opened = (await get('TRAVEL')) as Category & { updatedAt: string };
+    const later = (await save(opened.id, { name: 'Trips', updatedAt: opened.updatedAt })).body as { updatedAt: string };
+    expect(message(await save(opened.id, { name: opened.name, updatedAt: opened.updatedAt }, 409))).toMatch(/Someone else/);
+    await save(opened.id, { subcategories: [{ name: 'Ferry', active: true }], updatedAt: later.updatedAt });
+    await save(opened.id, { glCode: '1', updatedAt: later.updatedAt }, 409);
+    expect(await get('TRAVEL')).toMatchObject({ name: 'Trips', glCode: null });
+  });
+
   it('keeps one category in use', async () => {
     const other = await registerCompany(app, 'Tiny');
     const all = await list(other);
-    for (const c of all.slice(1)) await save(c.id, { active: false }, 200, other);
-    expect(message(await save(all[0].id, { active: false }, 400, other))).toMatch(/at least one/);
+    for (const c of all.slice(2)) await save(c.id, { active: false }, 200, other);
+    // Two admins at once, each retiring one of the last two.
+    const both = await Promise.all(all.slice(0, 2).map((c) => other.agent.patch(`/categories/${c.id}`).send({ active: false })));
+    expect(both.map((r) => r.status).sort()).toEqual([200, 400]);
+    expect(message(both.find((r) => r.status === 400)!)).toMatch(/at least one/);
   });
 
   it('is for admins of the same company', async () => {
@@ -158,6 +188,6 @@ describe('Category settings and fields', () => {
     ]));
     const pm = await get('PROJECT');
     await save(pm.id, { fields: [{ label: 'Courier', type: 'TEXT', required: true, active: true }] });
-    expect(await lines()).toEqual([expect.objectContaining({ entity: 'ExpenseCategory', changes: [{ field: 'fields', from: [], to: ['Courier (required)'] }] })]);
+    expect(await lines()).toEqual([expect.objectContaining({ entity: 'ExpenseCategory', changes: [{ field: 'fields', from: [], to: ['Courier (text; required)'] }] })]);
   });
 });

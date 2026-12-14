@@ -62,6 +62,7 @@ export interface Category {
   glCode: string | null;
   billable: boolean;
   active: boolean;
+  updatedAt: string;
   fields: CategoryField[];
   subcategories: Subcategory[];
 }

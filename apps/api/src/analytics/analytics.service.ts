@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { BudgetsService } from '../budgets/budgets.service';
 import { AuthUser } from '../common/auth-user';
 import { fromDateString, toDateString } from '../common/dates';
-import { CategoryField, Details, detailsText } from '../org/category-fields';
+import { Details, detailsText, fieldsOf } from '../org/category-fields';
 import { PrismaService } from '../prisma/prisma.service';
 import { ClaimsQuery, NONE, RegisterQuery, SliceQuery } from './analytics.dto';
 import { assertRange, awaitingIn, CLIENT_KEY, daysIn, MERCHANT_KEY, Range, rangeBefore, reimbursedIn, scopeOf, spentIn, sqlDate, whereFor, zoneForSql } from './slice';
@@ -180,10 +180,14 @@ export class AnalyticsService {
       // claim, gets thousands and reads the whole list of people again for each. Hashing each small
       // table once is right for any number of claims.
       await tx.$executeRaw`SELECT set_config('enable_nestloop', 'off', true)`;
-      const found = await tx.$queryRaw<(Omit<RegisterRow, 'details'> & { fields: CategoryField[]; answers: Details })[]>`
+      // Answers can be personal, so only finance, admins and auditors get them. A category's questions are
+      // read once: with every claim, long lists of choices would fill the memory.
+      const asked = scope.kind === 'org' ? await tx.expenseCategory.findMany({ where: { tenantId: actor.tenantId }, select: { id: true, fields: true } }) : [];
+      const fieldsIn = new Map(asked.map((c) => [c.id, fieldsOf(c)]));
+      const found = await tx.$queryRaw<(Omit<RegisterRow, 'details'> & { categoryId: string; answers: Details | null })[]>`
         SELECT to_char(e."expenseDate", 'YYYY-MM-DD') AS "date", u."name" AS "employee", u."employeeCode" AS "employeeCode",
                d."name" AS "department", c."name" AS "category", sc."name" AS "subcategory", coalesce(sc."glCode", c."glCode") AS "glCode",
-               c."fields" AS "fields", e."details" AS "answers", p."code" AS "projectCode", p."name" AS "project",
+               e."categoryId"::text AS "categoryId", CASE WHEN ${scope.kind === 'org'}::boolean THEN e."details" END AS "answers", p."code" AS "projectCode", p."name" AS "project",
                CASE WHEN e."billable" THEN p."client" END AS "client", CASE WHEN e."billable" THEN 'Yes' ELSE 'No' END AS "billable",
                e."merchant", e."description", e."amount"::text AS "amount", e."currency", e."paymentMode"::text AS "paidWith", e."status"::text AS "status",
                ${localDay('submittedAt')} AS "submitted", ${localDay('decidedAt')} AS "approved", ${localDay('paidAt')} AS "paid",
@@ -196,7 +200,7 @@ export class AnalyticsService {
         WHERE ${whereFor(actor, scope, q, reimbursed ? reimbursedIn(q, timezone) : undefined)}
         ORDER BY ${reimbursed ? Prisma.sql`e."paidAt"` : Prisma.sql`e."expenseDate"`}, e."id"
         LIMIT ${max + 1}`;
-      const rows = found.map(({ fields, answers, ...row }): RegisterRow => ({ ...row, details: detailsText(fields, answers) || null }));
+      const rows = found.map(({ categoryId, answers, ...row }): RegisterRow => ({ ...row, details: (answers && detailsText(fieldsIn.get(categoryId) ?? [], answers)) || null }));
       return { rows, scope: scope.kind, ...(await this.described(tx, actor, q, rows[0]?.employee)) };
     });
   }

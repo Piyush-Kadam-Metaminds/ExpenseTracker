@@ -25,20 +25,26 @@ export type Details = Record<string, string | number>;
 export const fieldsOf = (category: { fields: Prisma.JsonValue }) => category.fields as unknown as CategoryField[];
 export const detailsOf = (expense: { details: Prisma.JsonValue }) => expense.details as Details;
 
-const TEXT = /^\P{Cc}{1,200}$/u;
+// No control characters, and no half characters, which the database refuses.
+const TEXT = /^[^\p{Cc}\p{Cs}]{1,200}$/u;
 const MONTH = /^(19|20)\d{2}-(0[1-9]|1[0-2])$/;
 const DATE = /^(19|20)\d{2}-\d{2}-\d{2}$/;
 
-/** The answers as they will be stored, or an error that says which one is wrong. Empty ones are left out. */
-export function checkDetails(fields: CategoryField[], sent: Record<string, unknown>): Details {
+/**
+ * The answers as they will be stored, or an error that says which one is wrong. Empty ones are left out.
+ * One that the claim already has stays good, also when its choice has since left the list.
+ */
+export function checkDetails(fields: CategoryField[], sent: Record<string, unknown>, stored: Details = {}): Details {
   const details: Details = {};
-  const known = new Map(fields.filter((f) => f.active).map((f) => [f.key, f]));
+  const known = new Map(fields.map((f) => [f.key, f]));
   for (const [key, raw] of Object.entries(sent)) {
     const field = known.get(key);
     if (!field) throw new BadRequestException('The fields of this category have changed. Open the form again');
+    // Taken out of use while the form was open: no longer asked.
+    if (!field.active) continue;
     const value = typeof raw === 'string' ? raw.trim() : raw;
     if (value === null || value === undefined || value === '') continue;
-    const problem = problemWith(field, value);
+    const problem = value === stored[key] ? null : problemWith(field, value);
     if (problem) throw new BadRequestException(`${field.label}: ${problem}`);
     details[key] = value as string | number;
   }

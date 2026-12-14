@@ -268,13 +268,16 @@ Run `prisma migrate deploy` with the API stopped, then switch the API and the we
 
 Companies that exist already get the same sub-categories and fields, with nothing required, so drafts and claims on their way are not held up. In new companies, internet and mobile, cloud and client meeting claims need some of them. Admins can change both.
 
-To go back, switch both to the older version; the new columns stay unused. A claim that is moved to another category meanwhile keeps its old sub-category and answers. Before coming forward again, clear those as the owner:
+To go back, switch both to the older version; the new columns stay unused. A claim that is moved to another category meanwhile keeps its old sub-category and answers, which would then show under the new one. Before coming forward again, with the API stopped, clear those as the owner. Fill in when you went back, in UTC:
 
 ```sql
 SET app.system = 'on';
-UPDATE "Expense" e SET "subcategoryId" = NULL, "details" = '{}'
-FROM "ExpenseSubcategory" s WHERE s."id" = e."subcategoryId" AND s."categoryId" <> e."categoryId";
+UPDATE "Expense" SET "subcategoryId" = NULL, "details" = '{}' WHERE "id" IN (
+  SELECT "entityId" FROM "AuditLog" WHERE "entity" = 'Expense' AND "was" ? 'categoryId' AND "at" >= '2026-12-15 10:00'
+);
 ```
+
+Companies that register meanwhile start without sub-categories and fields. Their admins can add them.
 
 ### The audit log
 

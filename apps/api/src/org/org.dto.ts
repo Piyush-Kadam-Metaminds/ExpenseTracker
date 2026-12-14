@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { IsGstin } from '../common/gst';
 import { FIELD_TYPES, FieldType } from './category-fields';
 
@@ -60,7 +60,7 @@ export class UpdateCompanyDto {
 }
 
 const emptyIsNull = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() || null : value);
-const LINE = /^\P{Cc}+$/u;
+const LINE = /^[^\p{Cc}\p{Cs}]+$/u;
 const IsLabel = (label: string, max: number) => (target: object, key: string) => {
   MaxLength(max, { message: `${label} can have at most ${max} characters` })(target, key);
   Matches(LINE, { message: `${label} is needed, on one line` })(target, key);
@@ -111,8 +111,16 @@ export class SubcategoryDto {
   active: boolean;
 }
 
+/** With those out of use, which claims may still hold answers to. */
+export const MAX_FIELDS = 60;
+export const TOO_MANY_FIELDS = `A category can have at most ${MAX_FIELDS} fields, with those out of use. Use one of those again`;
+
 /** Whatever is left out stays as it is. */
 export class UpdateCategoryDto {
+  /** As it was read. With it, the change is refused when someone else has changed the category since. */
+  @ValidateIf(given) @IsISO8601({ strict: true })
+  updatedAt?: string;
+
   @ValidateIf(given) @IsLabel('The name', 80)
   name?: string;
 
@@ -137,11 +145,11 @@ export class UpdateCategoryDto {
   active?: boolean;
 
   /** In the order of the form. Existing ones that are left out go out of use. */
-  @ValidateIf(given) @IsArray() @ArrayMaxSize(40) @ValidateNested({ each: true }) @Type(() => CategoryFieldDto)
+  @ValidateIf(given) @IsArray() @ArrayMaxSize(MAX_FIELDS, { message: TOO_MANY_FIELDS }) @ValidateNested({ each: true }) @Type(() => CategoryFieldDto)
   fields?: CategoryFieldDto[];
 
   /** Existing ones that are left out stay as they are. */
-  @ValidateIf(given) @IsArray() @ArrayMaxSize(100) @ArrayUnique((s: SubcategoryDto) => s?.name?.toLowerCase(), { message: 'A sub-category is in the list twice' }) @ValidateNested({ each: true }) @Type(() => SubcategoryDto)
+  @ValidateIf(given) @IsArray() @ArrayMaxSize(100) @ArrayUnique((s: SubcategoryDto) => (typeof s?.name === 'string' ? s.name.trim().toLowerCase() : s), { message: 'A sub-category is in the list twice' }) @ValidateNested({ each: true }) @Type(() => SubcategoryDto)
   subcategories?: SubcategoryDto[];
 }
 

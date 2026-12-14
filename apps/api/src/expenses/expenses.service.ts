@@ -780,9 +780,10 @@ export class ExpensesService {
     }
     if (!dto.details) return {};
     const fields = fieldsOf(await this.prisma.expenseCategory.findFirstOrThrow({ where: { id: categoryId, tenantId }, select: { fields: true } }));
-    const details = checkDetails(fields, dto.details);
+    const stored = current ? detailsOf(current) : {};
+    const details = checkDetails(fields, dto.details, stored);
     // The form does not show answers to fields that went out of use, so it cannot clear them either.
-    const kept = fields.filter((f) => !f.active && current && detailsOf(current)[f.key] !== undefined).map((f) => [f.key, detailsOf(current!)[f.key]]);
+    const kept = fields.filter((f) => !f.active && stored[f.key] !== undefined).map((f) => [f.key, stored[f.key]]);
     return { details: { ...(Object.fromEntries(kept) as Details), ...details } };
   }
 

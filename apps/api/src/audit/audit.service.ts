@@ -182,7 +182,7 @@ export class AuditService {
     const isHidden = (value: Prisma.JsonValue | undefined) => typeof value === 'object' && value !== null && !Array.isArray(value);
     const fields = Object.keys(row.action === 'CHANGED' ? (row.was ?? {}) : row.data).filter((f) => !UNSHOWN.has(f) && !(row.entity === 'PaymentBatch' && f === 'cancelledAt'));
     const answers = fields.includes('details') ? this.answers(row, names) : [];
-    const asked = (value: Prisma.JsonValue | undefined) => ((value ?? []) as unknown as CategoryField[]).map((f) => `${f.label}${f.required ? ' (required)' : ''}${f.active ? '' : ' (not in use)'}`);
+    const asked = (value: Prisma.JsonValue | undefined) => ((value ?? []) as unknown as CategoryField[]).map((f) => `${f.label} (${[f.options ? `one of: ${f.options.join(' / ')}` : f.type.toLowerCase(), f.required && 'required', !f.active && 'not in use'].filter(Boolean).join('; ')})`);
     return fields
       .filter((f) => f !== 'details')
       .map((field): Change => {

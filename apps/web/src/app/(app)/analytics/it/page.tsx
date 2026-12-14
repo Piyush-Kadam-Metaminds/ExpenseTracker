@@ -76,7 +76,7 @@ function ItSpend() {
         {complete && !report && !error && <Spinner />}
         {complete && report && (current || !error) && (
           <div aria-busy={!current} className={`space-y-6 transition-opacity ${current ? '' : 'opacity-50'}`}>
-            <Mapped report={report} />
+            <Mapped report={report} dates={report.dates} />
             <Cloud report={report} />
             <Subscriptions report={report} />
             <Hardware key={report.dates} report={report} dates={report.dates} />
@@ -91,7 +91,7 @@ const claims = (n: number) => `${n.toLocaleString('en-IN')} ${n === 1 ? 'claim' 
 const monthName = (month: string) => new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
 
 /** Rounded down, so one claim left out never reads as all of it. */
-function Mapped({ report: { mapped, currency } }: { report: ItReport }) {
+function Mapped({ report: { mapped, currency }, dates }: { report: ItReport; dates: string }) {
   if (mapped.count === 0) return null;
   const share = Number(mapped.total) > 0 ? Math.floor((Number(mapped.withBoth) / Number(mapped.total)) * 100) : 0;
   return (
@@ -100,8 +100,20 @@ function Mapped({ report: { mapped, currency } }: { report: ItReport }) {
       <p className="mt-1 text-2xl font-semibold text-slate-900">{mapped.without === 0 ? 100 : Math.min(share, 99)}%</p>
       <p className="mt-1 text-xs text-slate-500">
         {money(mapped.withBoth, currency)} of {money(mapped.total, currency)}, by expense date.
-        {mapped.without > 0 && ` ${claims(mapped.without)} without one or the other.`}
+        {mapped.without > 0 && ` ${claims(mapped.without)} without one or the other.`} Counts the default categories for cloud, software, development tools and hardware.
       </p>
+      {mapped.gaps.length > 0 && (
+        <ul className="mt-3 space-y-1 text-sm text-slate-600">
+          {mapped.gaps.map((g) => (
+            <li key={g.categoryId}>
+              {g.category}:{' '}
+              {g.noProject > 0 && <Link href={`/analytics?period=custom&${dates}&categoryId=${g.categoryId}&projectId=none`} className="text-brand-700 hover:underline">{g.noProject.toLocaleString('en-IN')} without a project</Link>}
+              {g.noProject > 0 && g.noDepartment > 0 && ', '}
+              {g.noDepartment > 0 && <Link href={`/analytics?period=custom&${dates}&categoryId=${g.categoryId}&departmentId=none`} className="text-brand-700 hover:underline">{g.noDepartment.toLocaleString('en-IN')} without a department</Link>}
+            </li>
+          ))}
+        </ul>
+      )}
     </Card>
   );
 }
@@ -145,7 +157,7 @@ function Subscriptions({ report: { subscriptions: s, currency, today } }: { repo
     <Section
       title="Subscriptions and licences"
       note={s.total > 0 ? `About ${money(s.yearly, currency)} a year` : undefined}
-      about="As they stand today, whatever dates are chosen above: one line for each merchant, plan and department, from its last approved claim. One that has probably stopped, or was bought once, is not here."
+      about="As they stand today, whatever dates are chosen above: worked out from approved claims, with the last price and the last thing people said about each. What has probably stopped, or was bought once, is not here."
     >
       {s.total === 0 ? <EmptyState title="No subscriptions found">They appear here once approved software claims say how often they are billed or when they renew.</EmptyState> : (
         <div className="overflow-x-auto">
@@ -175,6 +187,7 @@ function Subscriptions({ report: { subscriptions: s, currency, today } }: { repo
                   <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-900">
                     {money(i.amount, currency)}
                     <span className="block text-xs text-slate-500">{[i.cycle, day(i.lastDate)].filter(Boolean).join(', ')}</span>
+                    <span className="block text-xs text-slate-500">{claims(i.claims)}</span>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-900">{i.yearly === null ? '–' : money(i.yearly, currency)}</td>
                 </tr>
@@ -185,8 +198,9 @@ function Subscriptions({ report: { subscriptions: s, currency, today } }: { repo
       )}
       <div className="space-y-1 p-4 text-xs text-slate-500 empty:hidden">
         {s.total > s.items.length && <p>The first {s.items.length} of {s.total.toLocaleString('en-IN')}. The spreadsheet has all of them.</p>}
+        {s.cutOff && <p>There are so many claims that only the latest were read.</p>}
         {s.withoutYearly > 0 && <p>The yearly cost leaves out {s.withoutYearly.toLocaleString('en-IN')} without a monthly, quarterly or yearly price.</p>}
-        {s.unknown > 0 && <p>{claims(s.unknown)} for software and tools in the last year {s.unknown === 1 ? 'says' : 'say'} neither how often {s.unknown === 1 ? 'it is' : 'they are'} billed nor when {s.unknown === 1 ? 'it renews' : 'they renew'}.</p>}
+        {s.unknown > 0 && <p>{claims(s.unknown)} for software and tools in the last year {s.unknown === 1 ? 'is' : 'are'} not counted here, because nothing says how often {s.unknown === 1 ? 'it is' : 'they are'} billed or when {s.unknown === 1 ? 'it renews' : 'they renew'}.</p>}
       </div>
     </Section>
   );
@@ -195,7 +209,7 @@ function Subscriptions({ report: { subscriptions: s, currency, today } }: { repo
 function Renewal({ on, today }: { on: ItSubscription['renewal']; today: string }) {
   if (!on) return <>Not known</>;
   const days = Math.round((Date.parse(on) - Date.parse(today)) / 86_400_000);
-  const note = days < 0 ? 'Date passed, no new claim' : days === 0 ? 'Today' : days <= SOON_DAYS ? `In ${days} ${days === 1 ? 'day' : 'days'}` : null;
+  const note = days < 0 ? 'Date passed, no new approved claim' : days === 0 ? 'Today' : days <= SOON_DAYS ? `In ${days} ${days === 1 ? 'day' : 'days'}` : null;
   return <>{day(on)}{note && <span className={`block text-xs font-medium ${days < 0 ? 'text-red-700' : 'text-amber-800'}`}>{note}</span>}</>;
 }
 

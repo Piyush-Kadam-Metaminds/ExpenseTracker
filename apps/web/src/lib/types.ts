@@ -414,6 +414,8 @@ export interface ItSubscription {
   renewal: string | null;
   lastDate: string;
   amount: string;
+  /** How many claims there are for it. */
+  claims: number;
   yearly: string | null;
 }
 
@@ -434,13 +436,13 @@ export interface HardwareItem {
 export interface ItReport {
   currency: string;
   today: string;
-  mapped: ItSum & { withBoth: string; without: number };
+  mapped: ItSum & { withBoth: string; without: number; gaps: { categoryId: string; category: string; noDepartment: number; noProject: number }[] };
   cloud: ItSum & {
     providers: (ItSum & { name: string | null })[];
     months: (ItSum & { month: string; change: number | null })[];
     accounts: (ItSum & { provider: string | null; account: string })[];
     otherAccounts: number;
   };
-  subscriptions: { items: ItSubscription[]; total: number; yearly: string; withoutYearly: number; unknown: number };
+  subscriptions: { items: ItSubscription[]; total: number; yearly: string; withoutYearly: number; unknown: number; cutOff: boolean };
   hardware: ItSum & { untracked: number; kinds: (ItSum & { name: string | null })[] };
 }

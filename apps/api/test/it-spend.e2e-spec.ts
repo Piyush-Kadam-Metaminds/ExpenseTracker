@@ -65,7 +65,14 @@ describe('IT spend', () => {
     expect(cloud.accounts).toEqual([{ provider: 'AWS', account: '1234', total: '300', count: 3 }]);
     // January is compared with December, and a month without one before it with nothing.
     await claim('CLOUD', '2026-01-31', 50, { billingMonth: '2026-01' });
-    expect((await report(admin, 'from=2026-01-10&to=2026-01-20')).cloud.months).toEqual([{ month: '2026-01', total: '50', count: 1, change: null }]);
+    const january = async () => (await report(admin, 'from=2026-01-10&to=2026-01-20')).cloud.months;
+    expect(await january()).toEqual([{ month: '2026-01', total: '50', count: 1, change: null }]);
+    await claim('CLOUD', '2025-12-31', 40);
+    expect((await january())[0].change).toBe(0.25);
+    // One account, typed in two ways.
+    await claim('CLOUD', '2026-01-05', 1, { provider: 'AWS', accountId: 'AB-1' });
+    await claim('CLOUD', '2026-01-06', 2, { provider: 'AWS', accountId: 'ab-1' });
+    expect((await report(admin, 'from=2026-01-10&to=2026-01-20')).cloud.accounts).toMatchObject([{ total: '3', count: 2 }]);
   });
 
   it('lists what is paid again and again, soonest renewal first, with what it costs in a year', async () => {
@@ -87,12 +94,71 @@ describe('IT spend', () => {
       ['Figma', null, '1200'],
     ]);
     expect(s.items[2]).toMatchObject({ id: latest.id, plan: 'pro', department: 'Platform', seats: '5', cycle: 'Monthly', owner: 'Dev', amount: '1200', lastDate: agoOrAhead(-5) });
-    expect(s).toMatchObject({ total: 4, yearly: '20600', withoutYearly: 1, unknown: 1 });
+    expect(s).toMatchObject({ total: 4, yearly: '20600', withoutYearly: 1, unknown: 0, cutOff: false });
+    expect(s.items.map((i) => i.claims)).toEqual([1, 1, 2, 1]);
+  });
+
+  /** [merchant, plan, renewal, yearly, claims] of each line. */
+  const lines = async () => (await report()).subscriptions.items.map((i) => [i.merchant, i.plan, i.renewal, i.yearly, i.claims]);
+
+  it('keeps apart what is paid side by side', async () => {
+    const peer = await invite(app, admin, { name: 'Peer', managerId: admin.id });
+    // Three seats of two people, each paid every month. The later claims say nothing about it.
+    for (const [days, details] of [[-70, { billingCycle: 'Monthly' }], [-38, {}], [-9, {}]] as const) {
+      await claim('SOFTWARE', agoOrAhead(days), 1700, details, { merchant: 'OpenAI' });
+      await claim('SOFTWARE', agoOrAhead(days), 1700, details, { merchant: 'OpenAI' });
+      await claim('SOFTWARE', agoOrAhead(days + 1), 1700, details, { merchant: 'OpenAI', userId: peer.id });
+    }
+    // Two domains, where the category does not ask for a plan.
+    await claim('DEV_TOOLS', agoOrAhead(-360), 900, { billingCycle: 'Yearly', renewalDate: agoOrAhead(5) }, { merchant: 'GoDaddy' });
+    await claim('DEV_TOOLS', agoOrAhead(-100), 1500, { billingCycle: 'Yearly', renewalDate: agoOrAhead(265) }, { merchant: 'GoDaddy' });
+    expect(await lines()).toEqual([
+      ['GoDaddy', null, agoOrAhead(5), '900', 1],
+      ['GoDaddy', null, agoOrAhead(265), '1500', 1],
+      ['OpenAI', null, null, '20400', 3],
+      ['OpenAI', null, null, '20400', 3],
+      ['OpenAI', null, null, '20400', 3],
+    ]);
+  });
+
+  it('goes on when somebody else pays next', async () => {
+    const peer = await invite(app, admin, { name: 'Next', managerId: admin.id });
+    await claim('SOFTWARE', agoOrAhead(-40), 100, { billingCycle: 'Monthly' });
+    await claim('SOFTWARE', agoOrAhead(-10), 100, {}, { userId: peer.id });
+    expect(await lines()).toEqual([['Figma', null, null, '1200', 2]]);
+  });
+
+  it('knows a payment shortly before the renewal date as the renewal', async () => {
+    await claim('SOFTWARE', agoOrAhead(-370), 640, { billingCycle: 'Yearly', renewalDate: agoOrAhead(-5) }, { merchant: 'Zoom' });
+    await claim('SOFTWARE', agoOrAhead(-10), 640, {}, { merchant: 'Zoom' });
+    await claim('SOFTWARE', agoOrAhead(-470), 118, { billingCycle: 'Yearly', renewalDate: agoOrAhead(-97) }, { merchant: 'Slack' });
+    await claim('SOFTWARE', agoOrAhead(-100), 118, { billingCycle: 'Yearly' }, { merchant: 'Slack' });
+    expect(await lines()).toEqual([['Slack', null, null, '118', 2], ['Zoom', null, null, '640', 2]]);
+  });
+
+  it('is not changed by other things bought from the same merchant', async () => {
+    await claim('SOFTWARE', agoOrAhead(-40), 1000, { billingCycle: 'Monthly' });
+    await claim('SOFTWARE', agoOrAhead(-5), 300, { billingCycle: 'One-time' });
+    await claim('SOFTWARE', agoOrAhead(-40), 1000, { billingCycle: 'Monthly' }, { merchant: 'Miro' });
+    await claim('SOFTWARE', agoOrAhead(-5), 50_000, {}, { merchant: 'Miro' });
+    expect(await lines()).toEqual([['Figma', null, null, '12000', 1], ['Miro', null, null, '12000', 1]]);
+    expect((await report()).subscriptions.unknown).toBe(1);
+  });
+
+  it('keeps its plan and price when a later claim leaves the plan out', async () => {
+    await claim('SOFTWARE', agoOrAhead(-95), 1000, { billingCycle: 'Monthly', plan: 'Plus' });
+    for (const days of [-65, -35, -5]) await claim('SOFTWARE', agoOrAhead(days), 1000);
+    await claim('SOFTWARE', agoOrAhead(-35), 500, { billingCycle: 'Monthly', plan: 'Pro' }, { merchant: 'Notion' });
+    await claim('SOFTWARE', agoOrAhead(-5), 500, { billingCycle: 'Monthly' }, { merchant: 'Notion' });
+    expect(await lines()).toEqual([['Figma', 'Plus', null, '12000', 4], ['Notion', 'Pro', null, '6000', 2]]);
+    expect((await report()).subscriptions.unknown).toBe(0);
   });
 
   it('leaves out what has stopped, was bought once or is not approved', async () => {
     await claim('SOFTWARE', agoOrAhead(-63), 10, { billingCycle: 'Monthly' }, { merchant: 'Stopped' });
     await claim('SOFTWARE', agoOrAhead(-62), 10, { billingCycle: 'Monthly' }, { merchant: 'Late' });
+    // Not paid for months, whatever the end of its contract.
+    await claim('SOFTWARE', agoOrAhead(-330), 10, { billingCycle: 'Monthly', renewalDate: agoOrAhead(35) }, { merchant: 'Cancelled' });
     await claim('SOFTWARE', agoOrAhead(-1), 10, { billingCycle: 'One-time' }, { merchant: 'Once' });
     await claim('SOFTWARE', agoOrAhead(-500), 10, { billingCycle: 'Yearly', renewalDate: agoOrAhead(-91) }, { merchant: 'Forgotten' });
     await claim('SOFTWARE', agoOrAhead(-1), 10, { billingCycle: 'Monthly' }, { merchant: 'Waiting', status: 'SUBMITTED' });
@@ -112,7 +178,7 @@ describe('IT spend', () => {
     await claim('HARDWARE', '2026-07-01', 50, {}, { merchant: 'Later' });
     const r = await report();
     expect(r.hardware).toEqual({ total: '1000', count: 2, untracked: 1, kinds: [{ name: laptop.name, total: '900', count: 1 }, { name: null, total: '100', count: 1 }] });
-    expect(r.mapped).toEqual({ total: '1000', count: 2, withBoth: '900', without: 1 });
+    expect(r.mapped).toEqual({ total: '1000', count: 2, withBoth: '900', without: 1, gaps: [{ categoryId: category.HARDWARE, category: 'Laptop and hardware purchases', noDepartment: 0, noProject: 1 }] });
 
     const page = async (offset: number) => (await admin.agent.get(`/analytics/it/hardware?${RANGE}&limit=1&offset=${offset}`).expect(200)).body as { items: unknown[] };
     expect((await page(0)).items[0]).toMatchObject({ merchant: 'Shop', assetTag: null, project: null });
@@ -138,6 +204,7 @@ describe('IT spend', () => {
     // Only there to compare April with, so not in the file.
     await claim('CLOUD', '2026-03-03', 70, { provider: 'AWS', billingMonth: '2026-03' });
     await claim('SOFTWARE', agoOrAhead(-1), 10, { plan: 'Pro', billingCycle: 'Monthly', seats: 5, renewalDate: agoOrAhead(9) });
+    const sheetNames = ['Cloud by month', 'Cloud bills', 'Subscriptions', 'Hardware'];
     await claim('HARDWARE', '2026-04-01', 900, { assetTag: 'LT-1', warrantyEnd: '2029-04-01' }, { merchant: 'Dell' });
     const res = await admin.agent.get(`/analytics/it.xlsx?${RANGE}`).buffer(true).parse((r, done) => {
       const parts: Buffer[] = [];
@@ -145,10 +212,13 @@ describe('IT spend', () => {
       r.on('end', () => done(null, Buffer.concat(parts)));
     }).expect(200);
     const file = sheets(res.body as Buffer);
-    expect(Object.keys(file)).toEqual(expect.arrayContaining(['Cloud bills', 'Subscriptions', 'Hardware']));
+    expect(Object.keys(file)).toEqual(expect.arrayContaining(sheetNames));
     expect(file['Cloud bills']).toHaveLength(1);
-    expect(file['Cloud bills'][0]).toMatchObject({ Month: 't:2026-04', Provider: 't:AWS', 'Account or subscription ID': 't:=1+1' });
-    expect(file.Subscriptions[0]).toMatchObject({ Merchant: 't:Figma', Plan: 't:Pro', Seats: 't:5', Billed: 't:Monthly' });
+    expect(file['Cloud bills'][0]).toMatchObject({ Month: 't:2026-04', Provider: 't:AWS', 'Account or subscription ID': 't:=1+1', Claims: expect.stringMatching(/^n\d:1$/), Spend: expect.stringMatching(/:100(\.00)?$/) });
+    expect(file['Cloud by month']).toHaveLength(1);
+    expect(Number(file['Cloud by month'][0]['Against the month before'].slice(3))).toBeCloseTo(3 / 7);
+    expect(JSON.stringify(file)).toContain('With a department and a project');
+    expect(file.Subscriptions[0]).toMatchObject({ Merchant: 't:Figma', Plan: 't:Pro', Seats: expect.stringMatching(/^n\d:5$/), Billed: 't:Monthly' });
     expect(file.Hardware[0]).toMatchObject({ Merchant: 't:Dell', 'Asset tag': 't:LT-1', Employee: 't:Dev' });
   });
 });

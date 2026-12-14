@@ -417,3 +417,24 @@ One round, one fresh reviewer (correctness and security, plus a harm check, beca
 | 15 | should-fix | Cancel lost the keyboard's place | Fixed |
 | 16 | nit | "₹500.00 each. The limit is ₹500.00"; "none" in the audit log; a 500 for the year 9999; an old answer shown for a second; a claim's history not saying why it went to finance; the index also blocks reading | Fixed |
 | 17 | nit | Typing a description also checks the rules again | Recorded: it changes nothing and costs about 10 ms |
+
+# Review record: IT spend report (PR #26)
+
+One round, one fresh reviewer, on commit 0bc3428. No migration, so no harm check. "Fixed" means fixed in the commit "Fix what the review of the IT spend report found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Seats of several people, or several products of one merchant, became one subscription at one price | Fixed: a claim that comes before the next payment is due is a subscription of its own, and each line says how many claims it has, with tests |
+| 2 | must-fix | A subscription renewed a few days early showed as not renewed, and was later dropped | Fixed: a payment up to 45 days before the renewal date is the renewal, with a test |
+| 3 | must-fix | The price came from one claim and the billing cycle from another | Fixed: one-time claims stay apart, and a claim that says nothing about billing only counts as the next payment at a similar price, with tests |
+| 4 | must-fix | Leaving the plan out on later claims split or lost the subscription | Fixed, with a test |
+| 5 | must-fix | A monthly subscription without claims for months stayed on the list until its renewal date | Fixed, with a test; the guide gives the rule as it is |
+| 6 | should-fix | "No new claim" ignored claims that wait for approval | Fixed: it says "no new approved claim" |
+| 7 | should-fix | No limit on cloud bills and subscriptions | Fixed: at most 50,000 of each are read. Above that, cloud asks for a shorter period and subscriptions say that only the latest claims were read |
+| 8 | should-fix | Excel only, no filters, and no way from the figures to the claims | Links added for claims without a project or department. The rest recorded as a decision in the guide |
+| 9 | should-fix | The spreadsheet left out the share with department and project, and the change by month; its test checked no amounts | Fixed |
+| 10 | should-fix | The count of claims that say too little included ones already on the list | Fixed |
+| 11 | should-fix | "From its last approved claim" was not true of every column | Fixed |
+| 12 | should-fix | The test for January compared with nothing | Fixed |
+| 13 | nit | Account IDs in other capitals were two accounts; seats were text in the spreadsheet; the heading did not say that only the default categories count | Fixed |
+| 14 | nit | "Show more" can stay without adding a claim when one leaves the list meanwhile | Recorded: opening the page again puts it right |

@@ -70,7 +70,7 @@ export class UsersService {
         if (dto.managerId) await this.ensureManagerRole(tx, actor.tenantId, dto.managerId);
         return created;
       });
-      await this.sendInvite(actor, user.email, user.name, invite.token);
+      await this.sendInvites(actor, [{ email: user.email, name: user.name, token: invite.token }]);
       return { user, inviteUrl: this.inviteUrl(invite.token) };
     } catch (e) {
       throw this.mapUniqueError(e);
@@ -237,7 +237,7 @@ export class UsersService {
       where: { id },
       data: { inviteTokenHash: invite.hash, inviteExpiresAt: this.inviteExpiry() },
     });
-    await this.sendInvite(actor, user.email, user.name, invite.token);
+    await this.sendInvites(actor, [{ email: user.email, name: user.name, token: invite.token }]);
     return { inviteUrl: this.inviteUrl(invite.token) };
   }
 
@@ -246,7 +246,7 @@ export class UsersService {
   }
 
   /** Read again in the transaction: another admin may have removed them while they waited their turn. */
-  private async assertStillAdmin(tx: Prisma.TransactionClient, actor: AuthUser): Promise<void> {
+  async assertStillAdmin(tx: Prisma.TransactionClient, actor: AuthUser): Promise<void> {
     const admin = await tx.user.count({ where: { id: actor.id, tenantId: actor.tenantId, status: UserStatus.ACTIVE, roles: { has: Role.ADMIN } } });
     if (admin === 0) throw new ForbiddenException('You are no longer an admin here');
   }
@@ -301,19 +301,21 @@ export class UsersService {
     return e;
   }
 
-  private inviteExpiry() {
+  inviteExpiry() {
     return new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60_000);
   }
 
-  /** The admin also gets the link back, to share another way if the email does not arrive. */
-  private async sendInvite(actor: AuthUser, email: string, name: string, token: string) {
+  /** Someone invited alone: the admin also gets the link back, to share another way if the email does not arrive. */
+  async sendInvites(actor: AuthUser, people: { email: string; name: string; token: string }[]): Promise<void> {
     const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { name: true } });
-    const { text, html } = renderEmail({
-      heading: `${actor.name} invited you to ${tenant.name} on IT Expense Tracker`,
-      lines: [`Hi ${name},`, `Set a password to start filing expenses. The link works once and expires in ${INVITE_TTL_DAYS} days.`],
-      action: { label: 'Set your password', url: this.inviteUrl(token) },
-    });
-    await this.mail.send({ to: email, subject: `You're invited to ${tenant.name} on IT Expense Tracker`, text, html });
+    for (const { email, name, token } of people) {
+      const { text, html } = renderEmail({
+        heading: `${actor.name} invited you to ${tenant.name} on IT Expense Tracker`,
+        lines: [`Hi ${name},`, `Set a password to start filing expenses. The link works once and expires in ${INVITE_TTL_DAYS} days.`],
+        action: { label: 'Set your password', url: this.inviteUrl(token) },
+      });
+      await this.mail.send({ to: email, subject: `You're invited to ${tenant.name} on IT Expense Tracker`, text, html });
+    }
   }
 
   private inviteUrl(token: string) {

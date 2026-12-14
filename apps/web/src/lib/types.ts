@@ -416,6 +416,35 @@ export interface Person {
   authenticatorApp: boolean;
 }
 
+/** One row of a file with people, and what adding the file would do with it. HERE: already in the company. */
+export interface ImportRow {
+  row: number;
+  state: 'ADD' | 'HERE' | 'PROBLEM';
+  problems: string[];
+  name: string;
+  email: string;
+  employeeCode: string | null;
+  designation: string | null;
+  grade: string | null;
+  department: Ref | null;
+  manager: { name: string; email: string } | null;
+  roles: Role[];
+}
+
+export interface ImportPlan {
+  rows: ImportRow[];
+  /** Headings of columns that are not used. */
+  ignored: string[];
+  /** Sent back to add exactly what was shown. */
+  checked: string;
+}
+
+export interface ImportResult {
+  added: number;
+  notAdded: { row: number; name: string; email: string }[];
+  withoutManager: { row: number; name: string; email: string }[];
+}
+
 /** A report this person gets by email. */
 export interface EmailReport {
   id: string;

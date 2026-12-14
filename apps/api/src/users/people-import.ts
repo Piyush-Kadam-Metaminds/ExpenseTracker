@@ -1,0 +1,187 @@
+import { Role, UserStatus } from '@prisma/client';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
+import { createHash } from 'node:crypto';
+import { FileRow, UnreadableFile } from './table-file';
+import { CreateUserDto } from './users.dto';
+
+/** People in one file. Each gets an email, and all are saved together. */
+export const MAX_IMPORT = 1000;
+export const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+
+/** The headings each column goes by, in small letters without spaces and signs. The first is ours. */
+const COLUMNS = {
+  name: ['name', 'fullname', 'employeename'],
+  email: ['email', 'workemail', 'emailaddress', 'workemailaddress', 'emailid', 'mail'],
+  employeeCode: ['employeecode', 'employeeid', 'employeeno', 'employeenumber', 'empcode', 'empid', 'staffid'],
+  designation: ['designation', 'jobtitle', 'title', 'position'],
+  grade: ['grade', 'level', 'band'],
+  department: ['department', 'dept', 'departmentcode', 'departmentname'],
+  manager: ['manager', 'reportingmanager', 'manageremail', 'reportingmanageremail', 'managercode', 'reportsto'],
+  roles: ['roles', 'role'],
+} as const;
+type Column = keyof typeof COLUMNS;
+
+export interface KnownPerson {
+  id: string;
+  name: string;
+  email: string;
+  employeeCode: string | null;
+  status: UserStatus;
+}
+export interface KnownDepartment {
+  id: string;
+  name: string;
+  code: string;
+}
+
+export interface ImportRow {
+  row: number;
+  /** HERE: someone with this email is in the company already, and stays as they are. */
+  state: 'ADD' | 'HERE' | 'PROBLEM';
+  problems: string[];
+  name: string;
+  email: string;
+  employeeCode: string | null;
+  designation: string | null;
+  grade: string | null;
+  department: { id: string; name: string } | null;
+  /** id is null for someone who is added by the same file. */
+  manager: { id: string | null; name: string; email: string } | null;
+  roles: Role[];
+}
+
+export interface ImportPlan {
+  rows: ImportRow[];
+  /** Headings that mean nothing to us. */
+  ignored: string[];
+  /** Changes when anything about the people to add does, so nothing is added that was not shown. */
+  checked: string;
+}
+
+/** Works out what a file would do, without doing it. */
+export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[], departments: KnownDepartment[]): ImportPlan {
+  const { columns, ignored } = readHeadings(headings.cells);
+  if (lines.length === 0) throw new UnreadableFile('There is nobody in the file below the headings.');
+  const entries = lines.map(({ row, cells }) => {
+    const text = Object.fromEntries([...columns].map(([column, at]) => [column, cells[at] ?? ''])) as Partial<Record<Column, string>>;
+    return { row, text, email: (text.email ?? '').toLowerCase() };
+  });
+
+  const byEmail = new Map(people.map((p) => [p.email, p]));
+  const byCode = new Map(people.flatMap((p) => (p.employeeCode ? [[p.employeeCode, p] as const] : [])));
+  const newcomers = entries.filter((e) => !byEmail.has(e.email));
+  const inFile = { email: group(newcomers, (e) => e.email), code: group(newcomers, (e) => e.text.employeeCode ?? '') };
+
+  const findManager = (text: string, email: string): { manager: ImportRow['manager']; problem?: string } => {
+    const key = text.includes('@') ? text.toLowerCase() : text;
+    const known = text.includes('@') ? byEmail.get(key) : byCode.get(key);
+    if (known?.status === UserStatus.DEACTIVATED) return { manager: null, problem: `The manager, ${known.name}, is deactivated.` };
+    if (known) return { manager: { id: known.id, name: known.name, email: known.email } };
+    const added = (text.includes('@') ? inFile.email : inFile.code).get(key)?.[0];
+    if (added && added.email === email) return { manager: null, problem: 'A person cannot be their own manager.' };
+    if (added) return { manager: { id: null, name: added.text.name ?? '', email: added.email } };
+    return {
+      manager: null,
+      problem: `Nobody here or in the file has the ${text.includes('@') ? 'email' : 'employee code'} "${text}", given as the manager. Use the manager's email or employee code.`,
+    };
+  };
+
+  const rows = entries.map(({ row, text, email }): ImportRow => {
+    const problems: string[] = [];
+    const here = byEmail.get(email);
+    const department = text.department ? findDepartment(text.department, departments) : null;
+    const { manager, problem: managerProblem } = text.manager ? findManager(text.manager, email) : { manager: null };
+    const roles = readRoles(text.roles ?? '');
+    const person: ImportRow = {
+      row,
+      state: 'HERE',
+      problems,
+      name: text.name ?? '',
+      email,
+      employeeCode: text.employeeCode || null,
+      designation: text.designation || null,
+      grade: text.grade || null,
+      department: typeof department === 'string' ? null : department,
+      manager,
+      roles: roles.known,
+    };
+    if (here) return { ...person, name: here.name };
+
+    problems.push(...checkFields(person));
+    if (typeof department === 'string') problems.push(department);
+    if (managerProblem) problems.push(managerProblem);
+    if (roles.unknown.length > 0) {
+      problems.push(`${roles.unknown.map((r) => `"${r}"`).join(', ')} is not a role. Use Employee, Manager, Finance, Admin or Auditor, with a comma between them.`);
+    }
+    const others = (same: typeof entries | undefined) => (same ?? []).filter((e) => e.row !== row).map((e) => e.row);
+    const sameEmail = email ? others(inFile.email.get(email)) : [];
+    if (sameEmail.length > 0) problems.push(`The same email is on row ${someOf(sameEmail)}.`);
+    if (person.employeeCode) {
+      const owner = byCode.get(person.employeeCode);
+      if (owner) problems.push(`${owner.name} already has the employee code ${person.employeeCode}.`);
+      const sameCode = others(inFile.code.get(person.employeeCode));
+      if (sameCode.length > 0) problems.push(`The same employee code is on row ${someOf(sameCode)}.`);
+    }
+    return { ...person, state: problems.length > 0 ? 'PROBLEM' : 'ADD' };
+  });
+  const toAdd = rows.filter((r) => r.state !== 'HERE').map((r) => ({ ...r, row: 0 }));
+  return { rows, ignored, checked: createHash('sha256').update(JSON.stringify(toAdd)).digest('hex') };
+}
+
+const someOf = (rows: number[]) => rows.slice(0, 3).join(', ') + (rows.length > 3 ? ` and ${rows.length - 3} more` : '');
+
+function readHeadings(cells: string[]): { columns: Map<Column, number>; ignored: string[] } {
+  const columns = new Map<Column, number>();
+  const ignored: string[] = [];
+  cells.forEach((heading, at) => {
+    const plain = heading.toLowerCase().replace(/[^a-z]/g, '');
+    const column = (Object.keys(COLUMNS) as Column[]).find((c) => (COLUMNS[c] as readonly string[]).includes(plain));
+    if (!column) {
+      if (heading) ignored.push(heading);
+      return;
+    }
+    const other = columns.get(column);
+    if (other !== undefined) throw new UnreadableFile(`The columns "${cells[other]}" and "${heading}" mean the same here. Keep one of them.`);
+    columns.set(column, at);
+  });
+  if (!columns.has('name') || !columns.has('email')) {
+    throw new UnreadableFile('The first row must hold the headings, with at least Name and Email. Download the empty list to see all of them.');
+  }
+  return { columns, ignored };
+}
+
+/** The department, or what is wrong with the text. */
+function findDepartment(text: string, departments: KnownDepartment[]): { id: string; name: string } | string {
+  const same = (a: string) => a.trim().toLowerCase() === text.toLowerCase();
+  const byCode = departments.filter((d) => same(d.code));
+  const found = byCode.length > 0 ? byCode : departments.filter((d) => same(d.name));
+  if (found.length === 1) return { id: found[0].id, name: found[0].name };
+  if (found.length > 1) return `More than one department is called "${text}". Use its exact code.`;
+  return `There is no department "${text}". Add it on the Organization page, or correct it in the file.`;
+}
+
+function readRoles(text: string): { known: Role[]; unknown: string[] } {
+  const words = text.split(/[,;/|]/).map((w) => w.trim()).filter(Boolean);
+  const roleOf = (word: string) => Object.values(Role).find((r) => r === word.toUpperCase());
+  const known = [...new Set(words.flatMap((w) => roleOf(w) ?? []))];
+  return { known: words.length > 0 ? known : [Role.EMPLOYEE], unknown: words.filter((w) => !roleOf(w)) };
+}
+
+const LABEL: Partial<Record<string, string>> = { name: 'name', email: 'email', employeeCode: 'employee code', designation: 'designation', grade: 'grade' };
+
+/** The same limits as for inviting one person. */
+function checkFields(row: ImportRow): string[] {
+  const dto = plainToInstance(CreateUserDto, { name: row.name, email: row.email, employeeCode: row.employeeCode, designation: row.designation, grade: row.grade });
+  return validateSync(dto).map(({ property, constraints = {} }) => {
+    const label = LABEL[property] ?? property;
+    if (!dto[property as keyof CreateUserDto]) return `The ${label} is missing.`;
+    return constraints.maxLength ? `The ${label} is too long.` : `"${String(dto[property as keyof CreateUserDto])}" is not a valid ${label}.`;
+  });
+}
+
+function group<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
+  return groups;
+}

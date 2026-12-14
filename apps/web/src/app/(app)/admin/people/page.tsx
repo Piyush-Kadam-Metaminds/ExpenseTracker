@@ -14,7 +14,8 @@ export default function PeoplePage() {
   const [people, setPeople] = useState<Person[] | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [inviteLink, setInviteLink] = useState<InviteLink | null>(null);
+  // One at a time: a new link for someone makes their older one useless.
+  const [inviteLink, setInviteLink] = useState<(InviteLink & { again: boolean }) | null>(null);
   const [editing, setEditing] = useState<Person | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -58,7 +59,7 @@ export default function PeoplePage() {
       <PageHeader title="People" description="Everyone who can sign in, their manager and their roles." />
       <div className="space-y-6">
         <ErrorBanner message={error} />
-        {inviteLink && <InviteLinkNotice link={inviteLink} />}
+        {inviteLink?.again && <InviteLinkNotice link={inviteLink} />}
 
         {isAdmin && editing && (
           <Card className="p-6">
@@ -118,7 +119,7 @@ export default function PeoplePage() {
                             onClick={() =>
                               void run(async () => {
                                 const r = await api<{ inviteUrl: string }>(`/users/${p.id}/reinvite`, { method: 'POST' });
-                                setInviteLink({ name: p.name, url: r.inviteUrl });
+                                setInviteLink({ name: p.name, url: r.inviteUrl, again: true });
                               })
                             }
                           >
@@ -160,7 +161,7 @@ export default function PeoplePage() {
           </div>
         </Card>
 
-        {isAdmin && <InviteCard people={people} departments={departments} onAdded={load} />}
+        {isAdmin && <InviteCard people={people} departments={departments} link={inviteLink?.again ? null : inviteLink} setLink={(l) => setInviteLink(l && { ...l, again: false })} onAdded={load} />}
         {isAdmin && <PeopleImport onAdded={load} />}
       </div>
     </>

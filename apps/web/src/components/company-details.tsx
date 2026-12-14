@@ -18,7 +18,8 @@ export function CompanyDetailsCard({ onSaved }: { onSaved?: () => void }) {
   const indian = me.tenant.baseCurrency === 'INR';
 
   useEffect(() => {
-    setZones(Intl.supportedValuesOf('timeZone'));
+    // Some browsers list India only by its old name.
+    setZones([...new Set([...Intl.supportedValuesOf('timeZone').filter((z) => z !== 'Asia/Calcutta'), 'Asia/Kolkata'])].sort());
     api<Company>('/company')
       .then(setCompany)
       .catch((e: unknown) => setError(errorMessage(e)));
@@ -26,7 +27,7 @@ export function CompanyDetailsCard({ onSaved }: { onSaved?: () => void }) {
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || !company) return;
     const f = new FormData(e.currentTarget);
     const text = (name: string) => String(f.get(name) ?? '').trim();
     setBusy(true);
@@ -41,7 +42,9 @@ export function CompanyDetailsCard({ onSaved }: { onSaved?: () => void }) {
         timezone: text('timezone'),
         ...(indian && { pan: text('pan') || null, gstin: text('gstin') || null }),
       };
-      setCompany(await api<Company>('/company', { method: 'PATCH', body }));
+      // Only what changed here, so that what another admin saved meanwhile stays.
+      const changes = Object.fromEntries(Object.entries(body).filter(([key, value]) => value !== company[key as keyof typeof body]));
+      setCompany(await api<Company>('/company', { method: 'PATCH', body: changes }));
       // The name at the top and the fiscal year in the reports.
       await refresh();
       setDone(true);
@@ -56,11 +59,11 @@ export function CompanyDetailsCard({ onSaved }: { onSaved?: () => void }) {
   const changed = () => setDone(false);
   return (
     <Card className="p-6">
-      <h2 className="text-sm font-semibold text-slate-900">Company details</h2>
+      {!onSaved && <h2 className="mb-4 text-sm font-semibold text-slate-900">Company details</h2>}
       {!company ? (
-        error ? <div className="mt-4"><ErrorBanner message={error} /></div> : <Spinner />
+        error ? <ErrorBanner message={error} /> : <Spinner />
       ) : (
-        <form method="post" onSubmit={(e) => void onSubmit(e)} onChange={changed} className="mt-4 space-y-4">
+        <form method="post" onSubmit={(e) => void onSubmit(e)} onChange={changed} className="space-y-4">
           <ErrorBanner message={error} />
           <div role="status">{done && <Notice>Company details saved.</Notice>}</div>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -80,7 +83,7 @@ export function CompanyDetailsCard({ onSaved }: { onSaved?: () => void }) {
                 </Field>
               </>
             )}
-            <Field label="Address" hint="Everyone in the company can see it, with the numbers above, for bills in the company's name." className="sm:col-span-2">
+            <Field label="Address" hint={`Everyone in the company finds it on their account page${indian ? ', with the numbers above' : ''}, for bills in the company's name.`} className="sm:col-span-2">
               <Textarea name="address" rows={3} maxLength={500} defaultValue={company.address ?? ''} />
             </Field>
             <Field label="Fiscal year starts in" hint="Yearly budgets and limits go by it.">

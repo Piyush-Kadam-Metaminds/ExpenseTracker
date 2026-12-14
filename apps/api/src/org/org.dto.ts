@@ -61,7 +61,7 @@ export class UpdateCompanyDto {
   @Matches(/^[A-Z]{5}\d{4}[A-Z]$/, { message: 'That is not a valid PAN: 5 letters, 4 digits and a letter' })
   pan?: string | null;
 
-  @IsOptional() @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() || null : value))
+  @IsOptional() @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').trim() || null : value))
   @Matches(/^[^\p{Cs}\p{Cc}]*(\n[^\p{Cs}\p{Cc}]*)*$/u, { message: 'The address has characters that cannot be used' }) @MaxLength(500)
   address?: string | null;
 

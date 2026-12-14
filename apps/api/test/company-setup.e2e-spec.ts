@@ -1,6 +1,9 @@
 import { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { AuthUser } from '../src/common/auth-user';
 import { gstinCheck } from '../src/common/gst';
+import { OrgService } from '../src/org/org.service';
+import { asTenant } from '../src/prisma/tenant-context';
 import { createApp, invite, registerCompany, Session } from './helpers';
 
 const gstinFor = (pan: string) => `27${pan}1Z${gstinCheck(`27${pan}1Z`)}`;
@@ -34,6 +37,16 @@ describe('Setting up a company', () => {
     expect((await save({ setupDone: true })).setupDoneAt).toBe(setupDoneAt);
     // Another company has its own.
     expect((await me(await registerCompany(app, 'Other'))).needsSetup).toBe(true);
+  });
+
+  it('looks again whether the admin still is one, as a change can wait its turn', async () => {
+    const { tenantId } = await prisma.user.findUniqueOrThrow({ where: { id: dev.id } });
+    const actor = { id: dev.id, tenantId, roles: ['ADMIN'] } as unknown as AuthUser;
+    await expect(asTenant(tenantId, () => app.get(OrgService).updateCompany(actor, { name: 'Mine' }))).rejects.toThrow('You are no longer an admin here');
+  });
+
+  it('turns tabs in an address into spaces', async () => {
+    expect(await save({ address: '12 MG Road\tPune' })).toMatchObject({ address: '12 MG Road Pune' });
   });
 
   it('keeps the details of the company', async () => {

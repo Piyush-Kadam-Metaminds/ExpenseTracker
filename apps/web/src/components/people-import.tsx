@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import type { ImportPlan, ImportResult, ImportRow } from '@/lib/types';
@@ -150,7 +151,7 @@ export function PeopleImport({ onAdded }: { onAdded: () => Promise<void> }) {
             <h3 ref={outcome} tabIndex={-1} className="font-medium outline-none">
               {result.added === 0 ? 'Nobody was added' : `${people(result.added)} added and invited by email`}
             </h3>
-            {result.added > 0 && <p className="mt-1">The links work for 7 days. If an email does not arrive, use &quot;New invite link&quot; next to the person above.</p>}
+            {result.added > 0 && <p className="mt-1">The links work for 7 days. If an email does not arrive, use &quot;New invite link&quot; next to the person on the <Link href="/admin/people" className="underline">People page</Link>.</p>}
             <Names title="Not added, because the email already has an account in another company:" items={result.notAdded} />
             <Names title="Added without a manager, because their manager was not added. Choose one for them, so that someone approves their claims:" items={result.withoutManager} />
           </Notice>

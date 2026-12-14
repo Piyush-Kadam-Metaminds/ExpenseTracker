@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '@/lib/api';
 import { gradesOf } from '@/lib/people';
 import type { Department, Person, Role } from '@/lib/types';
@@ -11,10 +11,11 @@ export const roleLabel = (r: Role) => r.charAt(0) + r.slice(1).toLowerCase();
 
 /** The inputs for someone's details. Read them with personFrom. */
 export function PersonFields({ person: p, people, departments }: { person?: Person; people: Person[]; departments: Department[] }) {
+  const grades = useId();
   const managers = people.filter((m) => m.status !== 'DEACTIVATED');
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      <datalist id="grades">{gradesOf(people).map((g) => <option key={g} value={g} />)}</datalist>
+      <datalist id={grades}>{gradesOf(people).map((g) => <option key={g} value={g} />)}</datalist>
       <Field label="Name">
         <Input name="name" required maxLength={120} defaultValue={p?.name} />
       </Field>
@@ -30,7 +31,7 @@ export function PersonFields({ person: p, people, departments }: { person?: Pers
         <Input name="employeeCode" maxLength={40} defaultValue={p?.employeeCode ?? ''} />
       </Field>
       <Field label="Grade" hint="Spending and approval rules can be for one grade. Write it the same way for everyone.">
-        <Input name="grade" maxLength={40} list="grades" defaultValue={p?.grade ?? ''} />
+        <Input name="grade" maxLength={40} list={grades} defaultValue={p?.grade ?? ''} />
       </Field>
       <Field label="Department">
         <Select name="departmentId" defaultValue={p?.department?.id ?? ''}>
@@ -104,9 +105,14 @@ export function InviteLinkNotice({ link: inviteLink }: { link: InviteLink }) {
   );
 }
 
-/** Adds one person, who gets an email with a link to choose a password. */
-export function InviteCard({ people, departments, onAdded }: { people: Person[]; departments: Department[]; onAdded: () => Promise<void> }) {
-  const [link, setLink] = useState<InviteLink | null>(null);
+/** Adds one person, who gets an email with a link to choose a password. The page keeps the link, as it may make newer ones. */
+export function InviteCard({ people, departments, link, setLink, onAdded }: {
+  people: Person[];
+  departments: Department[];
+  link: InviteLink | null;
+  setLink: (link: InviteLink | null) => void;
+  onAdded: () => Promise<void>;
+}) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 

@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { BankDetailsCard } from '@/components/bank-details';
+import { CompanyForBillsCard } from '@/components/company-for-bills';
 import { DelegationsCard } from '@/components/delegations';
 import { PushDevicesCard } from '@/components/push-devices';
 import { EmailReportsCard } from '@/components/email-reports';
@@ -50,6 +51,7 @@ export default function AccountPage() {
       <div className="space-y-6">
       {has('EMPLOYEE', 'MANAGER', 'FINANCE', 'ADMIN') && <DelegationsCard />}
       {has('EMPLOYEE', 'MANAGER', 'FINANCE', 'ADMIN') && <BankDetailsCard />}
+      <CompanyForBillsCard />
       <PushDevicesCard key={devicesVersion} />
       <EmailReportsCard />
       <TwoStepCard onDevicesForgotten={() => setDevicesVersion((v) => v + 1)} />

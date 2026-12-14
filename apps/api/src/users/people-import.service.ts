@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { AuthUser } from '../common/auth-user';
 import { newToken } from '../common/security';
 import { serializable } from '../common/serializable';
+import { assertStillAdmin } from '../common/still-admin';
 import { PrismaService } from '../prisma/prisma.service';
 import { ImportPlan, ImportRow, MAX_IMPORT, planImport } from './people-import';
 import { FileRow, readTable, UnreadableFile } from './table-file';
@@ -29,7 +30,7 @@ export class PeopleImportService {
     const result = await serializable(
       this.prisma,
       async (tx) => {
-        await this.users.assertStillAdmin(tx, actor);
+        await assertStillAdmin(tx, actor);
         return this.save(tx, actor, await this.plan(tx, actor, table), checked);
       },
       IMPORT_TIMEOUT_MS,

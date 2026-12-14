@@ -17,6 +17,7 @@ export default function OrganizationPage() {
   const { me, has } = useSession();
   // Auditors can look.
   const canEdit = has('ADMIN');
+  const canSee = has('ADMIN', 'AUDITOR');
   const router = useRouter();
   const [categories, setCategories] = useState<Category[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -28,8 +29,8 @@ export default function OrganizationPage() {
   }, []);
 
   useEffect(() => {
-    load().catch((e: unknown) => setError(errorMessage(e)));
-  }, [load]);
+    if (canSee) load().catch((e: unknown) => setError(errorMessage(e)));
+  }, [canSee, load]);
 
   async function run(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -61,6 +62,8 @@ export default function OrganizationPage() {
   }
 
   if (!categories) return error ? <ErrorBanner message={error} /> : <Spinner />;
+
+  if (!canSee) return <ErrorBanner message="Only admins and auditors can open this page" />;
 
   return (
     <>

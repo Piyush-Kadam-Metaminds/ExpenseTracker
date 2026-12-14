@@ -1,14 +1,16 @@
 import { randomBytes } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { BudgetPeriod, Prisma, UserStatus } from '@prisma/client';
+import { AuthUser } from '../common/auth-user';
 import { serializable } from '../common/serializable';
+import { assertStillAdmin } from '../common/still-admin';
 import { PrismaService } from '../prisma/prisma.service';
 import { CategoryField, fieldsOf } from './category-fields';
 import { CategoryFieldDto, CreateCategoryDto, CreateDepartmentDto, CreateProjectDto, MAX_FIELDS, TOO_MANY_FIELDS, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 
 const COMPANY_SELECT = {
   id: true, name: true, legalName: true, pan: true, address: true, baseCurrency: true, fiscalYearStartMonth: true, timezone: true, setupDoneAt: true,
-   approvalSlaHours: true, emailApprovals: true, gstin: true, receiptDeclarationUpTo: true,
+  approvalSlaHours: true, emailApprovals: true, gstin: true, receiptDeclarationUpTo: true,
 } satisfies Prisma.TenantSelect;
 const CATEGORY_SELECT = {
   id: true,
@@ -32,8 +34,10 @@ export class OrgService {
     return this.prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: COMPANY_SELECT });
   }
 
-  updateCompany(tenantId: string, { setupDone, ...dto }: UpdateCompanyDto) {
+  updateCompany(actor: AuthUser, { setupDone, ...dto }: UpdateCompanyDto) {
+    const { tenantId } = actor;
     return serializable(this.prisma, async (tx) => {
+      await assertStillAdmin(tx, actor);
       const before = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: COMPANY_SELECT });
       const gstin = dto.gstin === undefined ? before.gstin : dto.gstin;
       const pan = dto.pan === undefined ? before.pan : dto.pan;

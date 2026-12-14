@@ -399,3 +399,48 @@ export interface GstReport {
   totals: (GstAmounts & { credit: GstCredit; count: number })[];
   items: (GstAmounts & { id: string; date: string; supplier: string; supplierGstin: string | null; invoiceNumber: string | null; employee: string; category: string; issues: GstIssue[]; credit: GstCredit })[];
 }
+
+interface ItSum { total: string; count: number }
+
+export interface ItSubscription {
+  /** Its last claim. */
+  id: string;
+  merchant: string;
+  plan: string | null;
+  department: string | null;
+  seats: string | null;
+  cycle: string | null;
+  owner: string | null;
+  renewal: string | null;
+  lastDate: string;
+  amount: string;
+  yearly: string | null;
+}
+
+export interface HardwareItem {
+  id: string;
+  date: string;
+  merchant: string;
+  kind: string | null;
+  assetTag: string | null;
+  serialNumber: string | null;
+  assignedTo: string | null;
+  warrantyEnd: string | null;
+  department: string | null;
+  project: string | null;
+  amount: string;
+}
+
+export interface ItReport {
+  currency: string;
+  today: string;
+  mapped: ItSum & { withBoth: string; without: number };
+  cloud: ItSum & {
+    providers: (ItSum & { name: string | null })[];
+    months: (ItSum & { month: string; change: number | null })[];
+    accounts: (ItSum & { provider: string | null; account: string })[];
+    otherAccounts: number;
+  };
+  subscriptions: { items: ItSubscription[]; total: number; yearly: string; withoutYearly: number; unknown: number };
+  hardware: ItSum & { untracked: number; kinds: (ItSum & { name: string | null })[] };
+}

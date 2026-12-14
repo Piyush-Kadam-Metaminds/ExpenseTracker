@@ -1,10 +1,11 @@
 import { Controller, Get, Header, Query, StreamableFile, UseInterceptors } from '@nestjs/common';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators';
-import { ClaimsQuery, GstFileQuery, GstQuery, RegisterQuery, SliceQuery } from './analytics.dto';
+import { ClaimsQuery, GstFileQuery, GstQuery, PagedRange, RangeQuery, RegisterQuery, SliceQuery } from './analytics.dto';
 import { AnalyticsService } from './analytics.service';
 import { PDF, XLSX } from './file-types';
 import { GstService } from './gst.service';
+import { ItService } from './it.service';
 import { ReportsService } from './reports.service';
 import { TurnsInterceptor } from './turns';
 
@@ -16,6 +17,7 @@ export class AnalyticsController {
     private readonly analytics: AnalyticsService,
     private readonly reports: ReportsService,
     private readonly tax: GstService,
+    private readonly it: ItService,
   ) {}
 
   @Get('spend')
@@ -63,6 +65,22 @@ export class AnalyticsController {
   @Header('Cache-Control', 'no-store')
   async summaryPdf(@CurrentUser() u: AuthUser, @Query() q: SliceQuery) {
     return file(await this.reports.summaryPdf(u, q), PDF);
+  }
+
+  @Get('it')
+  itSpend(@CurrentUser() u: AuthUser, @Query() q: RangeQuery) {
+    return this.it.report(u, q);
+  }
+
+  @Get('it/hardware')
+  hardware(@CurrentUser() u: AuthUser, @Query() q: PagedRange) {
+    return this.it.hardware(u, q);
+  }
+
+  @Get('it.xlsx')
+  @Header('Cache-Control', 'no-store')
+  async itXlsx(@CurrentUser() u: AuthUser, @Query() q: RangeQuery) {
+    return file(await this.it.xlsx(u, q), XLSX);
   }
 
   @Get('gst')

@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpExcepti
 import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, PolicyEffect, Prisma, Role, UserStatus } from '@prisma/client';
 import { buildChain } from '../approvals/approval-routing';
 import { activeFinanceIds, chainCanFinish, CoverageStep } from '../approvals/finance-coverage';
-import { addFinanceReview, assertNotBlocked, financeStep, needsFinance, nobodyInFinance, Reasons } from '../budgets/budget-control';
+import { addFinanceReview, assertNotBlocked, financeStep, needsFinance, nobodyInFinanceNow, Reasons } from '../budgets/budget-control';
 import { budgetNames, budgetsOver } from '../budgets/budget-usage';
 import { BudgetsService } from '../budgets/budgets.service';
 import { AuthUser } from '../common/auth-user';
@@ -612,6 +612,7 @@ export class ExpensesService {
       // Finance approving a claim that is over budget is the extra approval such a budget asks for.
       const signedOff = inFinance ? extra.map((b) => b.id) : [];
       let sentToFinance = false;
+      let forRule = false;
       const toSignOff = to === ExpenseStatus.APPROVED ? needsSignOff(breachesOf(expense)) : [];
       if (toSignOff.length > 0 && inFinance && seen) {
         throw new ConflictException('This claim breaks a spending rule that finance signs off. Open it to approve it.');
@@ -631,6 +632,7 @@ export class ExpensesService {
         if (reasons.over.length + reasons.breaches.length > 0) {
           next = await this.addFinanceStep(tx, actor, expense, steps, current.id, reasons);
           sentToFinance = true;
+          forRule = reasons.breaches.length > 0;
         }
       }
       const finalStatus = next ? ExpenseStatus.SUBMITTED : to;
@@ -673,7 +675,7 @@ export class ExpensesService {
         .filter(Boolean)
         .join(', ');
       const budgetNote = over.length > 0 && `Over the ${budgetNames(over)} budget${sentToFinance && needsFinance(over).length > 0 ? ', so finance must approve it too' : ''}`;
-      const text = [[where, comment].filter(Boolean).join(': '), seen?.via && `Approved from ${seen.via}`, budgetNote].filter(Boolean).join('\n') || undefined;
+      const text = [[where, comment].filter(Boolean).join(': '), seen?.via && `Approved from ${seen.via}`, budgetNote, forRule && 'Breaks a spending rule, so finance must approve it too'].filter(Boolean).join('\n') || undefined;
       await this.log(tx, actor, id, action, ExpenseStatus.SUBMITTED, finalStatus, text);
       finished = finalStatus === ExpenseStatus.APPROVED;
     });
@@ -696,7 +698,7 @@ export class ExpensesService {
     const step = { ...financeStep(steps, reasons), status: ApprovalStepStatus.WAITING };
     const after = steps.map((s) => (s.id === currentId ? { ...s, status: ApprovalStepStatus.APPROVED, decidedById: actor.id } : s));
     const claim = { userId: expense.userId, steps: [...after, { ...step, decidedById: null }] };
-    if (!chainCanFinish(claim, await activeFinanceIds(tx, actor.tenantId))) throw nobodyInFinance(reasons);
+    if (!chainCanFinish(claim, await activeFinanceIds(tx, actor.tenantId))) throw nobodyInFinanceNow(reasons);
     return tx.expenseApproval.create({ data: { ...step, tenantId: actor.tenantId, expenseId: expense.id } });
   }
 

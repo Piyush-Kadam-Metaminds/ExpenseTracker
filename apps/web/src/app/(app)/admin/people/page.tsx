@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, PageHeader, Select, Spinner } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
+import { gradesOf } from '@/lib/people';
 import type { Department, Person, Role } from '@/lib/types';
 
 const ROLES: Role[] = ['EMPLOYEE', 'MANAGER', 'FINANCE', 'ADMIN', 'AUDITOR'];
@@ -47,6 +48,7 @@ export default function PeoplePage() {
       name: String(f.get('name')),
       designation: String(f.get('designation') ?? '') || undefined,
       employeeCode: String(f.get('employeeCode') ?? ''),
+      grade: String(f.get('grade') ?? ''),
       departmentId: (f.get('departmentId') as string) || null,
       managerId: (f.get('managerId') as string) || null,
       roles: ROLES.filter((r) => f.get(`role-${r}`) === 'on'),
@@ -102,6 +104,9 @@ export default function PeoplePage() {
       <Field label="Employee code">
         <Input name="employeeCode" maxLength={40} defaultValue={p?.employeeCode ?? ''} />
       </Field>
+      <Field label="Grade" hint="Spending and approval rules can be for one grade. Write it the same way for everyone.">
+        <Input name="grade" maxLength={40} list="grades" defaultValue={p?.grade ?? ''} />
+      </Field>
       <Field label="Department">
         <Select name="departmentId" defaultValue={p?.department?.id ?? ''}>
           <option value="">None</option>
@@ -146,6 +151,7 @@ export default function PeoplePage() {
   return (
     <>
       <PageHeader title="People" description="Everyone who can sign in, their manager and their roles." />
+      <datalist id="grades">{gradesOf(people).map((g) => <option key={g} value={g} />)}</datalist>
       <div className="space-y-6">
         <ErrorBanner message={error} />
         {inviteLink && (
@@ -196,7 +202,7 @@ export default function PeoplePage() {
                   <tr key={p.id} className={p.status === 'DEACTIVATED' ? 'text-slate-400' : ''}>
                     <td className="px-4 py-3">
                       <p className="font-medium text-slate-900">{p.name}</p>
-                      <p className="text-xs text-slate-500">{p.email}</p>
+                      <p className="text-xs text-slate-500">{p.email}{p.grade && ` · Grade ${p.grade}`}</p>
                     </td>
                     <td className="px-4 py-3">{p.department?.name ?? '—'}</td>
                     <td className="px-4 py-3">{p.manager?.name ?? '—'}</td>

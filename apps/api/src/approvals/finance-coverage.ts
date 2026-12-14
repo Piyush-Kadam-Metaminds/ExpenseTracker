@@ -1,5 +1,5 @@
 import { ConflictException } from '@nestjs/common';
-import { ApprovalStepStatus, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
+import { ApprovalStepStatus, ExpenseStatus, PolicyEffect, Prisma, Role, UserStatus } from '@prisma/client';
 
 export interface CoverageStep {
   status: ApprovalStepStatus;
@@ -8,6 +8,8 @@ export interface CoverageStep {
   decidedById: string | null;
 }
 
+/** What the stored findings of a claim contain when finance has to sign one off. */
+const FOR_FINANCE = [{ effect: PolicyEffect.EXTRA_APPROVAL }];
 const OPEN: ApprovalStepStatus[] = [ApprovalStepStatus.PENDING, ApprovalStepStatus.WAITING];
 
 /**
@@ -38,8 +40,20 @@ export async function activeFinanceIds(tx: Prisma.TransactionClient, tenantId: s
 }
 
 /**
+ * The steps of a claim that breaks a spending rule finance signs off, with the finance step it
+ * would still get at the end if nobody who decided or will decide one is in finance.
+ */
+function withSignOff(steps: CoverageStep[], financeIds: string[]): CoverageStep[] {
+  const byFinance = (s: CoverageStep) => {
+    const person = s.status === ApprovalStepStatus.APPROVED ? s.decidedById : OPEN.includes(s.status) ? s.approverId : null;
+    return (person !== null && financeIds.includes(person)) || (s.awaitingRole === Role.FINANCE && (s.status === ApprovalStepStatus.APPROVED || OPEN.includes(s.status)));
+  };
+  return steps.some(byFinance) ? steps : [...steps, { status: ApprovalStepStatus.WAITING, approverId: null, awaitingRole: Role.FINANCE, decidedById: null }];
+}
+
+/**
  * Refuses a change that would leave a waiting claim with a finance step, current or still to
- * come, that nobody could decide. Call inside the transaction, after any steps have moved, with
+ * come, that nobody could decide. That includes the one a broken spending rule still asks for. Call inside the transaction, after any steps have moved, with
  * the person who is leaving finance or the company. Pass expenseIds to check only those claims.
  */
 export async function assertFinanceCoverage(
@@ -53,13 +67,16 @@ export async function assertFinanceCoverage(
       tenantId,
       id: expenseIds ? { in: expenseIds } : undefined,
       status: ExpenseStatus.SUBMITTED,
-      approvalSteps: { some: { awaitingRole: Role.FINANCE, status: { in: OPEN } } },
+      OR: [{ approvalSteps: { some: { awaitingRole: Role.FINANCE, status: { in: OPEN } } } }, { policyFlags: { array_contains: FOR_FINANCE } }],
     },
-    select: { userId: true, approvalSteps: { select: { status: true, approverId: true, awaitingRole: true, decidedById: true } } },
+    select: { userId: true, policyFlags: true, approvalSteps: { select: { status: true, approverId: true, awaitingRole: true, decidedById: true } } },
   });
   if (waiting.length === 0) return;
   const remaining = await activeFinanceIds(tx, tenantId, leavingUserId);
-  const stuck = waiting.filter((claim) => !chainCanFinish({ userId: claim.userId, steps: claim.approvalSteps }, remaining));
+  const stuck = waiting.filter(({ userId, policyFlags, approvalSteps }) => {
+    const signOff = (policyFlags as { effect: PolicyEffect }[]).some((b) => b.effect === PolicyEffect.EXTRA_APPROVAL);
+    return !chainCanFinish({ userId, steps: signOff ? withSignOff(approvalSteps, remaining) : approvalSteps }, remaining);
+  });
   if (stuck.length > 0) {
     throw new ConflictException(
       `${stuck.length} claim(s) need finance approval and nobody else in finance could approve them. Give someone else the Finance role first.`,

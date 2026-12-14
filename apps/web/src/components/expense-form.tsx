@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, errorMessage } from '@/lib/api';
+import { api, ApiError, errorMessage } from '@/lib/api';
 import { PAYMENT_MODE_LABEL, todayIn } from '@/lib/format';
 import type { Breach, Category, Department, Details, Expense, PaymentMode, Project } from '@/lib/types';
 import { Breaches } from './breaches';
@@ -63,16 +63,21 @@ export function ExpenseForm({
 
   const form = useRef<HTMLFormElement>(null);
   const [breaches, setBreaches] = useState<Breach[]>([]);
+  const [unchecked, setUnchecked] = useState(false);
   const checks = useRef<{ timer?: ReturnType<typeof setTimeout>; last: number }>({ last: 0 });
   const claimId = initial?.id;
   /** Asks which spending rules the claim breaks so far, shortly after the last change. */
   const recheck = useCallback(() => {
     const own = checks.current;
     clearTimeout(own.timer);
+    // An answer to an earlier question is of no use any more.
+    const asked = ++own.last;
     own.timer = setTimeout(() => {
-      // An answer to an earlier question is of no use any more.
-      const asked = ++own.last;
-      const show = (found: Breach[]) => asked === own.last && setBreaches(found);
+      const show = (found: Breach[]) => {
+        if (asked !== own.last) return;
+        setBreaches(found);
+        setUnchecked(false);
+      };
       if (!form.current) return;
       const f = new FormData(form.current);
       const text = (name: string) => ((f.get(name) as string | null) ?? '').trim();
@@ -91,8 +96,11 @@ export function ExpenseForm({
         },
       })
         .then((r) => show(r.breaches))
-        // Only a help: submitting checks again, and what is wrong with a value is said on saving.
-        .catch(() => show([]));
+        .catch((e: unknown) => {
+          // What is wrong with a half-typed value is said on saving.
+          if (e instanceof ApiError && e.status === 400) return show([]);
+          if (asked === own.last) setUnchecked(true);
+        });
     }, 500);
   }, [claimId, category]);
   // When the form opens and when the category brings other fields.
@@ -215,7 +223,10 @@ export function ExpenseForm({
           <Input name="receipt" type="file" accept="image/jpeg,image/png,image/heic,application/pdf,.heic" />
         </Field>
       )}
-      <div aria-live="polite"><Breaches items={breaches} draft /></div>
+      <div aria-live="polite">
+        <Breaches items={breaches} draft />
+        {unchecked && <p className="mt-2 text-sm text-slate-600">The spending rules could not be checked just now. They are checked again when you submit.</p>}
+      </div>
       <div className="flex gap-3">
         <Button type="submit" disabled={busy}>
           {busy ? 'Saving…' : submitLabel}

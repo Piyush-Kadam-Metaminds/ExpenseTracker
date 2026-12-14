@@ -75,6 +75,13 @@ export function financeStep(steps: { position: number }[], { over, breaches }: R
   };
 }
 
+/** While a claim is being approved. Changing the rule would not help: the claim keeps what was found when it was submitted. */
+export const nobodyInFinanceNow = (reasons: Reasons) =>
+  reasons.over.length > 0
+    ? nobodyInFinance(reasons)
+    : new ConflictException('This claim breaks a spending rule, so someone in finance must approve it too, and nobody there is free to. Ask an admin to give someone else the Finance role, or send the claim back.');
+
+/** On submitting. */
 export const nobodyInFinance = ({ over, breaches }: Reasons) =>
   new ConflictException(
     over.length > 0

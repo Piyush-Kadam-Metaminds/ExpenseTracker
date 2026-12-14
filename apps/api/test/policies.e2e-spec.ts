@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { PrismaClient, Role } from '@prisma/client';
-import { createApp, invite, registerCompany, Session, today } from './helpers';
+import request from 'supertest';
+import { createApp, finishSignIn, invite, PASSWORD, registerCompany, Session, today, uniqueEmail } from './helpers';
 
 interface Rule { id: string; kind: string; effect: string; active: boolean; limit: string | null; fieldKey: string | null; merchants: string[]; updatedAt: string; category: { name: string } | null }
 interface Category { id: string; code: string; name: string; fields: { key: string; label: string }[]; subcategories: { id: string; name: string }[] }
@@ -59,6 +60,36 @@ describe('Spending rules', () => {
       'Laptop and hardware purchases: CLAIM_LIMIT WARN 25000',
       'Project-related expenses: PROJECT_REQUIRED WARN',
     ]);
+    const agent = request.agent(app.getHttpServer());
+    const email = uniqueEmail('dollars');
+    const res = await agent.post('/auth/register-company').send({ companyName: 'Dollars', adminName: 'Ann', email, password: PASSWORD, baseCurrency: 'USD' }).expect(201);
+    await finishSignIn(app, agent, email, res.body as { step?: string }, ['ADMIN']);
+    expect(await rules({ agent, id: '' })).toEqual([
+      'Cloud services (AWS, Azure, GCP): PROJECT_REQUIRED WARN',
+      'Internet and mobile bills: ONCE_A_MONTH WARN',
+      'Project-related expenses: PROJECT_REQUIRED WARN',
+    ]);
+  });
+
+  it('cannot be avoided by leaving the sub-category out', async () => {
+    const travel = cat('TRAVEL');
+    const [hotel, trains] = ['Hotel', 'Trains'].map((name) => travel.subcategories.find((s) => s.name === name)!.id);
+    await add({ kind: 'CLAIM_LIMIT', limit: 50, effect: 'BLOCK', categoryId: travel.id, subcategoryId: hotel });
+    await add({ kind: 'WEEKEND', categoryId: travel.id, subcategoryId: trains });
+    const says = 'Choose a sub-category, because some have their own rules (Business travel).';
+    expect(await check('TRAVEL')).toEqual([says]);
+    const { id } = await file('TRAVEL');
+    expect(message({ body: await submit(id, 400) })).toContain(says);
+    expect(await check('TRAVEL', { subcategoryId: trains })).toEqual([]);
+    expect(await check('TRAVEL', { subcategoryId: hotel })).toHaveLength(1);
+    expect(await check('FOOD_TRANSPORT')).toEqual([]);
+    // Nobody can choose one that is out of use, and a rule for another grade is not about this person.
+    await prisma.policyRule.updateMany({ data: { grade: 'L9' } });
+    expect(await check('TRAVEL')).toEqual([]);
+    await prisma.policyRule.updateMany({ data: { grade: null } });
+    await prisma.expenseSubcategory.updateMany({ where: { id: { in: [hotel, trains] } }, data: { active: false } });
+    expect(await check('TRAVEL')).toEqual([]);
+    await prisma.expenseSubcategory.updateMany({ where: { id: { in: [hotel, trains] } }, data: { active: true } });
   });
 
   it('are set by admins, read by auditors, and stay within the company', async () => {
@@ -114,17 +145,19 @@ describe('Spending rules', () => {
     expect(await check('TRAVEL', { amount: 1000 })).toEqual([]);
     expect(await check('TRAVEL', { amount: 1000.01 })).toEqual(['₹1,000.01 is over the limit of ₹1,000.00 for one claim.']);
     // Only for the sub-category it is about.
-    expect(await check('FOOD_TRANSPORT', { amount: 900 })).toEqual([]);
+    expect(await check('FOOD_TRANSPORT', { amount: 900, subcategoryId: food.subcategories.find((s) => s.name === 'Cab')!.id })).toEqual([]);
     const meal = (people?: unknown) => check('FOOD_TRANSPORT', { amount: 900, subcategoryId: meals.id, details: { people } });
     expect(await meal()).toEqual(['"Number of people" is empty. The limit is ₹300.00 for each (Team meals).']);
     expect(await meal('many')).toHaveLength(1);
     expect(await meal(2)).toEqual(['Number of people: 2, so ₹450.00 each. The limit is ₹300.00 (Team meals).']);
     expect(await meal(3)).toEqual([]);
-    expect(await check('FOOD_TRANSPORT', { expenseDate: '2026-11-14' })).toEqual(['The expense is dated on a Saturday (Office food and transportation). Say why in the description.']);
+    expect(await check('FOOD_TRANSPORT', { amount: 900.01, subcategoryId: meals.id, details: { people: 3 } })).toEqual(['Number of people: 3, so ₹300.01 each. The limit is ₹300.00 (Team meals).']);
+    expect(await check('FOOD_TRANSPORT', { expenseDate: '2026-11-14', subcategoryId: food.subcategories.find((s) => s.name === 'Cab')!.id })).toEqual(['The expense is dated on a Saturday (Office food and transportation). Say why in the description.']);
     expect(await check('SOFTWARE', { merchant: 'SLACK Technologies, Inc.' })).toEqual([]);
     expect(await check('SOFTWARE', { merchant: 'JetBrains, s r o' })).toEqual([]);
     expect(await check('SOFTWARE', { merchant: 'Slackware' })).toEqual(['Slackware is not on the approved list (Software subscriptions).']);
     expect(await check('SOFTWARE', { merchant: '' })).toEqual([]);
+    expect(await check('SOFTWARE', { merchant: '--' })).toEqual(['-- is not on the approved list (Software subscriptions).']);
     expect(await check('CLOUD')).toEqual(['A project is needed (Cloud services (AWS, Azure, GCP)).']);
     expect(await check('CLOUD', { projectId: project })).toEqual([]);
     // Half-typed answers are ignored, not refused.
@@ -141,9 +174,10 @@ describe('Spending rules', () => {
     await prisma.policyRule.deleteMany({});
     await add({ kind: 'CLAIM_LIMIT', limit: 10, grade: 'L1' });
     expect(await check('TRAVEL')).toEqual([]);
-    await prisma.user.update({ where: { id: dev.id }, data: { grade: 'L1' } });
+    const grade = async (value: string) => ((await admin.agent.patch(`/users/${dev.id}`).send({ grade: value }).expect(200)).body as { grade: string | null }).grade;
+    expect(await grade('L1')).toBe('L1');
     expect(await check('TRAVEL')).toHaveLength(1);
-    await prisma.user.update({ where: { id: dev.id }, data: { grade: null } });
+    expect(await grade('')).toBeNull();
   });
 
   it('add up a month of filed claims, and find the same connection claimed twice', async () => {
@@ -157,13 +191,16 @@ describe('Spending rules', () => {
     // A draft does not count.
     expect(await check('INTERNET_MOBILE', bill('98765 43210'))).toEqual([]);
     await submit(first.id);
-    const both = ['With this claim, November 2026 comes to ₹1,600.00. The limit is ₹1,500.00 a month (Internet and mobile bills).', 'Connection or phone number 98765 43210 already has a claim for October 2026. The limit is one a month (Internet and mobile bills).'];
+    const both = ['With this claim, November 2026 comes to ₹1,600.00. The limit is ₹1,500.00 a month (Internet and mobile bills).', 'There is already a claim for October 2026 with the same “Connection or phone number”. The limit is one a month (Internet and mobile bills).'];
     expect(await check('INTERNET_MOBILE', bill('98765 43210'))).toEqual(both);
     expect(await check('INTERNET_MOBILE', { ...bill('98765 43210'), id: first.id })).toEqual([]);
     expect(await check('INTERNET_MOBILE', bill('98765 43210', '2026-09', 700))).toEqual([]);
     expect(await check('INTERNET_MOBILE', bill('11111', '2026-10', 700))).toEqual([]);
     // Found for a colleague too, without saying whose it is.
-    expect(await check('INTERNET_MOBILE', bill('9876543210'), lead)).toEqual([both[1].replace('98765 43210', '9876543210')]);
+    expect(await check('INTERNET_MOBILE', bill('9876543210'), lead)).toEqual([both[1]]);
+    // However late it is claimed.
+    expect(await check('INTERNET_MOBILE', { ...bill('9876543210'), expenseDate: '2027-10-01' }, lead)).toEqual([both[1]]);
+    expect(await check('INTERNET_MOBILE', { amount: 1, expenseDate: '9999-12-31', details: { connection: '2' } })).toEqual([]);
     expect(await check('INTERNET_MOBILE', { amount: 5 })).toEqual(['"Connection or phone number" is empty. Each can be claimed once a month (Internet and mobile bills).']);
     // One that was sent back no longer counts.
     await lead.agent.post(`/expenses/${first.id}/send-back`).send({ comment: 'Wrong bill' }).expect(200);
@@ -257,6 +294,7 @@ describe('Spending rules', () => {
       await approve(id, lead);
       const after = await get(id);
       expect([after.status, after.awaitingRole]).toEqual(['SUBMITTED', 'FINANCE']);
+      expect(after.events.at(-1)!.comment).toMatch(/so finance must approve it too/);
       await approve(id, fin);
       expect((await get(id)).status).toBe('APPROVED');
     });
@@ -269,6 +307,32 @@ describe('Spending rules', () => {
       expect(message({ body: await submit(alone.id, 409, fin) })).toMatch(/nobody there is free to.*₹100\.00 is over/);
       await role(roles);
     });
+  });
+
+  it('keep someone in finance for a claim that still needs their approval', async () => {
+    await add({ kind: 'CLAIM_LIMIT', limit: 50, effect: 'EXTRA_APPROVAL' });
+    const other = await invite(app, admin, { name: 'Named', roles: ['FINANCE'], managerId: lead.id });
+    await admin.agent.post('/approval-rules').send({ name: 'Named', priority: 1, steps: [{ kind: 'SPECIFIC_USER', userId: other.id }] }).expect(201);
+    const { id } = await file('FOOD_TRANSPORT');
+    await submit(id);
+    const setRoles = (who: Session, roles: Role[]) => prisma.user.update({ where: { id: who.id }, data: { roles } });
+    const { roles } = await prisma.user.findUniqueOrThrow({ where: { id: admin.id } });
+    await setRoles(admin, ['ADMIN']);
+    await setRoles(fin, ['EMPLOYEE']);
+    // Their step would go to their manager, who is not in finance, and then nobody could sign the rule off.
+    const drop = async (status: number) => message(await admin.agent.post(`/users/${other.id}/deactivate`).expect(status));
+    expect(await drop(409)).toMatch(/nobody else in finance could approve/);
+    expect(message(await admin.agent.patch(`/users/${other.id}`).send({ roles: ['EMPLOYEE'] }).expect(409))).toMatch(/nobody else in finance/);
+    await setRoles(fin, ['FINANCE']);
+    await admin.agent.post(`/users/${other.id}/deactivate`).expect(200);
+    // Should it happen all the same, the advice is one that helps.
+    await setRoles(fin, ['EMPLOYEE']);
+    expect(message(await approve(id, lead, 409))).toMatch(/give someone else the Finance role, or send the claim back/);
+    await setRoles(fin, ['FINANCE']);
+    await setRoles(admin, roles);
+    await approve(id, lead);
+    await approve(id, fin);
+    expect((await get(id)).status).toBe('APPROVED');
   });
 
   it('show in the audit log, by name', async () => {

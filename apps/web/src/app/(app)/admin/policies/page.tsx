@@ -5,7 +5,8 @@ import { useSession } from '@/components/session';
 import { Button, Card, EmptyState, ErrorBanner, Field, Input, PageHeader, Select, Spinner, Textarea } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { money, POLICY_EFFECT_LABEL, POLICY_KIND_LABEL } from '@/lib/format';
-import type { Category, PolicyEffect, PolicyKind, PolicyRule } from '@/lib/types';
+import { gradesOf } from '@/lib/people';
+import type { Category, Person, PolicyEffect, PolicyKind, PolicyRule } from '@/lib/types';
 
 const LIMITS: PolicyKind[] = ['CLAIM_LIMIT', 'MONTH_LIMIT', 'UNIT_LIMIT'];
 /** These ask about one of the category's own fields, or compare claims within it. */
@@ -52,15 +53,17 @@ export default function SpendingRulesPage() {
   const canEdit = has('ADMIN');
   const [rules, setRules] = useState<PolicyRule[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [grades, setGrades] = useState<string[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
 
   const load = useCallback(async () => {
-    const [r, c] = await Promise.all([api<PolicyRule[]>('/policy-rules'), api<Category[]>('/categories?includeInactive=true')]);
+    const [r, c, p] = await Promise.all([api<PolicyRule[]>('/policy-rules'), api<Category[]>('/categories?includeInactive=true'), api<Person[]>('/users')]);
     setRules(r);
     setCategories(c);
+    setGrades(gradesOf(p));
   }, []);
 
   useEffect(() => {
@@ -118,7 +121,7 @@ export default function SpendingRulesPage() {
       />
       <div className="space-y-6">
         <ErrorBanner message={error} />
-        {draft && <RuleEditor key={draft.id ?? 'new'} draft={draft} setDraft={setDraft} categories={categories} busy={busy} onSave={save} currency={me.tenant.baseCurrency} />}
+        {draft && <RuleEditor key={draft.id ?? 'new'} draft={draft} setDraft={setDraft} categories={categories} busy={busy} onSave={save} onCancel={() => { setDraft(null); heading.current?.focus(); }} currency={me.tenant.baseCurrency} grades={grades} />}
         <h2 ref={heading} tabIndex={-1} className="sr-only">All rules</h2>
         {rules.length === 0 && <Card><EmptyState title="No rules yet">Only the receipt limit and the required fields of each category are checked.</EmptyState></Card>}
         {groups.map((g) => (
@@ -133,14 +136,14 @@ export default function SpendingRulesPage() {
                       {!r.active && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">off</span>}
                     </p>
                     <p className="mt-1 text-sm text-slate-600">
-                      {[r.subcategory && `Only ${r.subcategory.name}`, r.grade && `Only grade ${r.grade}`, POLICY_EFFECT_LABEL[r.effect]].filter(Boolean).join(' · ')}
+                      {[r.subcategory && `Only ${r.subcategory.name}`, r.grade && `Only grade ${r.grade}${grades.includes(r.grade) ? '' : ', which nobody has'}`, POLICY_EFFECT_LABEL[r.effect]].filter(Boolean).join(' · ')}
                     </p>
                     {r.advice && <p className="mt-1 break-words text-sm text-slate-500">“{r.advice}”</p>}
                   </div>
                   {canEdit && (
                     <div className="flex gap-3 text-sm">
-                      <button type="button" className="text-brand-700 hover:underline" disabled={busy} aria-label={`Edit: ${sentence(r, categories, me.tenant.baseCurrency)}`} onClick={() => { setError(null); setDraft(toDraft(r)); }}>Edit</button>
-                      <button type="button" className="text-red-600 hover:underline" disabled={busy} aria-label={`Delete: ${sentence(r, categories, me.tenant.baseCurrency)}`} onClick={() => remove(r)}>Delete</button>
+                      <button type="button" className="text-brand-700 hover:underline disabled:text-slate-400 disabled:no-underline" disabled={busy || !!draft} aria-label={`Edit: ${sentence(r, categories, me.tenant.baseCurrency)}`} onClick={() => { setError(null); setDraft(toDraft(r)); }}>Edit</button>
+                      <button type="button" className="text-red-600 hover:underline disabled:text-slate-400 disabled:no-underline" disabled={busy || !!draft} aria-label={`Delete: ${sentence(r, categories, me.tenant.baseCurrency)}`} onClick={() => remove(r)}>Delete</button>
                     </div>
                   )}
                 </li>
@@ -171,13 +174,14 @@ function sentence(r: PolicyRule, categories: Category[], currency: string): stri
   }
 }
 
-function RuleEditor({ draft, setDraft, categories, busy, onSave, currency }: { draft: Draft; setDraft: (d: Draft | null) => void; categories: Category[]; busy: boolean; onSave: (e: FormEvent) => void; currency: string }) {
+function RuleEditor({ draft, setDraft, categories, busy, onSave, onCancel, currency, grades }: { draft: Draft; setDraft: (d: Draft) => void; categories: Category[]; busy: boolean; onSave: (e: FormEvent) => void; onCancel: () => void; currency: string; grades: string[] }) {
   const set = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
   const title = useRef<HTMLHeadingElement>(null);
   // The editor opens above the list, out of sight of a button further down.
   useEffect(() => title.current?.focus(), []);
   const category = categories.find((c) => c.id === draft.categoryId);
   const { kind } = draft;
+  const grade = draft.grade.trim();
   const fields = category?.fields.filter((f) => f.type === (kind === 'UNIT_LIMIT' ? 'NUMBER' : 'TEXT') && (f.active || f.key === draft.fieldKey)) ?? [];
   return (
     <Card className="p-6">
@@ -219,7 +223,10 @@ function RuleEditor({ draft, setDraft, categories, busy, onSave, currency }: { d
               </Select>
             </Field>
           )}
-          <Field label="Only for grade" hint="Leave empty for everyone."><Input maxLength={50} value={draft.grade} onChange={(e) => set({ grade: e.target.value })} /></Field>
+          <Field label="Only for grade" hint={grade && !grades.includes(grade) ? 'Nobody has this grade, written like this. Set grades on the People page.' : 'Empty means everyone. Rules for everyone still apply to this grade, so a higher limit for it needs the general one to go.'}>
+            <Input maxLength={40} list="grades" value={draft.grade} onChange={(e) => set({ grade: e.target.value })} />
+          </Field>
+          <datalist id="grades">{grades.map((g) => <option key={g} value={g} />)}</datalist>
           <Field label="When a claim breaks it">
             <Select value={draft.effect} onChange={(e) => set({ effect: e.target.value as PolicyEffect })}>
               {Object.entries(POLICY_EFFECT_LABEL).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
@@ -238,7 +245,7 @@ function RuleEditor({ draft, setDraft, categories, busy, onSave, currency }: { d
         </label>
         <div className="flex gap-3">
           <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save rule'}</Button>
-          <Button type="button" variant="secondary" disabled={busy} onClick={() => setDraft(null)}>Cancel</Button>
+          <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button>
         </div>
       </form>
     </Card>

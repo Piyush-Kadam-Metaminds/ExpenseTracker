@@ -168,7 +168,7 @@ function ExpenseDetail() {
             <Notice>Edit the claim before submitting. Still needed: {expense.missingDetails.join(', ')}.</Notice>
           )}
 
-          {!editing && <Breaches items={expense.breaches} draft={p.canEdit} />}
+          {!editing && <Breaches items={expense.breaches} draft={p.canEdit} decided={!p.canEdit && expense.status !== 'SUBMITTED'} />}
 
           <Receipts expense={expense} busy={busy} act={act} />
           {!editing && <GstCard expense={expense} onSaved={setExpense} />}

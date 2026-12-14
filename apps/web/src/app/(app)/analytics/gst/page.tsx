@@ -23,11 +23,12 @@ const CREDIT: Record<GstCredit, { label: string; note: string }> = {
 const ISSUE: Record<GstIssue, string> = {
   CATEGORY: 'Category without GST credit',
   GSTIN: 'No supplier GSTIN',
+  OWN_GSTIN: "Your own company's GSTIN as the supplier",
   INVOICE: 'No invoice number',
   TAX: 'No GST amount',
   RECEIPT: 'No receipt',
   OTHER_STATE: 'State tax of another state',
-  REPEATED: 'Same invoice on another claim',
+  REPEATED: 'Same invoice number on another claim',
 };
 const FORMAT = { xlsx: 'Excel', pdf: 'PDF', csv: 'CSV' } as const;
 
@@ -54,12 +55,14 @@ function Gst() {
   const dates = `from=${range.from}&to=${range.to}`;
   const query = `${dates}&credit=${credit}&limit=${PAGE}`;
 
-  const [report, setReport] = useState<(GstReport & { query: string }) | null>(null);
+  const [report, setReport] = useState<(GstReport & { query: string; credit: GstCredit }) | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [more, setMore] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const latest = useRef(query);
   latest.current = query;
-  const allowed = has('FINANCE', 'ADMIN', 'AUDITOR');
+  const usesGst = me.tenant.baseCurrency === 'INR';
+  const allowed = usesGst && has('FINANCE', 'ADMIN', 'AUDITOR');
 
   useEffect(() => {
     if (!complete || !allowed) return;
@@ -67,10 +70,10 @@ function Gst() {
     setError(null);
     setMore({ busy: false, error: null });
     api<GstReport>(`/analytics/gst?${query}`, { signal: left.signal })
-      .then((r) => setReport({ ...r, query }))
+      .then((r) => setReport({ ...r, query, credit }))
       .catch((e: unknown) => !left.signal.aborted && setError(errorMessage(e)));
     return () => left.abort();
-  }, [query, complete, allowed]);
+  }, [query, credit, complete, allowed, attempt]);
 
   async function loadMore() {
     if (!report || more.busy) return;
@@ -79,7 +82,7 @@ function Gst() {
       const next = await api<GstReport>(`/analytics/gst?${query}&offset=${report.items.length}`);
       if (latest.current !== query) return;
       const known = new Set(report.items.map((i) => i.id));
-      setReport({ ...next, query, items: [...report.items, ...next.items.filter((i) => !known.has(i.id))] });
+      setReport({ ...next, query, credit, items: [...report.items, ...next.items.filter((i) => !known.has(i.id))] });
       setMore({ busy: false, error: null });
     } catch (e) {
       if (latest.current === query) setMore({ busy: false, error: errorMessage(e) });
@@ -95,10 +98,13 @@ function Gst() {
     router.push(`${pathname}?${next}`, { scroll: false });
   }
 
+  if (!usesGst) return <EmptyState title="The GST report is only for companies that use rupees" />;
   if (!allowed) return <EmptyState title="Only finance, admins and auditors can see the GST report" />;
   const current = report?.query === query;
   const currency = report?.company.currency ?? me.tenant.baseCurrency;
-  const total = report?.totals.find((t) => t.credit === credit);
+  // Until the next list is there, the old one keeps its own heading.
+  const shown = report?.credit ?? credit;
+  const total = report?.totals.find((t) => t.credit === shown);
 
   return (
     <>
@@ -109,6 +115,7 @@ function Gst() {
       </div>
       <div className="space-y-6">
         <ErrorBanner message={error} />
+        {error && <Button type="button" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>}
         {report && !report.company.gstin && (
           <Notice>
             Your company&apos;s GSTIN is not set, so CGST and SGST from other states are not marked.{' '}
@@ -117,7 +124,7 @@ function Gst() {
         )}
         {!complete && <EmptyState title="Choose both dates" />}
         {complete && !report && !error && <Spinner />}
-        {complete && report && (
+        {complete && report && (current || !error) && (
           <div aria-busy={!current} className={`space-y-6 transition-opacity ${current ? '' : 'opacity-50'}`}>
             <div role="group" aria-label="Which claims to list" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {report.totals.map((t) => {
@@ -141,13 +148,13 @@ function Gst() {
               })}
             </div>
             <Card>
-              <h2 className="px-4 pt-4 text-sm font-semibold text-slate-900">{CREDIT[credit].label}</h2>
-              {total && credit !== 'NO_DETAILS' && total.count > 0 && (
+              <h2 className="px-4 pt-4 text-sm font-semibold text-slate-900">{CREDIT[shown].label}</h2>
+              {total && shown !== 'NO_DETAILS' && total.count > 0 && (
                 <p className="px-4 pt-1 text-sm text-slate-600">
                   CGST {money(total.cgst, currency)} · SGST or UTGST {money(total.sgst, currency)} · IGST {money(total.igst, currency)}
                 </p>
               )}
-              {report.items.length === 0 ? <EmptyState title="No claims here" /> : <Claims report={report} credit={credit} currency={currency} />}
+              {report.items.length === 0 ? <EmptyState title="No claims here" /> : <Claims report={report} credit={shown} currency={currency} />}
               <LoadMore shown={report.items.length} total={total?.count ?? 0} busy={more.busy || !current} error={more.error} onClick={() => void loadMore()} />
             </Card>
             <p className="text-xs text-slate-500">

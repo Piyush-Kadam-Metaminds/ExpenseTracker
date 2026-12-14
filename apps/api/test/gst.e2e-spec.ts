@@ -65,8 +65,8 @@ describe('GST', () => {
 
   it('knows a GSTIN from a typing mistake', () => {
     // Two published examples, so the check is not only compared with itself.
-    for (const good of ['27AAPFU0939F1ZV', '09AAACT2727Q1ZU', LOCAL, KARNATAKA]) expect([good, isGstin(good)]).toEqual([good, true]);
-    for (const bad of ['27AAPFU0939F1ZW', '27AAPFU0993F1ZV', '72AAPFU0939F1ZV', '27aapfu0939f1zv', '27AAPFU0939F1Z', '', null, 27]) expect([bad, isGstin(bad)]).toEqual([bad, false]);
+    for (const good of ['27AAPFU0939F1ZV', '09AAACT2727Q1ZU', LOCAL, KARNATAKA, gstin('38'), gstin('97'), gstin('99')]) expect([good, isGstin(good)]).toEqual([good, true]);
+    for (const bad of ['27AAPFU0939F1ZW', '27AAPFU0993F1ZV', '72AAPFU0939F1ZV', '27aapfu0939f1zv', '27AAPFU0939F1Z', gstin('00'), gstin('39'), '', null, 27]) expect([bad, isGstin(bad)]).toEqual([bad, false]);
   });
 
   it('keeps what the bill says on a claim', async () => {
@@ -83,6 +83,9 @@ describe('GST', () => {
   });
 
   it('refuses what cannot be on a bill', async () => {
+    const whole = await dev.agent.post('/expenses').send(draft({ supplierGstin: 'x', cgst: -1 })).expect(400);
+    // Our own sentences as they are, the standard ones with the field they are about.
+    expect(whole.body.message).toEqual([expect.stringMatching(/^That is not a valid GSTIN\./), 'gst.cgst must not be less than 0']);
     const refused = async (gst: unknown, message: RegExp) => {
       const res = await dev.agent.post('/expenses').send(draft(gst)).expect(400);
       expect([res.body.message].flat().join('. ')).toMatch(message);
@@ -103,6 +106,16 @@ describe('GST', () => {
     const theirs = { ...draft({ igst: 18 }), categoryId: await categoryId(dollars, 'CLOUD') };
     await dollars.agent.post('/expenses').send(theirs).expect(400);
     await dollars.agent.post('/expenses').send({ ...theirs, gst: undefined }).expect(201);
+  });
+
+  it('keeps the GST within the amount when both change at once', async () => {
+    for (let i = 0; i < 10; i++) {
+      const e = await file();
+      const tries = await Promise.all([{ amount: 10 }, { gst: { igst: 18 } }].map((body) => dev.agent.patch(`/expenses/${e.id}`).send(body)));
+      expect(tries.map((t) => t.status).filter((s) => ![200, 400, 409].includes(s))).toEqual([]);
+      const { amount, igst } = await prisma.expense.findUniqueOrThrow({ where: { id: e.id } });
+      expect([amount.toString(), igst.toString()]).not.toEqual(['10', '18']);
+    }
   });
 
   it('lets finance complete an approved claim, and only that', async () => {
@@ -139,12 +152,16 @@ describe('GST', () => {
       noTax: await approved({ cgst: 0, sgst: 0 }),
       noReceipt: await approved({}, false),
       otherState: await approved({ supplierGstin: KARNATAKA }),
-      twice: await approved({ invoiceNumber: 'SAME' }),
+      own: await approved({ supplierGstin: OWN }),
+      twice: await approved({ invoiceNumber: 'INV/26-1' }),
+      lastYear: await approved({ invoiceNumber: 'INV/7' }),
       meal: await approved({ categoryId: food, invoiceNumber: null }),
       bare: await approved({ supplierGstin: null, invoiceNumber: null, cgst: 0, sgst: 0 }),
     };
-    await approved({ invoiceNumber: 'SAME', expenseDate: new Date('2025-01-01') }); // another year
-    await approved({ invoiceNumber: 'SAME', supplierGstin: KARNATAKA, status: 'DRAFT' });
+    await approved({ invoiceNumber: 'INV 26-1', expenseDate: new Date('2027-03-31') }); // outside the period, same year
+    await approved({ invoiceNumber: 'INV/7', expenseDate: new Date('2026-03-31') }); // numbers start again in April
+    await approved({ invoiceNumber: 'INV/7', status: 'DRAFT' });
+    await approved({ invoiceNumber: 'INV/7', supplierGstin: KARNATAKA, expenseDate: new Date('2026-07-01') });
     await approved({ expenseDate: new Date('2026-07-01') });
     await approved({ categoryId: food, supplierGstin: null, invoiceNumber: null, cgst: 0, sgst: 0 }); // nothing to look for
     await approved({ expenseDate: new Date('2026-03-31') });
@@ -160,21 +177,23 @@ describe('GST', () => {
       noTax: ['CHECK', 'TAX'],
       noReceipt: ['CHECK', 'RECEIPT'],
       otherState: ['CHECK', 'OTHER_STATE'],
+      own: ['CHECK', 'OWN_GSTIN'],
       twice: ['CHECK', 'REPEATED'],
+      lastYear: ['READY'],
       meal: ['NO_CREDIT', 'CATEGORY', 'INVOICE'],
       bare: null,
     });
-    expect(all.items).toHaveLength(9);
+    expect(all.items).toHaveLength(11);
     expect(all.company.gstin).toBe(OWN);
     expect(all.totals).toEqual([
-      { credit: 'READY', count: 2, amount: '236', cgst: '9', sgst: '9', igst: '18' },
-      { credit: 'CHECK', count: 6, amount: '708', cgst: '45', sgst: '45', igst: '0' },
+      { credit: 'READY', count: 3, amount: '354', cgst: '18', sgst: '18', igst: '18' },
+      { credit: 'CHECK', count: 7, amount: '826', cgst: '54', sgst: '54', igst: '0' },
       { credit: 'NO_CREDIT', count: 1, amount: '118', cgst: '9', sgst: '9', igst: '0' },
       { credit: 'NO_DETAILS', count: 1, amount: '118', cgst: '0', sgst: '0', igst: '0' },
     ]);
     expect((await report(fin, `${RANGE}&credit=NO_DETAILS`)).items.map((i) => i.id)).toEqual([made.bare]);
     const pages = [await report(fin, `${RANGE}&credit=CHECK&limit=4`), await report(fin, `${RANGE}&credit=CHECK&limit=4&offset=4`)].flatMap((r) => r.items.map((i) => i.id));
-    expect(new Set(pages)).toEqual(new Set([made.noGstin, made.noInvoice, made.noTax, made.noReceipt, made.otherState, made.twice]));
+    expect(new Set(pages)).toEqual(new Set([made.noGstin, made.noInvoice, made.noTax, made.noReceipt, made.otherState, made.own, made.twice]));
 
     // The admin decides which categories carry credit; without a GSTIN no state is foreign.
     await admin.agent.patch(`/categories/${food}`).send({ gstCredit: true }).expect(200);
@@ -231,14 +250,14 @@ describe('GST', () => {
     const csv = (await download(fin, 'csv')).toString().trim().split('\r\n');
     expect(csv).toHaveLength(3);
     expect(csv[1]).toContain(`2026-05-10,'=1+1 <b>,${LOCAL},'-12,Dev,`);
-    expect(csv[2]).toContain(',118.00,100.00,9.00,9.00,0.00,CHECK,OTHER_STATE,APPROVED,');
+    expect(csv[2]).toContain(',118.00,100.00,9.00,9.00,0.00,18.00,CHECK,OTHER_STATE,APPROVED,');
 
     const line = jest.spyOn(PdfText.prototype, 'line');
     const pdf = await download(fin, 'pdf');
     const drawn = line.mock.calls.map((c) => c[0]);
     line.mockRestore();
     expect(pdf.toString('latin1', 0, 5)).toBe('%PDF-');
-    expect(drawn).toEqual(expect.arrayContaining(['GST input report', LOCAL, KARNATAKA, '₹18.00 GST in 1 claim', '1 claim of ₹118.00 without any GST details, in categories with GST credit', OWN]));
+    expect(drawn).toEqual(expect.arrayContaining(['GST input report', LOCAL, KARNATAKA, '₹18.00 GST in 1 claim', '1 claim of ₹118.00 without any GST details, in categories with GST credit', 'Client meeting expenses; Office food and transportation', OWN]));
     for (const f of ['xlsx', 'pdf', 'csv']) await download(fin, f, 'from=2020-01-01&to=2020-01-31');
   });
 

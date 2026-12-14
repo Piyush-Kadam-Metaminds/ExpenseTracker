@@ -247,7 +247,15 @@ export class ExpensesService {
 
     await this.prisma.$transaction(async (tx) => {
       const res = await tx.expense.updateMany({
-        where: { id, tenantId: actor.tenantId, userId: actor.id, status: { in: EDITABLE } },
+        where: {
+          id,
+          tenantId: actor.tenantId,
+          userId: actor.id,
+          status: { in: EDITABLE },
+          // The half of the GST check that was read before this must still be what is stored.
+          ...(amount && !gst && { cgst: expense.cgst, sgst: expense.sgst, igst: expense.igst }),
+          ...(gst && !amount && { amount: expense.amount }),
+        },
         data: {
           expenseDate: dto.expenseDate ? new Date(`${dto.expenseDate}T00:00:00Z`) : undefined,
           merchant: dto.merchant,
@@ -261,7 +269,7 @@ export class ExpensesService {
           paymentMode: dto.paymentMode,
         },
       });
-      if (res.count !== 1) throw new ConflictException('This expense can no longer be edited');
+      if (res.count !== 1) throw new ConflictException('This expense was changed or submitted a moment ago. Open it again to see how it stands');
       await this.log(tx, actor, id, ExpenseAction.UPDATED, expense.status, expense.status);
     });
     return this.get(actor, id);

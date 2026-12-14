@@ -338,7 +338,7 @@ export interface EmailReport {
 }
 
 export type GstCredit = 'READY' | 'CHECK' | 'NO_CREDIT' | 'NO_DETAILS';
-export type GstIssue = 'CATEGORY' | 'GSTIN' | 'INVOICE' | 'TAX' | 'RECEIPT' | 'OTHER_STATE' | 'REPEATED';
+export type GstIssue = 'CATEGORY' | 'GSTIN' | 'OWN_GSTIN' | 'INVOICE' | 'TAX' | 'RECEIPT' | 'OTHER_STATE' | 'REPEATED';
 interface GstAmounts { amount: string; cgst: string; sgst: string; igst: string }
 
 export interface GstReport {

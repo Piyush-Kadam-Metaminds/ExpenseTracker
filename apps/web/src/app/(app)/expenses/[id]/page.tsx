@@ -303,7 +303,7 @@ function GstCard({ expense, onSaved }: { expense: Expense; onSaved: (e: Expense)
   function close() {
     setEditing(false);
     setError(null);
-    // The form goes away, so the keyboard continues from the heading.
+    // The form goes away, so the keyboard continues from the heading, as when the button goes.
     heading.current?.focus();
   }
 
@@ -328,7 +328,7 @@ function GstCard({ expense, onSaved }: { expense: Expense; onSaved: (e: Expense)
       <div className="flex items-center justify-between gap-4">
         <h2 ref={heading} tabIndex={-1} className="text-sm font-semibold text-slate-900 outline-none">GST</h2>
         {canEditGst && !editing && (
-          <Button variant="secondary" onClick={() => setEditing(true)}>
+          <Button variant="secondary" onClick={() => { setEditing(true); heading.current?.focus(); }}>
             {filled ? 'Change GST details' : 'Add GST details'}
           </Button>
         )}

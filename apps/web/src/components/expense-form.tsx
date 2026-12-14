@@ -149,7 +149,11 @@ export function ExpenseForm({
         <Textarea name="description" rows={3} maxLength={1000} defaultValue={initial?.description ?? ''} />
       </Field>
       {usesGst && (
-        <details open={initial && hasGst(initial)} className="rounded-md ring-1 ring-inset ring-slate-200">
+        <details
+          open={initial && hasGst(initial)}
+          // The browser cannot show what is wrong with a field inside a closed section.
+          onInvalidCapture={(e) => { e.currentTarget.open = true; }}
+          className="rounded-md ring-1 ring-inset ring-slate-200">
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-slate-700">GST on the bill <span className="font-normal text-slate-500">(optional; lets the company claim it back)</span></summary>
           <div className="px-4 pb-4 pt-1">
             <GstFields initial={initial} />

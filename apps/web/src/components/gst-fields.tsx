@@ -7,16 +7,16 @@ type Gst = Pick<Expense, 'supplierGstin' | 'invoiceNumber' | 'cgst' | 'sgst' | '
 
 export const hasGst = (e: Gst) => !!e.supplierGstin || !!e.invoiceNumber || [e.cgst, e.sgst, e.igst].some((v) => Number(v) > 0);
 
-/** What the tax invoice says. Read back with `gstFrom`. */
+/** What the tax invoice says. Read back with `gstFrom`. No maxLength: that would cut a pasted number without a word. */
 export function GstFields({ initial }: { initial?: Gst }) {
   const tax = (value?: string) => (value && Number(value) > 0 ? value : undefined);
   return (
     <div className="grid gap-5 sm:grid-cols-2">
       <Field label="Supplier's GSTIN" hint="15 letters and digits, usually at the top of the bill.">
-        <Input name="supplierGstin" maxLength={15} autoCapitalize="characters" autoComplete="off" spellCheck={false} className="uppercase" defaultValue={initial?.supplierGstin ?? ''} />
+        <Input name="supplierGstin" autoCapitalize="characters" autoComplete="off" spellCheck={false} className="uppercase" defaultValue={initial?.supplierGstin ?? ''} />
       </Field>
       <Field label="Invoice number">
-        <Input name="invoiceNumber" maxLength={16} autoComplete="off" spellCheck={false} className="uppercase" defaultValue={initial?.invoiceNumber ?? ''} />
+        <Input name="invoiceNumber" autoComplete="off" spellCheck={false} className="uppercase" defaultValue={initial?.invoiceNumber ?? ''} />
       </Field>
       <div className="grid gap-5 sm:col-span-2 sm:grid-cols-3">
         {([['cgst', 'CGST'], ['sgst', 'SGST or UTGST'], ['igst', 'IGST']] as const).map(([name, label]) => (

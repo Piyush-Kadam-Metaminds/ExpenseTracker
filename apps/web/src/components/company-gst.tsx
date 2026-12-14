@@ -43,7 +43,7 @@ export function CompanyGstCard() {
         <ErrorBanner message={error} />
         <div role="status">{done && <Notice>{gstin ? 'GSTIN saved.' : 'GSTIN removed.'}</Notice>}</div>
         <Field label="GSTIN" className="max-w-xs">
-          <Input value={gstin ?? ''} disabled={gstin === null} maxLength={15} autoCapitalize="characters" autoComplete="off" spellCheck={false} className="uppercase" onChange={(e) => { setGstin(e.target.value); setDone(false); }} />
+          <Input value={gstin ?? ''} disabled={gstin === null} autoCapitalize="characters" autoComplete="off" spellCheck={false} className="uppercase" onChange={(e) => { setGstin(e.target.value); setDone(false); }} />
         </Field>
         <Button type="submit" variant="secondary" aria-disabled={busy}>Save GSTIN</Button>
       </form>

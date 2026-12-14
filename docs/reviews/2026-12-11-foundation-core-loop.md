@@ -311,3 +311,23 @@ One round, one fresh reviewer (correctness plus a harm check, because of the mig
 | 9 | should-fix | The tests did not cover these cases | Fixed |
 | 10 | nit | Overdue reports could go out at night; "last sent" was the start of the check; a link promised more than the page does; the card showed nothing while loading and could lose focus | Fixed |
 | 11 | nit | Someone signed out who follows the link in a mail lands at the top of the account page | Recorded: the sign-in page cannot see that part of the address |
+
+# Review record: GST details and GST input report (PR #21)
+
+One round, one fresh reviewer (correctness plus a harm check, because of the migration and the shared claim, category and report code), on commit 57c0dbd. "Fixed" means fixed in the commit "Fix review findings on the GST report".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | A claim with the company's own GSTIN as the supplier, entered before the company set it, was "Complete" | Fixed: the report marks it, with a test |
+| 2 | must-fix | People filing a claim saw "gst.That is not a valid GSTIN" | Fixed: our own sentences about nested fields stay as they are, except in lists, where the place is needed; with a test |
+| 3 | should-fix | Invoice numbers that start again each April were called the same invoice | Fixed: compared within April to March, with a test; the label now says "Same invoice number" |
+| 4 | should-fix | INV/26-1 and INV-26-1 were not seen as the same number | Fixed, with a test |
+| 5 | should-fix | Changing the amount and the GST at the same moment could store more GST than the amount allows | Fixed: one of the two is refused; the test fails without the fix |
+| 6 | should-fix | The form cut off long pasted numbers without a word | Fixed: the API's message shows instead |
+| 7 | should-fix | While loading or after an error, old claims stood under the new heading, and there was no way to retry | Fixed: the old list keeps its heading, an error removes it, and there is a Try again button |
+| 8 | should-fix | Changing a category or the company's GSTIN changes past reports without a trace | Recorded as a decision; the Excel and PDF files now name the categories not claimed back |
+| 9 | should-fix | The report reads the company's whole history each time | Recorded with the measured times: up to 7 seconds with 400,000 claims, under the limit of 20 |
+| 10 | nit | Keyboard focus was lost on "Change GST details"; a wrong number in the closed GST section blocked saving without a visible reason; companies not using rupees could open the report; the CSV had no total and named state tax differently; the guide left out one lock and that admins can complete claims | Fixed |
+| 11 | nit | Two people in finance can save the same claim's GST one after the other, and the last one wins | Recorded: the history keeps both |
+| 12 | nit | The report does not say which other claim has the same invoice number | Recorded: the supplier's claims can be found from Analytics |
+| 13 | nit | After a rollback, the old API lets people lower an amount below its GST | Recorded in the rollback note |

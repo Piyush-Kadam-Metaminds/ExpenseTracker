@@ -15,11 +15,12 @@ type Tx = Prisma.TransactionClient;
 const ISSUE = {
   CATEGORY: 'Category without GST credit',
   GSTIN: 'No supplier GSTIN',
+  OWN_GSTIN: "Your own company's GSTIN as the supplier",
   INVOICE: 'No invoice number',
   TAX: 'No GST amount',
   RECEIPT: 'No receipt',
   OTHER_STATE: 'State tax of another state',
-  REPEATED: 'Same invoice on another claim',
+  REPEATED: 'Same invoice number on another claim',
 } as const;
 type Issue = keyof typeof ISSUE;
 const CREDIT: Record<Credit, string> = { READY: 'Complete', CHECK: 'To check', NO_CREDIT: 'No credit' };
@@ -70,10 +71,10 @@ export class GstService {
 
   async csv(actor: AuthUser, q: GstFileQuery): Promise<string> {
     const { rows } = await this.all(actor, q, MAX_SHEET);
-    const headings = ['Date', 'Supplier', 'Supplier GSTIN', 'Invoice number', 'Employee', 'Category', 'Amount', 'Before GST', 'CGST', 'SGST', 'IGST', 'Credit', 'To check', 'Status', 'Claim ID'];
+    const headings = ['Date', 'Supplier', 'Supplier GSTIN', 'Invoice number', 'Employee', 'Category', 'Amount', 'Before GST', 'CGST', 'SGST or UTGST', 'IGST', 'Total GST', 'Credit', 'To check', 'Status', 'Claim ID'];
     return toCsv(
       headings,
-      rows.map((r) => [r.date, r.supplier, r.supplierGstin, r.invoiceNumber, r.employee, r.category, r.amount.toFixed(2), beforeTax(r), r.cgst.toFixed(2), r.sgst.toFixed(2), r.igst.toFixed(2), r.credit, r.issues.join(' '), r.status, r.id]),
+      rows.map((r) => [r.date, r.supplier, r.supplierGstin, r.invoiceNumber, r.employee, r.category, r.amount.toFixed(2), beforeTax(r), r.cgst.toFixed(2), r.sgst.toFixed(2), r.igst.toFixed(2), tax(r).toFixed(2), r.credit, r.issues.join(' '), r.status, r.id]),
     );
   }
 
@@ -137,12 +138,14 @@ export class GstService {
       const sums = await totals(tx, claims);
       const line = (t: Total) => `${moneyText(tax(t), company.baseCurrency)} GST in ${countText(t.count)}`;
       const without = sums.find((t) => t.credit === 'NO_DETAILS')!;
+      const blocked = await tx.expenseCategory.findMany({ where: { tenantId: actor.tenantId, gstCredit: false }, select: { name: true }, orderBy: { name: 'asc' } });
       const about: About = [
         ['Company GSTIN', company.gstin ?? 'Not set, so state tax of another state is not marked'],
         ['Period', periodText(q)],
         ['Counts', 'Approved claims with GST details, by expense date'],
         ...sums.filter((t) => t.credit !== 'NO_DETAILS').map((t): [string, string] => [CREDIT[t.credit as Credit], line(t)]),
         ['Left out', `${countText(without.count)} of ${moneyText(without.amount, company.baseCurrency)} without any GST details, in categories with GST credit`],
+        ['Not claimed back', blocked.map((c) => c.name).join('; ') || 'Every category is claimed back'],
         ['Note', 'Prepared from what people entered. Compare it with GSTR-2B and your accountant before claiming credit.'],
         ['Made', madeBy(actor, company.timezone)],
       ];
@@ -162,18 +165,23 @@ export class GstService {
   }
 }
 
+const written = (table: 'e' | 'x') => Prisma.sql`regexp_replace(${Prisma.raw(table)}."invoiceNumber", '[^A-Z0-9]+', '-', 'g')`;
+const gstYear = (table: 'e' | 'x') => Prisma.sql`extract(year FROM ${Prisma.raw(table)}."expenseDate" - interval '3 months')::int`;
+
 /**
  * The approved claims of the period as `claims`, each with what to check and what that makes of its
- * credit. An invoice used twice is looked for among all approved claims, whatever their date.
+ * credit. An invoice used twice is looked for among all approved claims, also outside the period.
+ * Suppliers may start their numbers again each financial year, which for GST is April to March
+ * whatever the company's own year is. INV/26-1 and INV 26-1 are the same number typed by two people.
  */
 function claimsIn(tenantId: string, range: GstFileQuery, ownGstin: string | null): Prisma.Sql {
   const issue = (code: Issue, when: Prisma.Sql) => Prisma.sql`CASE WHEN ${when} THEN ${code} END`;
   const ownState = ownGstin?.slice(0, 2) ?? null;
   return Prisma.sql`
     WITH repeated AS MATERIALIZED (
-      SELECT x."supplierGstin", x."invoiceNumber" FROM "Expense" x
+      SELECT x."supplierGstin", ${written('x')} AS "number", ${gstYear('x')} AS "year" FROM "Expense" x
       WHERE x."tenantId" = ${tenantId}::uuid AND x."status" = ANY(${SPENT}::"ExpenseStatus"[]) AND x."supplierGstin" IS NOT NULL AND x."invoiceNumber" IS NOT NULL
-      GROUP BY x."supplierGstin", x."invoiceNumber" HAVING COUNT(*) > 1
+      GROUP BY 1, 2, 3 HAVING COUNT(*) > 1
     ), receipts AS MATERIALIZED (
       SELECT DISTINCT r."expenseId" FROM "Receipt" r WHERE r."tenantId" = ${tenantId}::uuid
     ), judged AS (
@@ -183,6 +191,7 @@ function claimsIn(tenantId: string, range: GstFileQuery, ownGstin: string | null
              array_remove(ARRAY[
                ${issue('CATEGORY', Prisma.sql`NOT c."gstCredit"`)},
                ${issue('GSTIN', Prisma.sql`e."supplierGstin" IS NULL`)},
+               ${issue('OWN_GSTIN', Prisma.sql`e."supplierGstin" = ${ownGstin}::text`)},
                ${issue('INVOICE', Prisma.sql`e."invoiceNumber" IS NULL`)},
                ${issue('TAX', Prisma.sql`e."cgst" + e."sgst" + e."igst" = 0`)},
                ${issue('RECEIPT', Prisma.sql`r."expenseId" IS NULL`)},
@@ -193,7 +202,7 @@ function claimsIn(tenantId: string, range: GstFileQuery, ownGstin: string | null
       JOIN "User" u ON u."id" = e."userId"
       JOIN "ExpenseCategory" c ON c."id" = e."categoryId"
       LEFT JOIN receipts r ON r."expenseId" = e."id"
-      LEFT JOIN repeated x ON x."supplierGstin" = e."supplierGstin" AND x."invoiceNumber" = e."invoiceNumber"
+      LEFT JOIN repeated x ON x."supplierGstin" = e."supplierGstin" AND x."number" = ${written('e')} AND x."year" = ${gstYear('e')}
       WHERE e."tenantId" = ${tenantId}::uuid AND ${spentIn(range)}
     ), claims AS (
       SELECT "id", "date", "supplier", "supplierGstin", "invoiceNumber", "employee", "category", "amount", "cgst", "sgst", "igst", "status", "issues",

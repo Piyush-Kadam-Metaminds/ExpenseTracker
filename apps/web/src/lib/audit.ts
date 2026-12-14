@@ -1,4 +1,4 @@
-import { ACTION_LABEL, BATCH_STATUS_LABEL, BUDGET_CONTROL_LABEL, BUDGET_PERIOD_LABEL, dateTime, day, money, PAYMENT_MODE_LABEL, PAYOUT_MODE_LABEL, STATUS_LABEL, STEP_KIND_LABEL } from './format';
+import { ACTION_LABEL, BATCH_STATUS_LABEL, BUDGET_CONTROL_LABEL, BUDGET_PERIOD_LABEL, day, money, PAYMENT_MODE_LABEL, PAYOUT_MODE_LABEL, STATUS_LABEL, STEP_KIND_LABEL } from './format';
 
 export interface AuditChange { field: string; from: unknown; to: unknown; hidden?: true }
 export interface AuditLine { entity: string; entityId: string; action: string; label: string; amount?: number; comment?: string; changes: AuditChange[] }
@@ -22,6 +22,7 @@ const ENTITY_LABEL: Record<string, string> = {
   ApprovalRule: 'approval rule',
   ReportSchedule: 'emailed report of',
   BankAccount: 'bank details of',
+  PushDevice: 'device that gets the notifications of',
   BankFileSetup: 'bank file layout',
   BankFile: 'bank file for payment batch',
 };
@@ -29,6 +30,7 @@ const ENTITY_LABEL: Record<string, string> = {
 const FIELD_LABEL: Record<string, string> = {
   active: 'In use',
   allocated: 'Amount',
+  auth: 'Second key',
   appSecret: 'Authenticator app',
   approvalSlaHours: 'Hours an approval may wait',
   approverId: 'Waiting for',
@@ -36,6 +38,7 @@ const FIELD_LABEL: Record<string, string> = {
   baseCurrency: 'Currency',
   batchId: 'Payment batch',
   billable: 'Billable to a client',
+  cancelledAt: 'Cancelled',
   categoryId: 'Category',
   cgst: 'CGST',
   control: 'When it runs over',
@@ -51,6 +54,7 @@ const FIELD_LABEL: Record<string, string> = {
   fiscalYearStartMonth: 'First month of the fiscal year',
   gstCredit: 'GST credit',
   gstin: 'GSTIN',
+  endpoint: 'Address for notifications',
   headId: 'Head',
   igst: 'IGST',
   inviteTokenHash: 'Invite link',
@@ -64,6 +68,7 @@ const FIELD_LABEL: Record<string, string> = {
   minAmount: 'From amount',
   mode: 'Paid by',
   ownerId: 'Owner',
+  p256dh: 'First key',
   passwordHash: 'Password',
   payDate: 'Expected payment date',
   paymentMode: 'Paid with',
@@ -85,7 +90,7 @@ const FIELD_LABEL: Record<string, string> = {
   userId: 'Person',
 };
 /** Where the claim's own history says it in a way that does not fit before "claim". */
-const CLAIM_VERB: Record<string, string> = { CREATED: 'Added', CHANGED: 'Changed', DELETED: 'Removed', SCHEDULED: 'Scheduled payment of', UNSCHEDULED: 'Took out of payment' };
+const CLAIM_VERB: Record<string, string> = { CREATED: 'Added', CHANGED: 'Changed', DELETED: 'Removed', SCHEDULED: 'Scheduled payment of' };
 const AMOUNTS = new Set(['amount', 'allocated', 'cgst', 'igst', 'minAmount', 'receiptRequiredAbove', 'sgst', 'total']);
 const words = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/([A-Z])/g, (c) => ` ${c.toLowerCase()}`);
 const sentence = (code: string) => code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ');
@@ -97,6 +102,8 @@ export const isSignIn = ({ entity, action, changes }: AuditLine) => entity === '
 export function auditTitle(line: AuditLine): string {
   const { entity, action, label } = line;
   if (isSignIn(line)) return `${label} signed in`;
+  if (entity === 'Expense' && action === 'UNSCHEDULED') return `Took claim ${label} out of payment`;
+  if (entity === 'Delegation' && line.changes.some((c) => c.field === 'cancelledAt' && c.from === null && action === 'CHANGED')) return `Cancelled handover of approvals from ${label}`;
   const did = (entity === 'Expense' && (CLAIM_VERB[action] ?? ACTION_LABEL[action])) || { CREATED: 'Added', CHANGED: 'Changed', DELETED: 'Removed' }[action] || sentence(action);
   return [did, ENTITY_LABEL[entity] ?? entity, label].filter(Boolean).join(' ');
 }
@@ -109,27 +116,30 @@ const CODES: Record<string, Record<string, string>> = {
   steps: STEP_KIND_LABEL,
 };
 
+export interface Company { baseCurrency: string; timezone: string }
+export const auditTime = (iso: string, { timezone }: Company) => new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'medium', timeZone: timezone }).format(new Date(iso));
+
 /** One value as a person reads it. `entity` settles what a status belongs to. */
-export function auditValue(entity: string, field: string, value: unknown, currency: string): string {
+export function auditValue(entity: string, field: string, value: unknown, company: Company): string {
   if (value === null || value === undefined || value === '') return 'none';
   if (Array.isArray(value)) {
     if (value.length === 0) return 'none';
-    const list = value.map((v) => auditValue(entity, field, v, currency));
+    const list = value.map((v) => auditValue(entity, field, v, company));
     return field === 'steps' ? list.join(', then ') : list.join(', ');
   }
   if (typeof value === 'boolean') return value ? 'yes' : 'no';
   if (field === 'thresholds') return `${String(value)}%`;
-  if (AMOUNTS.has(field)) return money(value as number, currency);
+  if (AMOUNTS.has(field)) return money(value as number, company.baseCurrency);
   const s = String(value);
   if (field === 'status') return (entity === 'Expense' ? STATUS_LABEL : entity === 'PaymentBatch' ? BATCH_STATUS_LABEL : ({} as Record<string, string>))[s as never] ?? sentence(s);
   if (CODES[field]?.[s]) return CODES[field][s];
-  if (/^\d{4}-\d\d-\d\dT/.test(s)) return dateTime(s);
+  if (/^\d{4}-\d\d-\d\dT/.test(s)) return auditTime(s, company);
   if (/^\d{4}-\d\d-\d\d$/.test(s)) return day(s);
   if (['roles', 'awaitingRole', 'report', 'frequency'].includes(field)) return sentence(s);
   return s;
 }
 
-export function auditChange(entity: string, c: AuditChange, currency: string): string {
+export function auditChange(entity: string, c: AuditChange, company: Company): string {
   if (c.hidden) return c.to ? (c.from ? 'changed' : 'set') : 'removed';
-  return `${auditValue(entity, c.field, c.from, currency)} → ${auditValue(entity, c.field, c.to, currency)}`;
+  return `${auditValue(entity, c.field, c.from, company)} → ${auditValue(entity, c.field, c.to, company)}`;
 }

@@ -65,7 +65,7 @@ const REFERENCES: Record<string, 'person' | 'department' | 'project' | 'category
 };
 
 /** In the log, but of no use to a reader: ids, and times that repeat the time of the act. */
-const UNSHOWN = new Set(['id', 'currentStep', 'submittedAt', 'decidedAt', 'paidAt', 'cancelledAt', 'createdById', 'paidById', 'updatedById', 'sha256', 'sizeBytes', 'fingerprint']);
+const UNSHOWN = new Set(['id', 'currentStep', 'submittedAt', 'decidedAt', 'paidAt', 'createdById', 'paidById', 'updatedById', 'sha256', 'sizeBytes', 'fingerprint']);
 
 @Injectable()
 export class AuditService {
@@ -89,6 +89,9 @@ export class AuditService {
         const [at, id] = q.before.split('_');
         where.push(Prisma.sql`("at", "tx") < (timezone('UTC', ${at}::timestamptz), ${BigInt(id)}::bigint)`);
       }
+      // What the act is about comes first, so a long list of claims cannot push it off the page. Then
+      // each claim's step with the change that came with it, then the rest.
+      const order = Prisma.sql`"entity" NOT IN ('PaymentBatch', 'ApprovalRule', 'Tenant'), CASE WHEN "entity" IN ('Expense', 'ExpenseEvent') THEN "entityId" END, "entity" DESC, "id"`;
       // Narrowing picks the acts; each is then shown whole.
       return tx.$queryRaw<Row[]>`
         WITH acts AS (
@@ -98,8 +101,8 @@ export class AuditService {
         SELECT l.* FROM acts CROSS JOIN LATERAL (
           SELECT "id", "at", "tx", "actorId", "ip", "entity", "entityId", "action", "data", "was", count(*) OVER () AS "total"
           FROM "AuditLog" a WHERE a."tenantId" = ${tenantId}::uuid AND a."at" = acts."at" AND a."tx" = acts."tx"
-          ORDER BY a."id" LIMIT ${MAX_LINES}
-        ) l ORDER BY l."at" DESC, l."tx" DESC, l."id"`;
+          ORDER BY ${order} LIMIT ${MAX_LINES}
+        ) l ORDER BY l."at" DESC, l."tx" DESC, ${order}`;
     });
 
     const acts = new Map<string, Row[]>();
@@ -144,17 +147,12 @@ export class AuditService {
         ...('amount' in row.data && { amount: row.data.amount }),
         ...(row.data.comment && { comment: row.data.comment }),
       };
-      // "Approved" says more than "changed": the step a claim took carries the changes that came with it.
-      if (row.entity === 'ExpenseEvent') {
-        const change = lines.findIndex((l) => l.entity === 'Expense' && l.entityId === row.entityId && l.action === 'CHANGED');
-        if (change >= 0) {
-          line.changes = lines[change].changes;
-          line.amount = lines[change].amount;
-          lines.splice(change, 1);
-        }
-        if (!stepOf.has(row.entityId)) stepOf.set(row.entityId, line);
-      } else if (row.entity === 'Expense' && row.action === 'CHANGED' && stepOf.has(row.entityId)) {
-        stepOf.get(row.entityId)!.changes.push(...line.changes);
+      // "Approved" says more than "changed": the step a claim took, read first, carries the changes that came with it.
+      const step = stepOf.get(row.entityId);
+      if (row.entity === 'ExpenseEvent' && !step) stepOf.set(row.entityId, line);
+      if (row.entity === 'Expense' && row.action === 'CHANGED' && step) {
+        step.changes.push(...line.changes);
+        step.amount = line.amount;
         continue;
       }
       lines.push(line);
@@ -178,7 +176,7 @@ export class AuditService {
       return value;
     };
     const isHidden = (value: Prisma.JsonValue | undefined) => typeof value === 'object' && value !== null && !Array.isArray(value);
-    const fields = Object.keys(row.action === 'CHANGED' ? (row.was ?? {}) : row.data).filter((f) => !UNSHOWN.has(f));
+    const fields = Object.keys(row.action === 'CHANGED' ? (row.was ?? {}) : row.data).filter((f) => !UNSHOWN.has(f) && !(row.entity === 'PaymentBatch' && f === 'cancelledAt'));
     return fields
       .map((field): Change => {
         const from = row.action === 'CHANGED' ? row.was?.[field] : row.action === 'DELETED' ? row.data[field] : null;
@@ -210,6 +208,7 @@ export class AuditService {
         return name(entityId);
       case 'Payout':
       case 'BankAccount':
+      case 'PushDevice':
       case 'ReportSchedule':
         return name(data.userId);
       case 'Delegation':

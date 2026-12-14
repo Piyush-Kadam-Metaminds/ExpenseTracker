@@ -115,8 +115,41 @@ describe('Audit log', () => {
     const users = await prisma.user.findMany({ where: { tenantId } });
     const { sealed } = await prisma.bankAccount.findFirstOrThrow({ where: { tenantId } });
     for (const secret of [accountNumber, sealed, ...users.map((u) => u.passwordHash!)]) expect(rows).not.toContain(secret);
-    // Whatever the column, nothing that looks like a hash, a token or sealed text.
-    expect(rows).not.toMatch(/scrypt|\$argon|\$2[aby]\$/);
+  });
+
+  it('keeps every column that sounds like a secret out, also ones added later', async () => {
+    const columns = await prisma.$queryRaw<{ table: string; column: string; trigger: string }[]>`
+      SELECT c.relname AS "table", a.attname AS "column", pg_get_triggerdef(t.oid) AS "trigger"
+      FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+      WHERE t.tgname = 'audit' AND a.attname ~* 'hash|secret|sealed|token|password|recovery|p256dh|^auth$|endpoint|storageKey'`;
+    expect(columns.length).toBeGreaterThan(12);
+    expect(columns.filter((c) => !c.trigger.includes(c.column)).map((c) => `${c.table}.${c.column}`)).toEqual([]);
+
+    const device = { endpoint: 'https://updates.push.services.mozilla.com/wpush/v2/secret-address', p256dh: 'secret-key', auth: 'secret-auth' };
+    await prisma.pushDevice.create({ data: { ...device, tenantId, userId: dev.id, label: 'Firefox on Linux' } });
+    const act = await last();
+    expect(act.lines).toEqual([expect.objectContaining({ entity: 'PushDevice', action: 'CREATED', label: 'Dev Kumar' })]);
+    expect(JSON.stringify(await prisma.auditLog.findMany({ where: { tenantId, entity: 'PushDevice' }, select: { data: true } }))).not.toMatch(/secret-/);
+  });
+
+  it('shows what a big act was about, whatever the number of claims', async () => {
+    const category = await categoryId(dev, 'TRAVEL');
+    await prisma.expense.createMany({
+      data: Array.from({ length: 60 }, (_, i) => ({ tenantId, userId: dev.id, expenseDate: new Date(today()), merchant: `Cab ${i}`, amount: 100, currency: 'INR', categoryId: category, paymentMode: 'CASH' as const, status: 'APPROVED' as const, decidedAt: new Date() })),
+    });
+    const ids = (await prisma.expense.findMany({ where: { tenantId, merchant: { startsWith: 'Cab ' } }, select: { id: true } })).map((e) => e.id);
+    const { id } = (await admin.agent.post('/payment-batches').send({ expenseIds: ids, mode: 'NEFT', payDate: today() }).expect(201)).body as { id: string };
+    await admin.agent.post(`/payment-batches/${id}/cancel`).expect(200);
+    const act = await last();
+    expect(act.lines[0]).toMatchObject({ entity: 'PaymentBatch', entityId: id, changes: [{ field: 'status', from: 'OPEN', to: 'CANCELLED' }] });
+    expect(act.lines[1]).toMatchObject({ entity: 'Expense', action: 'UNSCHEDULED', amount: 100 });
+    expect(act.unshown).toBeGreaterThan(0);
+  });
+
+  it('says when a handover of approvals was cancelled', async () => {
+    const { id } = (await lead.agent.post('/delegations').send({ delegateId: admin.id, startDate: today(), endDate: today() }).expect(201)).body as { id: string };
+    await lead.agent.delete(`/delegations/${id}`);
+    expect((await last()).lines).toEqual([expect.objectContaining({ entity: 'Delegation', label: 'Lee Lead to Asha Admin', changes: [{ field: 'cancelledAt', from: null, to: expect.stringMatching(/Z$/) as unknown }] })]);
   });
 
   it('tells sign-ins, refused attempts and the app itself apart', async () => {
@@ -150,8 +183,9 @@ describe('Audit log', () => {
   });
 
   it('takes the address its own proxy reports, not one the caller adds', async () => {
+    let hours = 30;
     const from = async (header: string) => {
-      await admin.agent.patch('/company').set('X-Forwarded-For', header).send({ approvalSlaHours: 20 + Math.floor(Math.random() * 1000) % 50 }).expect(200);
+      await admin.agent.patch('/company').set('X-Forwarded-For', header).send({ approvalSlaHours: ++hours }).expect(200);
       return (await last()).ip;
     };
     expect(await from('1.1.1.1, 203.0.113.9')).toBe('203.0.113.9');
@@ -167,6 +201,15 @@ describe('Audit log', () => {
     await expect(asTenant(tenantId, () => api.auditLog.create({ data: copy }))).rejects.toThrow(/permission denied/);
     await expect(asTenant(tenantId, () => api.auditLog.updateMany({ data: { ip: null } }))).rejects.toThrow(/permission denied/);
     await expect(asTenant(tenantId, () => api.auditLog.deleteMany())).rejects.toThrow(/permission denied/);
+    // Nor can the API make the trigger log something that never happened.
+    await expect(
+      asTenant(tenantId, () =>
+        api.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe('CREATE TEMP TABLE "ExpenseEvent" ("tenantId" uuid, "expenseId" uuid, "action" text) ON COMMIT DROP');
+          await tx.$executeRawUnsafe(`CREATE TRIGGER forged AFTER INSERT ON pg_temp."ExpenseEvent" FOR EACH ROW EXECUTE FUNCTION audit_row('expenseId', '', '')`);
+        }),
+      ),
+    ).rejects.toThrow(/permission denied for function audit_row/);
     await expect(prisma.auditLog.update({ where: { id: row.id }, data: { ip: null } })).rejects.toThrow(/cannot be changed/);
     await expect(prisma.auditLog.delete({ where: { id: row.id } })).rejects.toThrow(/cannot be changed/);
     await expect(prisma.$executeRawUnsafe('TRUNCATE "AuditLog"')).rejects.toThrow(/cannot be changed/);
@@ -224,9 +267,8 @@ describe('Audit log', () => {
     const unlogged = {
       AuditLog: 'the log itself',
       ExpenseApproval: 'every decision is in ExpenseEvent, and who is next in Expense',
-      ApprovalLink: 'sent by the app; using one is logged as the approval',
+      ApprovalLink: 'made and removed by the app; using one is logged as the approval',
       Notification: 'a copy of what happened elsewhere',
-      PushDevice: "a person's own browser",
       _prisma_migrations: 'not the app',
     };
     const tables = await prisma.$queryRaw<{ name: string; logged: boolean }[]>`

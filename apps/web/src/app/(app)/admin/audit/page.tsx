@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession } from '@/components/session';
 import { Button, Card, EmptyState, ErrorBanner, Field, Input, PageHeader, Select, Spinner } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
-import { AUDIT_KIND_LABEL, auditChange, auditTitle, auditValue, fieldLabel, isSignIn, type AuditAct, type AuditLine } from '@/lib/audit';
+import { AUDIT_KIND_LABEL, auditChange, auditTime, auditTitle, auditValue, fieldLabel, isSignIn, type AuditAct, type AuditLine, type Company } from '@/lib/audit';
 import { money, todayIn } from '@/lib/format';
 import type { Person } from '@/lib/types';
 
@@ -53,13 +53,12 @@ export default function AuditPage() {
   }, []);
 
   const set = (field: keyof typeof filter) => (e: { target: { value: string } }) => setFilter((f) => ({ ...f, [field]: e.target.value }));
-  const time = (iso: string) => new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'medium', timeZone: me.tenant.timezone }).format(new Date(iso));
   const narrowed = Object.values(filter).some(Boolean);
   const today = todayIn(me.tenant.timezone);
 
   return (
     <>
-      <PageHeader title="Audit log" description={`Every record that was added, changed or removed, and every sign-in. Nothing here can be edited or deleted. Times are in ${me.tenant.timezone}.`} />
+      <PageHeader title="Audit log" description={`Changes to claims, payments, budgets, people and settings, and every sign-in. Nothing here can be edited or deleted. Times are in ${me.tenant.timezone}.`} />
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Field label="From"><Input type="date" value={filter.from} max={filter.to || today} onChange={set('from')} /></Field>
         <Field label="To"><Input type="date" value={filter.to} min={filter.from || undefined} max={today} onChange={set('to')} /></Field>
@@ -87,7 +86,7 @@ export default function AuditPage() {
           <EmptyState title={narrowed ? 'Nothing matches' : 'Nothing yet'}>{narrowed ? 'Try other dates, or show everything.' : 'Changes appear here as they are made.'}</EmptyState>
         ) : (
           <ol className="divide-y divide-slate-100">
-            {acts.map((act) => <Act key={act.id} act={act} time={time(act.at)} currency={me.tenant.baseCurrency} />)}
+            {acts.map((act) => <Act key={act.id} act={act} company={me.tenant} />)}
           </ol>
         )}
         {acts && acts.length > 0 && (
@@ -95,7 +94,7 @@ export default function AuditPage() {
             {next ? (
               <Button variant="secondary" disabled={busy} onClick={() => void load(next)}>{busy ? 'Loading…' : 'Show older'}</Button>
             ) : (
-              'That is the beginning. A claim from before the log was added keeps its history on its own page.'
+              narrowed ? 'That is all that matches.' : 'That is the beginning. A claim from before the log was added keeps its history on its own page.'
             )}
           </div>
         )}
@@ -104,7 +103,7 @@ export default function AuditPage() {
   );
 }
 
-function Act({ act, time, currency }: { act: AuditAct; time: string; currency: string }) {
+function Act({ act, company }: { act: AuditAct; company: Company }) {
   const [all, setAll] = useState(false);
   const who = act.person ? act.person.name : act.ip ? 'Not signed in' : 'IT Expense Tracker';
   const lines = all ? act.lines : act.lines.slice(0, SHOWN_AT_FIRST);
@@ -112,11 +111,11 @@ function Act({ act, time, currency }: { act: AuditAct; time: string; currency: s
     <li className="grid gap-x-6 gap-y-2 px-4 py-3 text-sm sm:grid-cols-[13rem_1fr]">
       <div>
         <p className="font-medium text-slate-900">{who}</p>
-        <p className="text-slate-600"><time dateTime={act.at}>{time}</time></p>
+        <p className="text-slate-600"><time dateTime={act.at}>{auditTime(act.at, company)}</time></p>
         {act.ip && <p className="break-all text-xs text-slate-500">{act.ip === 'unknown' ? 'Address unknown' : act.ip}</p>}
       </div>
       <div className="min-w-0 space-y-3">
-        {lines.map((line, i) => <Entry key={i} line={line} currency={currency} />)}
+        {lines.map((line, i) => <Entry key={i} line={line} company={company} />)}
         {act.lines.length > SHOWN_AT_FIRST && (
           <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="font-medium text-brand-700 hover:underline">
             {all ? 'Show fewer' : `Show ${act.lines.length - SHOWN_AT_FIRST} more`}
@@ -128,7 +127,7 @@ function Act({ act, time, currency }: { act: AuditAct; time: string; currency: s
   );
 }
 
-function Entry({ line, currency }: { line: AuditLine; currency: string }) {
+function Entry({ line, company }: { line: AuditLine; company: Company }) {
   const title = auditTitle(line);
   const href = line.action === 'DELETED' ? null : line.entity === 'Expense' ? `/expenses/${line.entityId}` : line.entity === 'PaymentBatch' ? `/finance/batches/${line.entityId}` : null;
   // A change is the news. What a new or removed record held is there for those who look.
@@ -139,7 +138,7 @@ function Entry({ line, currency }: { line: AuditLine; currency: string }) {
       {changes.map((c) => (
         <div key={c.field} className="flex flex-wrap gap-x-2">
           <dt className="text-slate-500">{fieldLabel(c.field)}:</dt>
-          <dd className="min-w-0 break-words">{isChange || c.hidden ? auditChange(line.entity, c, currency) : auditValue(line.entity, c.field, line.action === 'CREATED' ? c.to : c.from, currency)}</dd>
+          <dd className="min-w-0 break-words">{isChange || c.hidden ? auditChange(line.entity, c, company) : auditValue(line.entity, c.field, line.action === 'CREATED' ? c.to : c.from, company)}</dd>
         </div>
       ))}
     </dl>
@@ -148,7 +147,7 @@ function Entry({ line, currency }: { line: AuditLine; currency: string }) {
     <div>
       <p className="break-words text-slate-900">
         {href ? <Link href={href} className="hover:underline">{title}</Link> : title}
-        {line.amount != null && <span className="text-slate-600"> · {money(line.amount, currency)}</span>}
+        {line.amount != null && <span className="text-slate-600"> · {money(line.amount, company.baseCurrency)}</span>}
       </p>
       {line.comment && <p className="whitespace-pre-line break-words text-slate-600">“{line.comment}”</p>}
       {changes.length > 0 && !isSignIn(line) && (isChange ? list : (

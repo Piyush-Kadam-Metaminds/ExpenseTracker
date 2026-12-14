@@ -63,8 +63,9 @@ BEGIN
     IF was IS NULL THEN RETURN NULL; END IF;
   END IF;
   FOREACH field IN ARRAY string_to_array(TG_ARGV[2], ',') LOOP
-    IF jsonb_typeof(data -> field) <> 'null' THEN data := jsonb_set(data, ARRAY[field], '{"hidden": true}'); END IF;
-    IF jsonb_typeof(was -> field) <> 'null' THEN was := jsonb_set(was, ARRAY[field], '{"hidden": true}'); END IF;
+    -- Whether there is one may be known, and an empty list is none.
+    IF data ? field THEN data := jsonb_set(data, ARRAY[field], CASE WHEN data -> field IN ('null', '[]') THEN 'null' ELSE '{"hidden": true}' END::jsonb); END IF;
+    IF was ? field THEN was := jsonb_set(was, ARRAY[field], CASE WHEN was -> field IN ('null', '[]') THEN 'null' ELSE '{"hidden": true}' END::jsonb); END IF;
   END LOOP;
   INSERT INTO "AuditLog" ("tenantId", "at", "tx", "actorId", "ip", "entity", "entityId", "action", "data", "was")
   VALUES (
@@ -81,6 +82,8 @@ BEGIN
   );
   RETURN NULL;
 END $$;
+-- Or the API's role could hang it on a temporary table of its own and log things that never happened.
+REVOKE EXECUTE ON FUNCTION audit_row() FROM PUBLIC;
 
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON "Tenant" FOR EACH ROW EXECUTE FUNCTION audit_row('id', 'lastBatchNumber', '');
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON "User" FOR EACH ROW EXECUTE FUNCTION audit_row('id', 'failedLoginCount,passwordChangedAt,inviteExpiresAt,resetExpiresAt,resetRequestedAt', 'passwordHash,inviteTokenHash,resetTokenHash');
@@ -99,6 +102,7 @@ CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON "ReportSchedule" FOR EA
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON "BankAccount" FOR EACH ROW EXECUTE FUNCTION audit_row('id', '', 'sealed');
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON "BankFileSetup" FOR EACH ROW EXECUTE FUNCTION audit_row('tenantId', '', 'sealedAccount');
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON "BankFile" FOR EACH ROW EXECUTE FUNCTION audit_row('id', '', 'sealedAccount');
+CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON "PushDevice" FOR EACH ROW EXECUTE FUNCTION audit_row('id', '', 'endpoint,p256dh,auth');
 -- Its row appears with the first emailed code, which says nothing.
 CREATE TRIGGER audit AFTER UPDATE OR DELETE ON "TwoStep" FOR EACH ROW EXECUTE FUNCTION audit_row('userId', 'newSecret,newSecretAt,newTries,lastCounter,codeHash,codeExpiresAt,codeSentAt,wrongCodes,changedAt', 'appSecret,recoveryCodes');
 -- The steps a claim takes, with the comment. Its creation and edits are logged from "Expense" itself.

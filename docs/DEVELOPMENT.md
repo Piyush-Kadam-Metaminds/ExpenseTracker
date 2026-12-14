@@ -28,7 +28,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Reports by email | Anyone can get a summary or register by email as PDF or Excel, each Monday or on the 1st from 7 am company time, for the week or month that just ended. It holds what they may see in Analytics on that day. Chosen on the account page, only for oneself | ANL-07 |
 | GST input report | Claims can hold the supplier's GSTIN, invoice number and CGST, SGST or IGST from the bill. For any dates, finance, admins and auditors see the GST on approved claims sorted into complete, to check (with the reason) and no credit, and the claims without GST details, with Excel, PDF and CSV. Finance and admins can complete approved claims of others. Admins set the company's GSTIN and which categories are claimed back | ANL-05 (GST input report), GST-compliant tax fields |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
-| Audit log | Every record that is added, changed or removed, every step a claim takes and every sign-in, with the person, the time, their address, and what was there before and after. What was saved together, such as a payment batch with its claims, is one entry. Admins and auditors read it on the Audit log page and narrow it by date, person and subject. Nobody can change it. Passwords, keys and bank details show only that they changed | ADM-06 |
+| Audit log | What is added, changed or removed in claims, payments, budgets, people and settings, every step a claim takes and every sign-in, with the person, the time, their address, and what was there before and after. What was saved together, such as a payment batch with its claims, is one entry. Admins and auditors read it on the Audit log page and narrow it by date, person and subject. Nobody can change it through the app. Passwords, keys and bank details show only that they changed | ADM-06 |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
 
 ## Stack
@@ -264,17 +264,21 @@ DELETE FROM "PushDevice" WHERE "userId" = (SELECT "id" FROM "User" WHERE "email"
 
 ### The audit log
 
-Database triggers write the log, in the same transaction as the change. So no code path can forget it, and a change that cannot be logged is not made. The API's role can only read it. Changing, deleting or emptying it is refused for the owner too.
+Database triggers write the log, in the same transaction as the change. So no code path can forget it, and a change that cannot be logged is not made. The API's role can only read it. A change or deletion by the owner is refused too, which stops mistakes. It cannot stop an owner who first switches the triggers off, so keep that login to very few people.
+
+Not logged: the approval steps prepared for a claim and the approval links (the decisions themselves are), notifications, and technical fields such as failed sign-in counts and the times a report was tried. `test/audit.e2e-spec.ts` lists the tables, the migration the fields.
 
 **The addresses are only as good as the servers in front.** The web app passes on the `X-Forwarded-For` header as it arrives, so a browser that reaches it directly can claim any address. In production, put a proxy in front that adds the caller's real address at the end of that header (nginx: `$proxy_add_x_forwarded_for`), and let nobody reach the web app or the API around it. `TRUSTED_PROXIES` says how many servers stand between the API and the proxy that first sees the browser: 1, the web app, in this setup, and 2 when a load balancer comes before that proxy.
 
-An entry by "IT Expense Tracker" has no person and no address: the app did it by itself, such as moving an overdue approval, or someone changed the database directly. "Not signed in" is a request from before signing in, such as accepting an invite or a wrong password.
+An entry by "IT Expense Tracker" has no person and no address: the app did it by itself, such as moving an overdue approval, or someone changed the database directly. "Not signed in" is a request from before signing in, such as accepting an invite, or the wrong password that blocks an account.
 
-To deploy, run `npm ci` and `prisma migrate deploy`, then switch the API and the web app in any order. The migration adds a trigger to 19 tables and a column to `User`, so run it at a quiet moment: it waits for running queries on those tables and holds up new ones meanwhile. The log starts then; a claim's earlier steps stay on its own page.
+To deploy, run `npm ci` and `prisma migrate deploy`, then switch the API and the web app in any order. **Stop the API while the migration runs.** It locks 20 tables one after another, so it can block a request that holds some of them, and Postgres then cancels one of the two. If that was the migration, nothing was changed: run `npx prisma migrate resolve --rolled-back 20261214150000_audit_log`, then deploy again. The log starts then; a claim's earlier steps stay on its own page.
 
 An older API works with the new database. Its changes are logged too, without person and address. There is nothing to undo.
 
-With 1,000,000 entries in one company, the query that finds a page took under 1 ms. An entry takes about 350 bytes with its indexes, more for records with many fields.
+With 1,000,000 entries in one company, the query that finds a page took under 1 ms. An entry takes about 800 bytes with its indexes for a claim, and about 500 for a small record.
+
+A full restore of a backup brings the log back as it was. Restoring data alone into an existing database would log every row again, so use `pg_restore --disable-triggers` for that.
 
 ### Deploying and rolling back GST details
 
@@ -399,7 +403,7 @@ These were settled by the working session and can be overruled.
 | 2026-12-14 | Finance and admins get codes by email from the first day; the authenticator app is their choice | The BRD allows both and asks for two steps for these roles. Email needs no setup, so it works from the first day for everyone whose address is right (see the deploy steps). It is weaker, because a password reset goes to the same mailbox; the account page says so |
 | 2026-12-14 | Someone with an app cannot fall back to an emailed code, only to a recovery code or a reset by another admin | A fallback to email would make the app no safer than email |
 | 2026-12-14 | Admins and auditors read the audit log, finance does not | It shows sign-ins and changes to people; the BRD gives managing people to admins, and viewing to auditors |
-| 2026-12-14 | The log holds who was signed in. Before that, such as on a wrong password or an invite, it says nobody was | Holding a link or knowing an address does not prove who someone is |
+| 2026-12-14 | The log holds who was signed in. Before that, such as on a blocked account or an invite, it says nobody was. An approval from an email or a notification is the exception: it is logged under the person it was sent to, and says how it was made | That link is meant to act for them; the others only lead to signing in |
 | 2026-12-14 | Looking at data is not logged, except downloading a bank file | The BRD asks for changes. Logging every page view would bury them |
 | 2026-12-14 | Adding an app asks for the password, not also for an emailed code | As for bank details. Someone at an unlocked computer who knows the password could add their own; the owner is told by email at once and an admin can reset it |
 | 2026-12-14 | Adding or removing an app turns notifications off on every other device | They can approve a claim without signing in, and a lost phone is a common reason for the change |

@@ -1,0 +1,6 @@
+# Added by smoke-test.sh only: catches the emails of the test installation.
+services:
+  mail:
+    image: axllent/mailpit:v1.27
+    ports: ["127.0.0.1:${MAILPIT_PORT:-8026}:8025"]
+    networks: [front, data]

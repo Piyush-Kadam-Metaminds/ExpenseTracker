@@ -37,3 +37,11 @@ jobs:
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+
+  # Builds the server images and tries out a whole installation: sign-up, receipt, backup, restore, update.
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./deploy/smoke-test.sh

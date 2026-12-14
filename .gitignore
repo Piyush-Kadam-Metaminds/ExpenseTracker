@@ -12,3 +12,8 @@ apps/api/storage/
 .DS_Store
 *.tsbuildinfo
 next-env.d.ts
+
+# Server installation
+deploy/.env*
+deploy/backups/
+deploy/.smoke.*

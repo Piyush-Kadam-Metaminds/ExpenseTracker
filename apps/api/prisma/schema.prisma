@@ -173,6 +173,8 @@ model TwoStep {
   // A key shown to the person that they have not confirmed with a code yet.
   newSecret     String?
   newSecretAt   DateTime?
+  // Codes tried for that key. It is withdrawn after a few wrong ones.
+  newTries      Int       @default(0)
   // The time step of the last app code used, so that no code works twice.
   lastCounter   Int       @default(0)
   // Hashes of the recovery codes that are left.

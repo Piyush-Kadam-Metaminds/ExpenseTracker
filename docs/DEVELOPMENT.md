@@ -8,10 +8,10 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 
 | Area | What works | BRD IDs |
 | --- | --- | --- |
-| Login and registration | Company self-registration, email + password login, 12-character minimum, 15-minute lockout after 5 failed attempts, invite emails, password reset by email, change password; a password change or reset signs out every other session | AUTH-01, AUTH-04 (no breach check yet), AUTH-05, AUTH-06 |
+| Login and registration | Company self-registration, email + password login, 12-character minimum, 15-minute lockout after 5 failed attempts, invite emails, password reset by email, change password; a password change or reset signs out every other session | AUTH-01 (for people who register a company, or are invited to finance or as an admin), AUTH-04 (no breach check yet), AUTH-05, AUTH-06 |
 | Two-step sign-in | Finance and admins always enter a code after their password: one we email, or from an authenticator app they set up on the account page. Everyone else can set up the app too. Ten recovery codes cover a lost phone, and another admin can reset the app on the People page. Registering a company, and accepting an invite to finance or as an admin, ends with the emailed code, so the address is known to work. Five wrong codes block signing in for 15 minutes and warn the person by email | AUTH-03 |
-| Organization | Company profile, departments, projects with client and billable flag | ORG-01, ORG-04 |
-| Employees | Invite, edit, roles, reporting manager, deactivate (pending approvals move to the person's own manager) | EMP-01 (no CSV yet), EMP-02, EMP-03, EMP-04, EMP-06 |
+| Organization | Company profile, departments, projects with client and billable flag | ORG-01 (no PAN or address), ORG-04 (no start and end dates) |
+| Employees | Invite, edit, roles, reporting manager, deactivate (pending approvals move to the person's own manager) | EMP-01 (no CSV yet), EMP-02 (no phone number or cost centre), EMP-03 (not one person on several projects), EMP-04, EMP-06 |
 | Expenses | Create and delete drafts, edit drafts and sent-back claims, submit, status tracking, full history (a submitted claim can no longer be deleted) | EXP-01, EXP-03, EXP-11, EXP-12 |
 | Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default 500 in the company's base currency) | RCP-01, RCP-07 (local disk, not write-once yet) |
 | Approvals | Multi-level chains from admin rules matched on amount, category, department, project and grade; steps are reporting manager, project manager, department head, finance or a named person. Steps nobody fills, the filer, or a repeat approver are skipped with the reason shown. Without a matching rule the reporting manager approves. Approve, send back or reject (comment required for the last two); nobody approves their own claim. Admins manage rules on the Approval rules page (auditors see it read-only) and set department heads and project managers on Organization; each claim shows its approval path | APR-01, APR-02, APR-03, APR-09 |
@@ -238,9 +238,19 @@ On mains power the figures took 1.3 s, 1.9 s, 2.7 s and 3.1 s. A month's registe
 
 **Check first that the mail server works**, for example with a password reset: without mail, finance and admins cannot sign in unless they have an authenticator app. For the same reason, ask them to set one up soon after.
 
-Run `npm ci` and `prisma migrate deploy`, switch to the new web app, and only then to the new API: an older web app does not know the page that asks for the code. Until the API is switched, the new card on the account page shows an error. The migration adds an empty table; like the ones before, it waits for running queries on `User` and `Tenant`. When the API switches, everyone in finance and every admin is signed out once.
+**Then check their addresses.** Until now nobody's address was ever tested, so someone who mistyped theirs signs in fine today and would get no code. List them as the owner, and ask anyone whose address looks wrong:
 
-To go back, switch the API first. The older API asks for the password alone, also from people with an app. Their apps work again when you come forward.
+```sql
+SET app.system = 'on';
+SELECT t."name", u."name", u."email" FROM "User" u JOIN "Tenant" t ON t."id" = u."tenantId"
+WHERE u."status" = 'ACTIVE' AND u."roles" && ARRAY['FINANCE','ADMIN']::"Role"[] ORDER BY 1, 2;
+```
+
+The app cannot change an address yet. Once you are sure who is asking, also after the deploy, change it as the owner with `UPDATE "User" SET "email" = 'right@company.example' WHERE "email" = 'wrong@company.example';` in lower case.
+
+Run `npm ci` and `prisma migrate deploy`, switch to the new web app, and only then to the new API: an older web app does not know the page that asks for the code. Until the API is switched, the new card on the account page shows an error. Switch all API instances together: a session from an old one is refused by a new one. The migration adds an empty table; like the ones before, it waits for running queries on `User` and `Tenant`. When the API switches, everyone in finance and every admin is signed out once.
+
+To go back, switch the API first. The older API asks for the password alone, also from people with an app. Their apps work again when you come forward. Sessions that ended only because an app was added, removed or reset work again on the older API until they are 8 hours old.
 
 The keys of the apps are encrypted with `BANK_DETAILS_KEY`. If that key is lost, people with an app sign in with a recovery code or after a reset by an admin. When the only admin has lost both phone and recovery codes, check who is asking some other way, then run this as the owner. They get codes by email again:
 
@@ -248,6 +258,7 @@ The keys of the apps are encrypted with `BANK_DETAILS_KEY`. If that key is lost,
 SET app.system = 'on';
 UPDATE "TwoStep" SET "appSecret" = NULL, "recoveryCodes" = '{}', "wrongCodes" = 0, "lockedUntil" = NULL, "changedAt" = now() AT TIME ZONE 'UTC'
 WHERE "userId" = (SELECT "id" FROM "User" WHERE "email" = 'person@company.example');
+DELETE FROM "PushDevice" WHERE "userId" = (SELECT "id" FROM "User" WHERE "email" = 'person@company.example');
 ```
 
 ### Deploying and rolling back GST details
@@ -369,8 +380,10 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Excel and CSV registers hold at most 50,000 claims, PDF ones 5,000 | 5,000 claims are often around 300 pages, more with long names, and take about 3 seconds to lay out; longer lists are for a spreadsheet |
 | 2026-12-12 | The API writes Excel files itself, with `yazl` for the zip, and PDFs with `pdfkit` 0.20 | The usual Excel library has had no release since 2023 and brings nine others, while these reports need only plain sheets. `pdfkit` 0.21 needs Node 22.12 and does not load in the tests |
 | 2026-12-12 | Excel and PDF files say "Paid" and "Personal card"; the CSV keeps codes such as `PAID` | People read the first two; other programs read the CSV |
-| 2026-12-14 | Finance and admins get codes by email from the first day; the authenticator app is their choice | The BRD allows both and asks for two steps for these roles. Email needs no setup, so nobody is locked out on the day it arrives. It is weaker, because a password reset goes to the same mailbox; the account page says so |
+| 2026-12-14 | Finance and admins get codes by email from the first day; the authenticator app is their choice | The BRD allows both and asks for two steps for these roles. Email needs no setup, so it works from the first day for everyone whose address is right (see the deploy steps). It is weaker, because a password reset goes to the same mailbox; the account page says so |
 | 2026-12-14 | Someone with an app cannot fall back to an emailed code, only to a recovery code or a reset by another admin | A fallback to email would make the app no safer than email |
+| 2026-12-14 | Adding an app asks for the password, not also for an emailed code | As for bank details. Someone at an unlocked computer who knows the password could add their own; the owner is told by email at once and an admin can reset it |
+| 2026-12-14 | Adding or removing an app turns notifications off on every other device | They can approve a claim without signing in, and a lost phone is a common reason for the change |
 | 2026-12-14 | Codes are asked at every sign-in, with no "trust this device" | A session lasts 8 hours, so that is about once a working day. It can be added if people ask |
 | 2026-12-14 | Auditors, managers and employees sign in with a password unless they set up an app | The BRD names only finance and admins |
 | 2026-12-14 | Approving one claim from an email or a notification still needs no code | That is what it is for. It covers one claim for 3 days, never finance's sign-off of an overrun, and an admin can turn it off |
@@ -404,16 +417,16 @@ These were settled by the working session and can be overruled.
 
 ## Known gaps, in planned order
 
-This list was checked against the BRD on 2026-12-14. Must items come first, in the order we plan to build them.
+Must items come first, in the order we plan to build them. We went through the BRD's Must and Should items on 2026-12-14; the BRD stays the reference, and Could items are not listed.
 
 1. Audit log of every create, edit, approval, payment and settings change, with person, time and IP address (ADM-06). Claims have a history; settings, people and sign-ins have none.
 2. Fields for each category, such as seats and renewal date (EXP-05), and spending policy rules with live warnings on the form (EXP-13, ADM-03), with sub-categories and GL codes. These also give SaaS renewals (ANL-03) and the policy violation rate (ANL-04).
 3. AI layer, starting with reading receipts (RCP-04, EXP-02), then questions in plain language (ANL-08) and the rest of the AI section.
-4. Grouping claims into one report, such as a trip (EXP-04), and the missing-receipt declaration (RCP-06).
-5. Google and Microsoft sign-in (AUTH-02), and checking new passwords against known leaks (AUTH-04).
-6. Setup wizard (ORG-02), CSV or Excel upload of employees (EMP-01), cost centres (ADM-02) and the admin's overview of open work (ADM-01).
-7. Object storage with write-once retention for receipts (RCP-07), and camera capture with cropping (RCP-02).
+4. Grouping claims into one report, such as a trip (EXP-04), the missing-receipt declaration (RCP-06), and claims in a currency other than the company's (EXP-01).
+5. Google and Microsoft sign-in (AUTH-02), checking new passwords against known leaks (AUTH-04), changing an email address, and freeing an address that someone registered without ever confirming it.
+6. Setup wizard (ORG-02), CSV or Excel upload of employees (EMP-01), cost centres (ADM-02), the admin's overview of open work (ADM-01), and the missing fields: company PAN and address (ORG-01), project start and end dates (ORG-04), phone number (EMP-02) and several projects for one person (EMP-03).
+7. Object storage with write-once retention for receipts (RCP-07), and the iOS and Android app with camera capture and cropping (RCP-02).
 8. Running it as a service: plans, seats and billing (ORG-06) and our own console (ADM-09).
 9. Changing the key for bank details and authenticator apps without asking everyone to set them up again, and a retention rule for people who have left.
 10. Upgrade to NestJS 12, Prisma 7 and Next.js 16; the previous majors are pinned for stability.
-11. Should items: budget history, transfers (BUD-05), forecasts (BUD-06) and client billing (BUD-07); notification preferences, Slack and WhatsApp, and a daily digest; sessions list with remote sign-out (AUTH-07); mileage, per diem, split and recurring claims, and cash advances (EXP-06 to EXP-10); several companies or branches under one (ORG-03).
+11. Should items: limits by grade (EMP-05), request before spending (APR-08), mileage, per diem, split and recurring claims, and cash advances (EXP-06 to EXP-10, REI-05), receipts by email and a receipt wallet (RCP-03, RCP-05), payroll file and statement for each person (REI-04, REI-07), budget history, transfers, forecasts and client billing (BUD-05 to BUD-07), idle timeout and a sessions list (AUTH-07), integrations such as accounting export (ADM-07), notification preferences, Slack and a daily digest (ADM-08), and several companies or branches under one (ORG-03).

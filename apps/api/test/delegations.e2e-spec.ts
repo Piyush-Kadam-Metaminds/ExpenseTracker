@@ -128,7 +128,7 @@ describe('Approval delegation', () => {
 
   it('lets a finance delegate approve when the person away can take the finance step', async () => {
     await admin.agent.patch(`/users/${lead.id}`).send({ roles: ['MANAGER', 'FINANCE'] }).expect(200);
-    await signInAgain(app, lead);
+    await signInAgain(app, lead, ['FINANCE']);
     await rule([{ kind: 'REPORTING_MANAGER' }, { kind: 'FINANCE' }]);
     await delegate(lead, admin).expect(201);
     const id = await submitted(dev);
@@ -140,7 +140,7 @@ describe('Approval delegation', () => {
 
   it('counts every finance step still to come, not just one', async () => {
     await admin.agent.patch(`/users/${cover.id}`).send({ roles: ['EMPLOYEE', 'FINANCE'] }).expect(200);
-    await signInAgain(app, cover);
+    await signInAgain(app, cover, ['FINANCE']);
     await rule([{ kind: 'REPORTING_MANAGER' }, { kind: 'FINANCE' }, { kind: 'FINANCE' }]);
     await delegate(lead, cover).expect(201);
     const id = await submitted(dev); // needs both Admin and Cover for finance

@@ -17,6 +17,8 @@ export const EMAIL_CODE_TTL_MINUTES = 10;
 export const EMAIL_CODE_COOLDOWN_SECONDS = 60;
 export const MAX_WRONG_CODES = 5;
 export const RECOVERY_CODES = 10;
+/** How long after signing in with a recovery code the app can be replaced with the password alone. */
+export const RECOVERED_MINUTES = 15;
 const BCRYPT_COST = 12;
 
 export function assertPasswordPolicy(password: string): void {

@@ -53,15 +53,17 @@ export function takeCode(app: INestApplication, email: string): string {
   return /code is (\d{6})\./.exec(sent.splice(at, 1)[0].text)![1];
 }
 
-/** Enters the emailed code, for finance and admins. */
-export async function finishSignIn(app: INestApplication, agent: TestAgent, email: string, body: { step?: string }): Promise<void> {
-  if (body.step === 'EMAIL') await agent.post('/auth/step').send({ code: takeCode(app, email) }).expect(200);
+/** Enters the emailed code. Fails if finance or an admin was let in without one, or anyone else was asked. */
+export async function finishSignIn(app: INestApplication, agent: TestAgent, email: string, body: { step?: string }, roles: string[]): Promise<void> {
+  const needed = roles.includes('FINANCE') || roles.includes('ADMIN');
+  expect([email, body.step]).toEqual([email, needed ? 'EMAIL' : undefined]);
+  if (needed) await agent.post('/auth/step').send({ code: takeCode(app, email) }).expect(200);
 }
 
 /** Signs in again in the same browser, as someone must after joining finance or becoming an admin. */
-export async function signInAgain(app: INestApplication, s: Session & { email: string }): Promise<void> {
+export async function signInAgain(app: INestApplication, s: Session & { email: string }, roles: string[]): Promise<void> {
   const res = await s.agent.post('/auth/login').send({ email: s.email, password: PASSWORD }).expect(200);
-  await finishSignIn(app, s.agent, s.email, res.body);
+  await finishSignIn(app, s.agent, s.email, res.body, roles);
 }
 
 export async function registerCompany(app: INestApplication, company = 'Acme IT'): Promise<Session & { email: string }> {
@@ -71,7 +73,7 @@ export async function registerCompany(app: INestApplication, company = 'Acme IT'
     .post('/auth/register-company')
     .send({ companyName: company, adminName: 'Asha Admin', email, password: PASSWORD })
     .expect(201);
-  await finishSignIn(app, agent, email, res.body);
+  await finishSignIn(app, agent, email, res.body, ['ADMIN']);
   return { agent, id: res.body.userId, email };
 }
 
@@ -86,7 +88,7 @@ export async function invite(
   const token = new URL(created.body.inviteUrl as string).searchParams.get('token');
   const agent = request.agent(app.getHttpServer());
   const res = await agent.post('/auth/accept-invite').send({ token, password: PASSWORD }).expect(200);
-  await finishSignIn(app, agent, email, res.body);
+  await finishSignIn(app, agent, email, res.body, body.roles ?? []);
   return { agent, id: created.body.user.id, email };
 }
 

@@ -174,7 +174,7 @@ export class AuthService {
     if (updated.count !== 1) {
       throw new BadRequestException('This invite link has already been used');
     }
-    return this.enter(user);
+    return this.enter({ ...user, passwordHash });
   }
 
   async me(userId: string, tenantId: string) {
@@ -353,14 +353,16 @@ export class AuthService {
     return { ...user, passwordHash: user.passwordHash };
   }
 
-  sign(user: { id: string; tenantId: string }, secondStep: boolean): Promise<string> {
-    const payload: JwtPayload = { sub: user.id, tid: user.tenantId, ...(secondStep && { mfa: true }) };
+  sign(user: { id: string; tenantId: string }, secondStep: boolean, recovered = false): Promise<string> {
+    const payload: JwtPayload = { sub: user.id, tid: user.tenantId, ...(secondStep && { mfa: true }), ...(recovered && { rec: true }) };
     return this.jwt.signAsync(payload);
   }
 
   /** The password, invite or registration was right. Starts a session, or the second step. */
-  private async enter(user: { id: string; tenantId: string }): Promise<SignIn> {
+  private async enter(user: { id: string; tenantId: string; passwordHash: string | null }): Promise<SignIn> {
     const person = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, include: { twoStep: true } });
+    // Checking a password takes a moment, in which it can be changed to lock out whoever is signing in.
+    if (person.passwordHash !== user.passwordHash) throw new UnauthorizedException(STEP_OVER);
     const step = stepFor(person);
     if (!step) return { token: await this.sign(user, false), userId: user.id };
     await this.twoStep.begin(person, step);
@@ -370,24 +372,23 @@ export class AuthService {
   // These run before anyone is signed in, so they look across tenants.
   pendingStep(token: string | undefined) {
     return asSystem(async () => {
-      const user = await this.waiting(token);
-      return { step: stepFor(user), email: user.email };
+      const { user, step } = await this.waiting(token);
+      return { step, email: user.email };
     });
   }
 
   finishStep(token: string | undefined, code: string): Promise<SignIn> {
     return asSystem(async () => {
-      const user = await this.waiting(token);
-      const step = stepFor(user);
-      if (step) await this.twoStep.check(user, step, code);
-      return { token: await this.sign(user, !!step), userId: user.id };
+      const { user, step } = await this.waiting(token);
+      const { recovered } = await this.twoStep.check(user, step, code);
+      return { token: await this.sign(user, true, recovered), userId: user.id };
     });
   }
 
   resendCode(token: string | undefined): Promise<void> {
     return asSystem(async () => {
-      const user = await this.waiting(token);
-      if (stepFor(user) !== 'EMAIL') throw new BadRequestException('Enter the code from your authenticator app');
+      const { user, step } = await this.waiting(token);
+      if (step !== 'EMAIL') throw new BadRequestException('Enter the code from your authenticator app');
       await this.twoStep.assertNotLocked(user);
       if (!(await this.twoStep.emailCode(user))) throw new BadRequestException('We sent you a code less than a minute ago. Wait a moment before asking for another.');
     });
@@ -405,6 +406,9 @@ export class AuthService {
     }
     const user = await this.prisma.user.findFirst({ where: { id: payload.sub, tenantId: payload.tid }, include: { twoStep: true } });
     if (!user || user.status !== UserStatus.ACTIVE || issuedBefore(payload, user.passwordChangedAt) || issuedBefore(payload, user.twoStep?.changedAt)) throw over;
-    return user;
+    const step = stepFor(user);
+    // They left finance in the meantime: the password alone will do, so they enter it again.
+    if (!step) throw over;
+    return { user, step };
   }
 }

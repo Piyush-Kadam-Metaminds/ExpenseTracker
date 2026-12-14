@@ -1,8 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, Role } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { randomInt } from 'node:crypto';
 import { AuthUser } from '../common/auth-user';
-import { EMAIL_CODE_COOLDOWN_SECONDS, EMAIL_CODE_TTL_MINUTES, LOCKOUT_MINUTES, MAX_WRONG_CODES, RECOVERY_CODES, sha256Hex, STEP_TTL_MINUTES } from '../common/security';
+import { EMAIL_CODE_COOLDOWN_SECONDS, EMAIL_CODE_TTL_MINUTES, LOCKOUT_MINUTES, MAX_WRONG_CODES, RECOVERED_MINUTES, RECOVERY_CODES, sha256Hex, STEP_TTL_MINUTES } from '../common/security';
 import { matchTotp, randomBase32 } from '../common/totp';
 import { needsTwoSteps, StepMethod } from '../common/two-step';
 import { ownedBy, Vault } from '../common/vault';
@@ -13,6 +13,8 @@ import { PrismaService } from '../prisma/prisma.service';
 const ISSUER = 'IT Expense Tracker';
 const ago = (ms: number) => new Date(Date.now() - ms);
 const LOCKED = `Too many wrong codes. Try again in ${LOCKOUT_MINUTES} minutes.`;
+
+type Result = 'right' | 'wrong' | 'used';
 
 interface Person {
   id: string;
@@ -53,9 +55,11 @@ export class TwoStepService {
       data: { codeHash: this.hash(user, code), codeSentAt: new Date(), codeExpiresAt: new Date(Date.now() + EMAIL_CODE_TTL_MINUTES * 60_000) },
     });
     if (claimed.count === 0) return false;
-    await this.tell(user, 'Your sign-in code', [
+    // It can reach someone who never signed up: anyone can register with any address. So it takes
+    // nothing from the person who did, not even a name, and does not say that there is an account.
+    await this.tell({ email: user.email }, 'Your sign-in code', [
       `Your code is ${code}. It works once, for ${EMAIL_CODE_TTL_MINUTES} minutes.`,
-      'Nobody from your company or from us will ever ask you for it. If you are not signing in right now, someone else has your password: change it.',
+      'Nobody from your company or from us will ever ask you for it. If you did not ask for this code, you can ignore it. But if you do use IT Expense Tracker, change your password: someone else has entered it.',
     ]);
     return true;
   }
@@ -63,35 +67,44 @@ export class TwoStepService {
   /**
    * Accepts one code or fails. Each try is taken before the check, as for passwords, so parallel
    * requests cannot guess more than MAX_WRONG_CODES times. Only a right code gives the tries back.
+   * Taking the last try also sets the lock, so nothing that happens in between can leave someone
+   * without tries and without an end to it.
    */
-  async check(user: Person, method: StepMethod, input: string): Promise<void> {
+  async check(user: Person, method: StepMethod, input: string): Promise<{ recovered: boolean }> {
     await this.row(user);
     const mine = { userId: user.id };
     await this.prisma.twoStep.updateMany({ where: { ...mine, lockedUntil: { lte: new Date() } }, data: { wrongCodes: 0, lockedUntil: null } });
-    const reserved = await this.prisma.twoStep.updateMany({ where: { ...mine, lockedUntil: null, wrongCodes: { lt: MAX_WRONG_CODES } }, data: { wrongCodes: { increment: 1 } } });
-    if (reserved.count === 0) throw new BadRequestException(LOCKED);
+    const take = async (wrongCodes: Prisma.IntFilter | number, lock?: Date) =>
+      (await this.prisma.twoStep.updateMany({ where: { ...mine, lockedUntil: null, wrongCodes }, data: { wrongCodes: { increment: 1 }, lockedUntil: lock } })).count === 1;
+    const early = await take({ lt: MAX_WRONG_CODES - 1 });
+    const last = !early && (await take(MAX_WRONG_CODES - 1, new Date(Date.now() + LOCKOUT_MINUTES * 60_000)));
+    if (!early && !last) throw new BadRequestException(LOCKED);
 
     const code = input.replace(/[\s-]/g, '').toUpperCase();
-    const right = method === 'EMAIL' ? await this.useEmailCode(user, code) : code.length === 6 ? await this.useAppCode(user, code) : await this.useRecoveryCode(user, code);
-    if (right) return;
-
-    const locked = await this.prisma.twoStep.updateMany({ where: { ...mine, lockedUntil: null, wrongCodes: { gte: MAX_WRONG_CODES } }, data: { lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60_000) } });
-    if (locked.count === 0) throw new BadRequestException(method === 'EMAIL' ? 'That code is not right or has run out. Use the code from the newest email.' : 'That code is not right. Enter the one your app shows now.');
-    await this.tell(user, 'Someone tried to sign in to your account', [
-      `Someone entered your password, then ${MAX_WRONG_CODES} wrong codes. Signing in is blocked for ${LOCKOUT_MINUTES} minutes.`,
-      'If it was not you, your password is known to someone else: change it now.',
+    const result = method === 'EMAIL' ? await this.useEmailCode(user, code) : code.length === 6 ? await this.useAppCode(user, code) : await this.useRecoveryCode(user, code);
+    if (result === 'right') return { recovered: method === 'APP' && code.length !== 6 };
+    if (!last) {
+      if (result === 'used') throw new BadRequestException('That code was used already. Wait until your app shows the next one.');
+      throw new BadRequestException(method === 'EMAIL' ? 'That code is not right or has run out. Use the code from the newest email.' : 'That code is not right. Enter the one your app shows now.');
+    }
+    await this.tell({ email: user.email }, 'Someone tried to sign in to your account', [
+      `Someone entered the right password, then ${MAX_WRONG_CODES} wrong codes. Signing in is blocked for ${LOCKOUT_MINUTES} minutes.`,
+      'If you use IT Expense Tracker and it was not you, someone else knows your password: change it now.',
     ]);
     throw new BadRequestException(LOCKED);
   }
 
   async status(actor: AuthUser) {
     const row = await this.prisma.twoStep.findFirst({ where: { userId: actor.id, tenantId: actor.tenantId }, select: { appSecret: true, recoveryCodes: true } });
-    return { app: !!row?.appSecret, required: needsTwoSteps(actor.roles), recoveryCodesLeft: row?.recoveryCodes.length ?? 0 };
+    return { app: !!row?.appSecret, asksCode: !!row?.appSecret && !actor.recovered, required: needsTwoSteps(actor.roles), recoveryCodesLeft: row?.recoveryCodes.length ?? 0 };
   }
 
-  /** Before any change here, on top of the password: whoever has an app must prove they still do. */
+  /**
+   * Before any change here, on top of the password: whoever has an app must prove they still do.
+   * Not right after signing in with a recovery code. That was the proof, and it may have been the last.
+   */
   async confirmCurrent(actor: AuthUser, code: string | undefined): Promise<void> {
-    if (!(await this.status(actor)).app) return;
+    if (!(await this.status(actor)).asksCode) return;
     if (!code) throw new BadRequestException('Enter a code from your authenticator app, or a recovery code');
     await this.check(actor, 'APP', code);
   }
@@ -102,7 +115,7 @@ export class TwoStepService {
     await this.row(actor);
     await this.prisma.twoStep.updateMany({
       where: { userId: actor.id, tenantId: actor.tenantId },
-      data: { newSecret: this.vault.seal(ownedBy.authenticator(actor.tenantId, actor.id), { secret }), newSecretAt: new Date() },
+      data: { newSecret: this.vault.seal(ownedBy.authenticator(actor.tenantId, actor.id), { secret }), newSecretAt: new Date(), newTries: 0 },
     });
     const label = `${ISSUER}:${actor.email}`;
     return { secret, uri: `otpauth://totp/${encodeURIComponent(label)}?secret=${secret}&issuer=${encodeURIComponent(ISSUER)}` };
@@ -110,17 +123,25 @@ export class TwoStepService {
 
   /** Turns the app on and gives the recovery codes, which are shown only this once. */
   async acceptApp(actor: AuthUser, code: string): Promise<string[]> {
+    const over = new BadRequestException('This key has run out. Start again.');
+    const mine = { userId: actor.id, tenantId: actor.tenantId };
     const row = await this.row(actor);
     const secret = row.newSecret && row.newSecretAt && row.newSecretAt > ago(STEP_TTL_MINUTES * 60_000) ? this.secretIn(actor, row.newSecret) : null;
-    if (!secret) throw new BadRequestException('This key has run out. Start again.');
+    if (!secret) throw over;
+    // This asks for no password, so a stolen session must not be able to guess its way in.
+    const tried = await this.prisma.twoStep.updateMany({ where: { ...mine, newSecret: row.newSecret, newTries: { lt: MAX_WRONG_CODES } }, data: { newTries: { increment: 1 } } });
+    if (tried.count === 0) throw over;
     const counter = matchTotp(secret, code.replace(/\s/g, ''));
     if (counter === null) throw new BadRequestException("That code is not right. Enter the one your app shows now, and check that your phone's clock is set automatically.");
     const codes = recoveryCodes();
-    const res = await this.prisma.twoStep.updateMany({
-      where: { userId: actor.id, tenantId: actor.tenantId, newSecret: row.newSecret },
-      data: { appSecret: row.newSecret, newSecret: null, newSecretAt: null, lastCounter: counter, recoveryCodes: codes.map((c) => hashRecovery(c)), codeHash: null, changedAt: new Date() },
+    await this.prisma.$transaction(async (tx) => {
+      const res = await tx.twoStep.updateMany({
+        where: { ...mine, newSecret: row.newSecret },
+        data: { appSecret: row.newSecret, newSecret: null, newSecretAt: null, lastCounter: counter, recoveryCodes: codes.map((c) => hashRecovery(c)), codeHash: null, changedAt: new Date() },
+      });
+      if (res.count !== 1) throw over;
+      await this.forgetDevices(tx, actor);
     });
-    if (res.count !== 1) throw new BadRequestException('This key has run out. Start again.');
     await this.tell(actor, 'Your authenticator app is set up', ['From now on, signing in needs a code from your authenticator app. Other devices have been signed out.', 'If it was not you, tell your admin now.']);
     return codes;
   }
@@ -134,7 +155,7 @@ export class TwoStepService {
   }
 
   async removeApp(actor: AuthUser): Promise<void> {
-    await this.forgetApp(this.prisma, actor);
+    await this.prisma.$transaction((tx) => this.forgetApp(tx, actor));
     await this.tell(actor, 'Your authenticator app was removed', [
       needsTwoSteps(actor.roles) ? 'Signing in now needs a code that we email to you.' : 'Signing in now needs only your password.',
       'If it was not you, tell your admin now.',
@@ -147,50 +168,53 @@ export class TwoStepService {
     if (!user) throw new NotFoundException('Employee not found');
     if (id === actor.id) throw new BadRequestException('Change your own sign-in on your account page');
     if (!user.twoStep?.appSecret) throw new BadRequestException('This person has no authenticator app');
-    await this.prisma.$transaction(async (tx) => {
-      await this.forgetApp(tx, user);
-      await tx.pushDevice.deleteMany({ where: { tenantId: user.tenantId, userId: user.id } });
-    });
+    await this.prisma.$transaction((tx) => this.forgetApp(tx, user));
     await this.tell(user, 'Your authenticator app was removed', [
-      `${actor.name} removed the authenticator app from your account, and signed you out everywhere. ${user.roles.some((r) => r === Role.FINANCE || r === Role.ADMIN) ? 'Signing in now needs a code that we email to you.' : 'Signing in now needs only your password.'}`,
+      `${actor.name} removed the authenticator app from your account, and signed you out everywhere. ${needsTwoSteps(user.roles) ? 'Signing in now needs a code that we email to you.' : 'Signing in now needs only your password.'}`,
       'You can set up an app again on your account page. If you did not ask for this, tell your company now.',
     ]);
   }
 
-  private async forgetApp(db: Pick<Prisma.TransactionClient, 'twoStep'>, user: { id: string; tenantId: string }): Promise<void> {
-    await db.twoStep.updateMany({
+  private async forgetApp(tx: Prisma.TransactionClient, user: { id: string; tenantId: string }): Promise<void> {
+    await this.forgetDevices(tx, user);
+    await tx.twoStep.updateMany({
       where: { userId: user.id, tenantId: user.tenantId },
       data: { appSecret: null, newSecret: null, newSecretAt: null, recoveryCodes: [], wrongCodes: 0, lockedUntil: null, changedAt: new Date() },
     });
   }
 
-  private async useEmailCode(user: Person, code: string): Promise<boolean> {
-    const res = await this.prisma.twoStep.updateMany({
-      where: { userId: user.id, codeHash: this.hash(user, code), codeExpiresAt: { gt: new Date() } },
-      data: { codeHash: null, codeSentAt: null, wrongCodes: 0 },
-    });
-    return res.count === 1;
+  /** Signing out everywhere includes approving from a notification, which needs no sign-in. */
+  private async forgetDevices(tx: Prisma.TransactionClient, user: { id: string; tenantId: string }): Promise<void> {
+    await tx.pushDevice.deleteMany({ where: { tenantId: user.tenantId, userId: user.id } });
   }
 
-  private async useAppCode(user: Person, code: string): Promise<boolean> {
+  private async useEmailCode(user: Person, code: string): Promise<Result> {
+    const res = await this.prisma.twoStep.updateMany({
+      where: { userId: user.id, codeHash: this.hash(user, code), codeExpiresAt: { gt: new Date() } },
+      data: { codeHash: null, codeSentAt: null, wrongCodes: 0, lockedUntil: null },
+    });
+    return res.count === 1 ? 'right' : 'wrong';
+  }
+
+  private async useAppCode(user: Person, code: string): Promise<Result> {
     const row = await this.prisma.twoStep.findUnique({ where: { userId: user.id } });
     const secret = row?.appSecret && this.secretIn(user, row.appSecret);
     const counter = secret ? matchTotp(secret, code, row.lastCounter) : null;
-    if (counter === null) return false;
+    if (counter === null) return secret && matchTotp(secret, code) !== null ? 'used' : 'wrong';
     // Compared again in the update, so the same code in two requests works once.
-    const res = await this.prisma.twoStep.updateMany({ where: { userId: user.id, appSecret: row!.appSecret, lastCounter: { lt: counter } }, data: { lastCounter: counter, wrongCodes: 0 } });
-    return res.count === 1;
+    const res = await this.prisma.twoStep.updateMany({ where: { userId: user.id, appSecret: row!.appSecret, lastCounter: { lt: counter } }, data: { lastCounter: counter, wrongCodes: 0, lockedUntil: null } });
+    return res.count === 1 ? 'right' : 'used';
   }
 
-  private async useRecoveryCode(user: Person, code: string): Promise<boolean> {
+  private async useRecoveryCode(user: Person, code: string): Promise<Result> {
     const row = await this.prisma.twoStep.findUnique({ where: { userId: user.id } });
     const hash = hashRecovery(code);
-    if (!row?.recoveryCodes.includes(hash)) return false;
+    if (!row?.recoveryCodes.includes(hash)) return 'wrong';
     const left = row.recoveryCodes.filter((h) => h !== hash);
-    const res = await this.prisma.twoStep.updateMany({ where: { userId: user.id, recoveryCodes: { equals: row.recoveryCodes } }, data: { recoveryCodes: left, wrongCodes: 0 } });
-    if (res.count !== 1) return false;
-    await this.tell(user, 'A recovery code was used', [`Someone used one of your recovery codes. ${left.length === 0 ? 'None are left' : `${left.length} left`}: you can make new ones on your account page.`, 'If it was not you, change your password and tell your admin now.']);
-    return true;
+    const res = await this.prisma.twoStep.updateMany({ where: { userId: user.id, recoveryCodes: { equals: row.recoveryCodes } }, data: { recoveryCodes: left, wrongCodes: 0, lockedUntil: null } });
+    if (res.count !== 1) return 'wrong';
+    await this.tell(user, 'A recovery code was used', [`Someone used one of your recovery codes. ${left.length === 0 ? 'None are' : `${left.length} ${left.length === 1 ? 'is' : 'are'}`} left. If you lost your phone, set up the app on a new one now: for ${RECOVERED_MINUTES} minutes after signing in with a recovery code, your account page asks only for your password.`, 'If it was not you, change your password and tell your admin now.']);
+    return 'right';
   }
 
   private secretIn(user: { id: string; tenantId: string }, sealed: string): string | null {
@@ -207,8 +231,8 @@ export class TwoStepService {
     return this.prisma.twoStep.findUniqueOrThrow({ where: { userId: user.id } });
   }
 
-  private tell(user: Person, subject: string, lines: string[]): Promise<void> {
-    return this.mail.send({ to: user.email, subject, ...renderEmail({ heading: subject, lines: [`Hi ${user.name},`, ...lines] }) });
+  private tell(user: { email: string; name?: string }, subject: string, lines: string[]): Promise<void> {
+    return this.mail.send({ to: user.email, subject, ...renderEmail({ heading: subject, lines: user.name ? [`Hi ${user.name},`, ...lines] : lines }) });
   }
 }
 

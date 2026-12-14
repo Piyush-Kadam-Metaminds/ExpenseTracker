@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { setRequestTenant } from '../prisma/tenant-context';
 import { AuthUser, issuedBefore, JwtPayload, SESSION_COOKIE } from './auth-user';
 import { IS_PUBLIC, ROLES } from './decorators';
+import { RECOVERED_MINUTES } from './security';
 import { stepFor } from './two-step';
 
 /**
@@ -55,9 +56,9 @@ export class AuthGuard implements CanActivate {
     }
     // Also for someone who became an admin or joined finance while signed in with a password alone.
     if (issuedBefore(payload, user.twoStep?.changedAt) || (stepFor(user) && !payload.mfa)) {
-      throw new UnauthorizedException('Your account now needs a second step to sign in. Sign in again.');
+      throw new UnauthorizedException('The way you sign in has changed. Sign in again.');
     }
-    req.user = { id: user.id, tenantId: user.tenantId, roles: user.roles, name: user.name, email: user.email, secondStep: payload.mfa === true };
+    req.user = { id: user.id, tenantId: user.tenantId, roles: user.roles, name: user.name, email: user.email, secondStep: payload.mfa === true, recovered: payload.rec === true && !issuedBefore(payload, new Date(Date.now() - RECOVERED_MINUTES * 60_000)) };
 
     const required = this.reflector.getAllAndOverride<Role[] | undefined>(ROLES, targets);
     if (required?.length && !required.some((r) => user.roles.includes(r))) {

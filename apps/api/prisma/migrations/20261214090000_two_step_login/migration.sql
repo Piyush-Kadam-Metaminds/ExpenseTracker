@@ -5,6 +5,7 @@ CREATE TABLE "TwoStep" (
     "appSecret" TEXT,
     "newSecret" TEXT,
     "newSecretAt" TIMESTAMP(3),
+    "newTries" INTEGER NOT NULL DEFAULT 0,
     "lastCounter" INTEGER NOT NULL DEFAULT 0,
     "recoveryCodes" TEXT[],
     "codeHash" TEXT,

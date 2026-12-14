@@ -81,11 +81,23 @@ describe('Two-step sign-in', () => {
   it('asks for a code after registering and after accepting an invite, so the address is known to work', async () => {
     const agent = browser();
     const email = uniqueEmail('new');
-    const res = await agent.post('/auth/register-company').send({ companyName: 'New', adminName: 'N', email, password: PASSWORD }).expect(201);
+    const res = await agent.post('/auth/register-company').send({ companyName: 'New', adminName: 'Win a prize', email, password: PASSWORD }).expect(201);
     expect(res.body.step).toBe('EMAIL');
     await agent.get('/auth/me').expect(401);
-    await finishSignIn(app, agent, email, res.body);
+    // It can land with someone who never signed up.
+    const sent = mail.sent.filter((m) => m.to === email).at(-1)!;
+    expect(sent.text).toMatch(/If you did not ask for this code, you can ignore it/);
+    expect(sent.text).not.toContain('Win a prize');
+    await finishSignIn(app, agent, email, res.body, ['ADMIN']);
     await agent.get('/auth/me').expect(200);
+
+    const invited = uniqueEmail('second');
+    const { inviteUrl } = (await admin.agent.post('/users').send({ name: 'Second', email: invited, roles: ['ADMIN'] }).expect(201)).body as { inviteUrl: string };
+    const second = browser();
+    const accepted = await second.post('/auth/accept-invite').send({ token: new URL(inviteUrl).searchParams.get('token'), password: PASSWORD }).expect(200);
+    await second.get('/auth/me').expect(401);
+    await finishSignIn(app, second, invited, accepted.body, ['ADMIN']);
+    await second.get('/auth/me').expect(200);
   });
 
   it('takes each emailed code once, only the newest, and for ten minutes', async () => {
@@ -123,7 +135,38 @@ describe('Two-step sign-in', () => {
     expect(subjects(p.email)).not.toContain('Your sign-in code');
     await prisma.twoStep.update({ where: { userId: p.id }, data: { lockedUntil: new Date(Date.now() - 1000), codeSentAt: null } });
     const after = await password(p.email);
-    await code(after.agent, takeCode(app, p.email));
+    const good = takeCode(app, p.email);
+    // The last try counts like the others when it is right, and the lock goes with it.
+    for (let i = 0; i < 4; i++) await code(after.agent, wrong(good), 400);
+    await code(after.agent, good);
+    expect(await prisma.twoStep.findUniqueOrThrow({ where: { userId: p.id } })).toMatchObject({ wrongCodes: 0, lockedUntil: null });
+  });
+
+  it('never leaves someone without tries and without an end to the lock', async () => {
+    const p = await person('Fin', 'FINANCE');
+    const { agent } = await password(p.email);
+    const right = takeCode(app, p.email);
+    const states = await Promise.all([
+      ...Array.from({ length: 5 }, () => code(agent, wrong(right), 400)),
+      ...Array.from({ length: 20 }, () => prisma.twoStep.findUniqueOrThrow({ where: { userId: p.id } })),
+    ]);
+    expect(states.filter((s) => 'wrongCodes' in s && s.wrongCodes >= 5 && !s.lockedUntil)).toEqual([]);
+    expect((await prisma.twoStep.findUniqueOrThrow({ where: { userId: p.id } })).lockedUntil).not.toBeNull();
+  });
+
+  it('does not let a sign-in with the old password go on after it was changed', async () => {
+    const p = await person('Fin', 'FINANCE');
+    const { passwordHash } = await prisma.user.findUniqueOrThrow({ where: { id: admin.id } });
+    const statuses: number[] = [];
+    // The change lands at different moments of the slow password check.
+    for (const ms of [20, 60, 100, 140]) {
+      const before = await prisma.user.findUniqueOrThrow({ where: { id: p.id } });
+      const login = browser().post('/auth/login').send({ email: p.email, password: PASSWORD });
+      const [res] = await Promise.all([login.then((r) => r), new Promise((r) => setTimeout(r, ms)).then(() => prisma.user.update({ where: { id: p.id }, data: { passwordHash } }))]);
+      statuses.push(res.status);
+      await prisma.user.update({ where: { id: p.id }, data: { passwordHash: before.passwordHash } });
+    }
+    expect(statuses).toContain(401);
   });
 
   it('ends a session without a second step when the person joins finance', async () => {
@@ -148,7 +191,7 @@ describe('Two-step sign-in', () => {
     expect(uri).toBe(`otpauth://totp/${encodeURIComponent(`IT Expense Tracker:${p.email}`)}?secret=${secret}&issuer=IT%20Expense%20Tracker`);
     expect(new Set(recoveryCodes).size).toBe(10);
     expect(recoveryCodes.every((c) => /^([A-Z2-7]{4}-){3}[A-Z2-7]{4}$/.test(c))).toBe(true);
-    expect((await p.agent.get('/me/two-step').expect(200)).body).toEqual({ app: true, required: false, recoveryCodesLeft: 10 });
+    expect((await p.agent.get('/me/two-step').expect(200)).body).toEqual({ app: true, asksCode: true, required: false, recoveryCodesLeft: 10 });
     await other.agent.get('/auth/me').expect(401); // signed out, this one stays
     expect(subjects(p.email)).toContain('Your authenticator app is set up');
     const row = await prisma.twoStep.findUniqueOrThrow({ where: { userId: p.id } });
@@ -159,7 +202,8 @@ describe('Two-step sign-in', () => {
     expect(body.step).toBe('APP');
     expect(subjects(p.email)).not.toContain('Your sign-in code');
     await agent.post('/auth/step/resend').expect(400);
-    await code(agent, now(secret), 400); // used to set it up
+    const again = await code(agent, now(secret), 400); // used to set it up
+    expect(again.body.message).toMatch(/used already|not right/); // not right, if 30 seconds have just begun
     await forgetUsed(p);
     const value = now(secret);
     const twice = await Promise.all([password(p.email), password(p.email)]);
@@ -178,6 +222,48 @@ describe('Two-step sign-in', () => {
     const renewed = (await p.agent.post('/me/two-step/recovery-codes').send({ currentPassword: PASSWORD, code: recoveryCodes[4] }).expect(200)).body.recoveryCodes as string[];
     await code((await password(p.email)).agent, recoveryCodes[5], 400);
     await code((await password(p.email)).agent, renewed[5]);
+  });
+
+  it('lets someone who signed in with their last recovery code move to a new phone, for a while', async () => {
+    const p = await person('Fin', 'FINANCE');
+    const { recoveryCodes } = await setUpApp(p);
+    const row = await prisma.twoStep.findUniqueOrThrow({ where: { userId: p.id } });
+    const last = recoveryCodes[0];
+    await prisma.twoStep.update({ where: { userId: p.id }, data: { recoveryCodes: [row.recoveryCodes[0]] } });
+    const { agent } = await password(p.email);
+    await code(agent, last);
+    expect((await agent.get('/me/two-step').expect(200)).body).toEqual({ app: true, asksCode: false, required: true, recoveryCodesLeft: 0 });
+    // Their other session, begun with the app, has proved nothing of the kind.
+    await p.agent.post('/me/two-step/app').send({ currentPassword: PASSWORD }).expect(400);
+    const { tid } = app.get(JwtService).decode<{ tid: string }>(/et_session=([^;]+)/.exec(agent.jar.getCookie('et_session', { path: '/', domain: '127.0.0.1', secure: false, script: false })!.toString())![1]);
+    const late = await app.get(JwtService).signAsync({ sub: p.id, tid, mfa: true, rec: true, iat: Math.floor(Date.now() / 1000) - 16 * 60 });
+    await prisma.twoStep.update({ where: { userId: p.id }, data: { changedAt: null } });
+    await request(app.getHttpServer()).post('/me/two-step/app').set('authorization', `Bearer ${late}`).send({ currentPassword: PASSWORD }).expect(400);
+    const { secret } = (await agent.post('/me/two-step/app').send({ currentPassword: PASSWORD }).expect(200)).body as { secret: string };
+    await agent.post('/me/two-step/app/confirm').send({ code: now(secret) }).expect(200);
+    expect((await agent.get('/me/two-step').expect(200)).body).toMatchObject({ asksCode: true, recoveryCodesLeft: 10 });
+  });
+
+  it('withdraws an offered key after five wrong codes, also in parallel', async () => {
+    const p = await person('Dev', 'EMPLOYEE');
+    const { secret } = (await p.agent.post('/me/two-step/app').send({ currentPassword: PASSWORD }).expect(200)).body as { secret: string };
+    const tries = await Promise.all(Array.from({ length: 20 }, () => p.agent.post('/me/two-step/app/confirm').send({ code: wrong(now(secret)) })));
+    expect(tries.filter((t) => /not right/.test(t.body.message)).length).toBe(5);
+    expect((await p.agent.post('/me/two-step/app/confirm').send({ code: now(secret) }).expect(400)).body.message).toMatch(/run out/);
+    await setUpApp(p); // a new offer has its own tries
+  });
+
+  it('turns notifications off on every device when the app is added or removed', async () => {
+    const p = await person('Dev', 'EMPLOYEE');
+    const { tenantId } = await prisma.user.findUniqueOrThrow({ where: { id: p.id } });
+    const device = () => prisma.pushDevice.create({ data: { tenantId, userId: p.id, endpoint: `https://push.example.test/${p.id}`, p256dh: 'x', auth: 'x', label: 'Phone' } });
+    await device();
+    const { secret } = await setUpApp(p);
+    expect(await prisma.pushDevice.count({ where: { userId: p.id } })).toBe(0);
+    await device();
+    await forgetUsed(p);
+    await p.agent.post('/me/two-step/app/remove').send({ currentPassword: PASSWORD, code: now(secret) }).expect(204);
+    expect(await prisma.pushDevice.count({ where: { userId: p.id } })).toBe(0);
   });
 
   it('asks for the password and a code before the app is replaced or removed', async () => {

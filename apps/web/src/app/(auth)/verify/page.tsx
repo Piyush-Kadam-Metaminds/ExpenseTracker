@@ -9,7 +9,7 @@ import { safeNext } from '@/lib/redirect';
 
 function VerifyForm() {
   const next = useSearchParams().get('next');
-  const [waiting, setWaiting] = useState<{ step: 'APP' | 'EMAIL' | null; email: string } | null>(null);
+  const [waiting, setWaiting] = useState<{ step: 'APP' | 'EMAIL'; email: string } | null>(null);
   const [over, setOver] = useState(false);
   const [recovery, setRecovery] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +23,7 @@ function VerifyForm() {
   }
 
   useEffect(() => {
-    api<{ step: 'APP' | 'EMAIL' | null; email: string }>('/auth/step').then(setWaiting).catch(failed);
+    api<{ step: 'APP' | 'EMAIL'; email: string }>('/auth/step').then(setWaiting).catch(failed);
   }, []);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {

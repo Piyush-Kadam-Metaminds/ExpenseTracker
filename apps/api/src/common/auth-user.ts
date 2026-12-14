@@ -9,6 +9,8 @@ export interface AuthUser {
   email: string;
   /** Signed in with a second step. Not set outside a request. */
   secondStep?: boolean;
+  /** Signed in with a recovery code a short time ago. */
+  recovered?: boolean;
 }
 
 export interface JwtPayload {
@@ -18,6 +20,8 @@ export interface JwtPayload {
   iat?: number;
   /** Signed in with a second step. */
   mfa?: boolean;
+  /** That step was a recovery code. */
+  rec?: boolean;
 }
 
 /** Whether a token is older than a change that ends earlier sessions. Tokens carry whole seconds. */

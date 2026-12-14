@@ -75,6 +75,13 @@ export class CreateExpenseDto {
   categoryId: string;
 
   @IsOptional() @IsUUID()
+  subcategoryId?: string | null;
+
+  /** Answers to the category's own fields, by key. Checked against the category. */
+  @IsOptional() @IsObject()
+  details?: Record<string, unknown>;
+
+  @IsOptional() @IsUUID()
   departmentId?: string;
 
   @IsOptional() @IsUUID()
@@ -90,7 +97,7 @@ export class CreateExpenseDto {
   gst?: GstDto | null;
 }
 
-/** Every field optional; send null for departmentId or projectId to clear it. */
+/** Every field optional; send null for departmentId, projectId or subcategoryId to clear it. */
 export class UpdateExpenseDto {
   @IsOptional() @Matches(DATE, { message: 'expenseDate must be YYYY-MM-DD' })
   expenseDate?: string;
@@ -104,8 +111,16 @@ export class UpdateExpenseDto {
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false }) @Min(0.01) @Max(MAX_AMOUNT)
   amount?: number;
 
+  /** A new category starts without sub-category and details, unless they are sent too. */
   @IsOptional() @IsUUID()
   categoryId?: string;
+
+  @IsOptional() @IsUUID()
+  subcategoryId?: string | null;
+
+  /** Sent as a whole: whatever is left out is cleared. */
+  @IsOptional() @IsObject()
+  details?: Record<string, unknown>;
 
   @ValidateIf((_o, v) => v !== null && v !== undefined) @IsUUID()
   departmentId?: string | null;

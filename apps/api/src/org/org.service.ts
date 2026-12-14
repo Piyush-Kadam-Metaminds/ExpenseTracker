@@ -1,10 +1,23 @@
+import { randomBytes } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, UserStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateDepartmentDto, CreateProjectDto, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
+import { CategoryField, fieldsOf } from './category-fields';
+import { CategoryFieldDto, CreateCategoryDto, CreateDepartmentDto, CreateProjectDto, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 
 const COMPANY_SELECT = { id: true, name: true, approvalSlaHours: true, emailApprovals: true, gstin: true } satisfies Prisma.TenantSelect;
-const CATEGORY_SELECT = { id: true, code: true, name: true, receiptRequiredAbove: true, gstCredit: true } satisfies Prisma.ExpenseCategorySelect;
+const CATEGORY_SELECT = {
+  id: true,
+  code: true,
+  name: true,
+  receiptRequiredAbove: true,
+  gstCredit: true,
+  glCode: true,
+  billable: true,
+  active: true,
+  fields: true,
+  subcategories: { select: { id: true, name: true, glCode: true, active: true }, orderBy: { name: 'asc' } },
+} satisfies Prisma.ExpenseCategorySelect;
 
 @Injectable()
 export class OrgService {
@@ -62,17 +75,43 @@ export class OrgService {
     return this.unique(() => this.prisma.project.update({ where: { id }, data: dto }));
   }
 
-  listCategories(tenantId: string) {
+  listCategories(tenantId: string, includeInactive: boolean) {
     return this.prisma.expenseCategory.findMany({
-      where: { tenantId, active: true },
+      where: { tenantId, ...(includeInactive ? {} : { active: true }) },
       orderBy: { name: 'asc' },
       select: CATEGORY_SELECT,
     });
   }
 
-  async updateCategory(tenantId: string, id: string, dto: UpdateCategoryDto) {
-    await this.exists(this.prisma.expenseCategory.findFirst({ where: { id, tenantId } }), 'Category');
-    return this.prisma.expenseCategory.update({ where: { id }, data: { gstCredit: dto.gstCredit }, select: CATEGORY_SELECT });
+  createCategory(tenantId: string, dto: CreateCategoryDto) {
+    return this.unique(() => this.prisma.expenseCategory.create({ data: { ...dto, tenantId }, select: CATEGORY_SELECT }));
+  }
+
+  updateCategory(tenantId: string, id: string, { fields, subcategories, ...dto }: UpdateCategoryDto) {
+    return this.unique(
+      () =>
+        this.prisma.$transaction(async (tx) => {
+          const category = await this.exists(tx.expenseCategory.findFirst({ where: { id, tenantId }, include: { subcategories: true } }), 'Category');
+          if (dto.active === false && (await tx.expenseCategory.count({ where: { tenantId, active: true, id: { not: id } } })) === 0) {
+            throw new BadRequestException('Keep at least one category in use');
+          }
+          const res = await tx.expenseCategory.updateMany({
+            // The list of fields is worked out from the one read above.
+            where: { id, tenantId, updatedAt: category.updatedAt },
+            // Set here too: Prisma skips an update without any other change, such as of sub-categories alone.
+            data: { updatedAt: new Date(), ...dto, ...(fields && { fields: mergeFields(fieldsOf(category), fields) as unknown as Prisma.InputJsonValue }) },
+          });
+          if (res.count !== 1) throw new ConflictException('Someone else changed this category a moment ago. Open it again');
+          const known = new Set(category.subcategories.map((s) => s.id));
+          for (const { id: subId, ...data } of subcategories ?? []) {
+            if (!subId) await tx.expenseSubcategory.create({ data: { ...data, tenantId, categoryId: id } });
+            else if (known.has(subId)) await tx.expenseSubcategory.update({ where: { id: subId }, data });
+            else throw new BadRequestException('Sub-category not found');
+          }
+          return tx.expenseCategory.findUniqueOrThrow({ where: { id }, select: CATEGORY_SELECT });
+        }),
+      'This category already has a sub-category with that name',
+    );
   }
 
   private async assertActivePerson(tenantId: string, userId: string) {
@@ -86,14 +125,32 @@ export class OrgService {
     return row;
   }
 
-  private async unique<T>(fn: () => Promise<T>): Promise<T> {
+  private async unique<T>(fn: () => Promise<T>, message = 'That code is already in use'): Promise<T> {
     try {
       return await fn();
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-        throw new ConflictException('That code is already in use');
+        throw new ConflictException(message);
       }
       throw e;
     }
   }
+}
+
+/** The new list, with the ones left out kept at the end, out of use: claims still hold answers to them. */
+function mergeFields(current: CategoryField[], sent: CategoryFieldDto[]): CategoryField[] {
+  const byKey = new Map(current.map((f) => [f.key, f]));
+  const merged = sent.map(({ key, label, type, required, options, active }): CategoryField => {
+    const existing = key === undefined ? undefined : byKey.get(key);
+    if (key !== undefined && !existing) throw new BadRequestException(`${label}: this field no longer exists. Open the category again`);
+    if (existing && existing.type !== type) throw new BadRequestException(`${label}: the kind of a field cannot change. Take it out of use and add a new one`);
+    return { key: existing?.key ?? `f_${randomBytes(5).toString('hex')}`, label, type, required, ...(type === 'CHOICE' && { options }), active };
+  });
+  const keys = merged.map((f) => f.key);
+  if (new Set(keys).size !== keys.length) throw new BadRequestException('A field is in the list twice');
+  const labels = merged.filter((f) => f.active).map((f) => f.label.toLowerCase());
+  if (new Set(labels).size !== labels.length) throw new BadRequestException('Two fields have the same name');
+  const all = [...merged, ...current.filter((f) => !keys.includes(f.key)).map((f) => ({ ...f, active: false }))];
+  if (all.length > 60) throw new BadRequestException('A category can have at most 60 fields, with those out of use. Use one of those again');
+  return all;
 }

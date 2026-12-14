@@ -27,7 +27,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Analytics | The Analytics page shows approved spend for any dates (up to five years) over time and by category, department, project, employee, merchant and client, beside the days just before; what is waiting for approval; the typical time to approve and to pay; who the company pays for cloud, software and hardware; and budgets against actual. Choosing any bar narrows everything, down to the claims. The view is in the address, so it can be bookmarked, and can be shown as tables. The figures download as a summary, and the claims as an expense or reimbursement register, in Excel and PDF; the registers also as CSV. Every file uses the page's dates, filters and access rules (reimbursements go by payment date), and the Excel and PDF files say what they cover | ANL-01, ANL-02, ANL-03 (no renewals), ANL-04 (no policy violation rate), ANL-05, ANL-06 |
 | Reports by email | Anyone can get a summary or register by email as PDF or Excel, each Monday or on the 1st from 7 am company time, for the week or month that just ended. It holds what they may see in Analytics on that day. Chosen on the account page, only for oneself | ANL-07 |
 | GST input report | Claims can hold the supplier's GSTIN, invoice number and CGST, SGST or IGST from the bill. For any dates, finance, admins and auditors see the GST on approved claims sorted into complete, to check (with the reason) and no credit, and the claims without GST details, with Excel, PDF and CSV. Finance and admins can complete approved claims of others. Admins set the company's GSTIN and which categories are claimed back | ANL-05 (GST input report), GST-compliant tax fields |
-| Categories | The ten IT categories are created for every new company | IT expense categories |
+| Categories | Every company starts with the ten IT categories, their usual sub-categories and the fields each asks for, such as seats and renewal date for software. Admins add, rename and retire categories, and set GL code, receipt limit, GST credit, billable by default, sub-categories and fields (text, number, date, month or a list), with the ones needed to submit. The register shows sub-category and GL code, and for finance the answers | EXP-05, ADM-03 (no policy rules yet), IT expense categories |
 | Audit log | What is added, changed or removed in claims, payments, budgets, people and settings, every step a claim takes and every sign-in, with the person, the time, their address, and what was there before and after. What was saved together, such as a payment batch with its claims, is one entry. Admins and auditors read it on the Audit log page and narrow it by date, person and subject. Nobody can change it through the app. Passwords, keys and bank details show only that they changed | ADM-06 |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
 
@@ -262,6 +262,20 @@ WHERE "userId" = (SELECT "id" FROM "User" WHERE "email" = 'person@company.exampl
 DELETE FROM "PushDevice" WHERE "userId" = (SELECT "id" FROM "User" WHERE "email" = 'person@company.example');
 ```
 
+### Category settings
+
+Run `prisma migrate deploy` with the API stopped, then switch the API and the web app together: the older claim form would hide the new fields, and a claim that needs them could not be submitted from it.
+
+Companies that exist already get the same sub-categories and fields, with nothing required, so drafts and claims on their way are not held up. In new companies, internet and mobile, cloud and client meeting claims need some of them. Admins can change both.
+
+To go back, switch both to the older version; the new columns stay unused. A claim that is moved to another category meanwhile keeps its old sub-category and answers. Before coming forward again, clear those as the owner:
+
+```sql
+SET app.system = 'on';
+UPDATE "Expense" e SET "subcategoryId" = NULL, "details" = '{}'
+FROM "ExpenseSubcategory" s WHERE s."id" = e."subcategoryId" AND s."categoryId" <> e."categoryId";
+```
+
 ### The audit log
 
 Database triggers write the log, in the same transaction as the change. So no code path can forget it, and a change that cannot be logged is not made. The API's role can only read it. A change or deletion by the owner is refused too, which stops mistakes. It cannot stop an owner who first switches the triggers off, so keep that login to very few people.
@@ -402,6 +416,10 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Excel and PDF files say "Paid" and "Personal card"; the CSV keeps codes such as `PAID` | People read the first two; other programs read the CSV |
 | 2026-12-14 | Finance and admins get codes by email from the first day; the authenticator app is their choice | The BRD allows both and asks for two steps for these roles. Email needs no setup, so it works from the first day for everyone whose address is right (see the deploy steps). It is weaker, because a password reset goes to the same mailbox; the account page says so |
 | 2026-12-14 | Someone with an app cannot fall back to an emailed code, only to a recovery code or a reset by another admin | A fallback to email would make the app no safer than email |
+| 2026-12-14 | Vendor and training provider are the claim's merchant, not extra fields. Cloud claims do name the provider | Asking twice gives two spellings; cloud spend must be compared by provider whoever sent the bill |
+| 2026-12-14 | Required fields are checked when a claim is submitted, not when a draft is saved | People start a claim from a receipt and finish it later |
+| 2026-12-14 | Fields, sub-categories and categories go out of use and are never deleted, and the kind of a field cannot change | Earlier claims keep their answers and stay readable |
+| 2026-12-14 | Only new companies start with required fields | A change on our side should not stop claims that were fine yesterday |
 | 2026-12-14 | Admins and auditors read the audit log, finance does not | It shows sign-ins and changes to people; the BRD gives managing people to admins, and viewing to auditors |
 | 2026-12-14 | The log holds who was signed in. Before that, such as on a blocked account or an invite, it says nobody was. An approval from an email or a notification is the exception: it is logged under the person it was sent to, and says how it was made | That link is meant to act for them; the others only lead to signing in |
 | 2026-12-14 | Looking at data is not logged, except downloading a bank file | The BRD asks for changes. Logging every page view would bury them |
@@ -442,7 +460,7 @@ These were settled by the working session and can be overruled.
 
 Must items come first, in the order we plan to build them. We went through the BRD's Must and Should items on 2026-12-14; the BRD stays the reference, and Could items are not listed.
 
-1. Fields for each category, such as seats and renewal date (EXP-05), and spending policy rules with live warnings on the form (EXP-13, ADM-03), with sub-categories and GL codes. These also give SaaS renewals (ANL-03) and the policy violation rate (ANL-04).
+1. Spending policy rules for each category, with live warnings on the form (EXP-13, ADM-03), and from them the policy violation rate (ANL-04). Then views of SaaS renewals, cloud spend by provider and hardware from the category fields (ANL-03).
 2. AI layer, starting with reading receipts (RCP-04, EXP-02), then questions in plain language (ANL-08) and the rest of the AI section.
 3. Grouping claims into one report, such as a trip (EXP-04), the missing-receipt declaration (RCP-06), and claims in a currency other than the company's (EXP-01).
 4. Google and Microsoft sign-in (AUTH-02), checking new passwords against known leaks (AUTH-04), changing an email address, and freeing an address that someone registered without ever confirming it.

@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { BudgetsService } from '../budgets/budgets.service';
 import { AuthUser } from '../common/auth-user';
 import { fromDateString, toDateString } from '../common/dates';
+import { CategoryField, Details, detailsText } from '../org/category-fields';
 import { PrismaService } from '../prisma/prisma.service';
 import { ClaimsQuery, NONE, RegisterQuery, SliceQuery } from './analytics.dto';
 import { assertRange, awaitingIn, CLIENT_KEY, daysIn, MERCHANT_KEY, Range, rangeBefore, reimbursedIn, scopeOf, spentIn, sqlDate, whereFor, zoneForSql } from './slice';
@@ -56,7 +57,7 @@ interface Beside {
 
 /** A claim of a register, as text. Dates are YYYY-MM-DD in the company's time zone. */
 export type RegisterRow = Record<
-  | 'date' | 'employee' | 'employeeCode' | 'department' | 'category' | 'projectCode' | 'project' | 'client' | 'billable' | 'merchant' | 'description'
+  | 'date' | 'employee' | 'employeeCode' | 'department' | 'category' | 'subcategory' | 'glCode' | 'details' | 'projectCode' | 'project' | 'client' | 'billable' | 'merchant' | 'description'
   | 'amount' | 'currency' | 'paidWith' | 'status' | 'submitted' | 'approved' | 'paid' | 'reference' | 'id',
   string | null
 >;
@@ -179,9 +180,10 @@ export class AnalyticsService {
       // claim, gets thousands and reads the whole list of people again for each. Hashing each small
       // table once is right for any number of claims.
       await tx.$executeRaw`SELECT set_config('enable_nestloop', 'off', true)`;
-      const rows = await tx.$queryRaw<RegisterRow[]>`
+      const found = await tx.$queryRaw<(Omit<RegisterRow, 'details'> & { fields: CategoryField[]; answers: Details })[]>`
         SELECT to_char(e."expenseDate", 'YYYY-MM-DD') AS "date", u."name" AS "employee", u."employeeCode" AS "employeeCode",
-               d."name" AS "department", c."name" AS "category", p."code" AS "projectCode", p."name" AS "project",
+               d."name" AS "department", c."name" AS "category", sc."name" AS "subcategory", coalesce(sc."glCode", c."glCode") AS "glCode",
+               c."fields" AS "fields", e."details" AS "answers", p."code" AS "projectCode", p."name" AS "project",
                CASE WHEN e."billable" THEN p."client" END AS "client", CASE WHEN e."billable" THEN 'Yes' ELSE 'No' END AS "billable",
                e."merchant", e."description", e."amount"::text AS "amount", e."currency", e."paymentMode"::text AS "paidWith", e."status"::text AS "status",
                ${localDay('submittedAt')} AS "submitted", ${localDay('decidedAt')} AS "approved", ${localDay('paidAt')} AS "paid",
@@ -189,10 +191,12 @@ export class AnalyticsService {
         ${FROM}
         JOIN "User" u ON u."id" = e."userId"
         JOIN "ExpenseCategory" c ON c."id" = e."categoryId"
+        LEFT JOIN "ExpenseSubcategory" sc ON sc."id" = e."subcategoryId"
         LEFT JOIN "Department" d ON d."id" = e."departmentId"
         WHERE ${whereFor(actor, scope, q, reimbursed ? reimbursedIn(q, timezone) : undefined)}
         ORDER BY ${reimbursed ? Prisma.sql`e."paidAt"` : Prisma.sql`e."expenseDate"`}, e."id"
         LIMIT ${max + 1}`;
+      const rows = found.map(({ fields, answers, ...row }): RegisterRow => ({ ...row, details: detailsText(fields, answers) || null }));
       return { rows, scope: scope.kind, ...(await this.described(tx, actor, q, rows[0]?.employee)) };
     });
   }

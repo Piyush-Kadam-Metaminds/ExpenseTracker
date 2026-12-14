@@ -4,6 +4,6 @@ export const AUDIT_KINDS = {
   payments: ['PaymentBatch', 'Payout', 'BankFile'],
   budgets: ['Budget'],
   people: ['User', 'TwoStep', 'BankAccount', 'Delegation', 'ReportSchedule', 'PushDevice'],
-  settings: ['Tenant', 'Department', 'Project', 'ExpenseCategory', 'ApprovalRule', 'ApprovalRuleStep', 'BankFileSetup'],
+  settings: ['Tenant', 'Department', 'Project', 'ExpenseCategory', 'ExpenseSubcategory', 'ApprovalRule', 'ApprovalRuleStep', 'BankFileSetup'],
 } as const;
 export type AuditKind = keyof typeof AUDIT_KINDS;

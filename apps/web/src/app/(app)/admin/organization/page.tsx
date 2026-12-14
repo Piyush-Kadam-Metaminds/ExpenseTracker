@@ -1,5 +1,7 @@
 'use client';
 
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Button, Card, ErrorBanner, Field, Input, LinkButton, PageHeader, Spinner } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
@@ -10,6 +12,7 @@ import type { Category, Department, Person, Project } from '@/lib/types';
 
 export default function OrganizationPage() {
   const { me } = useSession();
+  const router = useRouter();
   const [departments, setDepartments] = useState<Department[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -22,7 +25,7 @@ export default function OrganizationPage() {
     const [d, p, c, u] = await Promise.all([
       api<Department[]>('/departments'),
       api<Project[]>('/projects?includeInactive=true'),
-      api<Category[]>('/categories'),
+      api<Category[]>('/categories?includeInactive=true'),
       api<Person[]>('/users'),
     ]);
     setDepartments(d);
@@ -55,6 +58,20 @@ export default function OrganizationPage() {
     const formEl = e.currentTarget;
     const f = new FormData(formEl);
     if (await run(() => api('/departments', { body: { name: f.get('name'), code: f.get('code') } }))) formEl.reset();
+  }
+
+  async function addCategory(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    setBusy(true);
+    setError(null);
+    try {
+      const c = await api<Category>('/categories', { body: { name: f.get('name'), code: f.get('code') } });
+      router.push(`/admin/organization/categories/${c.id}`);
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
   }
 
   async function addProject(e: FormEvent<HTMLFormElement>) {
@@ -185,13 +202,14 @@ export default function OrganizationPage() {
         <Card className="p-6">
           <h2 className="text-sm font-semibold text-slate-900">Expense categories</h2>
           <p className="mt-1 text-sm text-slate-600">
-            The ten IT categories every company starts with, and when a receipt becomes mandatory.
+            Open one to change its name, GL code, receipt limit, sub-categories and what claims are asked.
             {usesGst && ' Tick the ones whose GST your company claims back; the GST report keeps the others apart. GST on meals, cabs and gifts can normally not be claimed. Ask your accountant.'}
           </p>
           <table className="mt-4 min-w-full text-sm">
             <thead className="text-left text-xs font-medium uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="py-2">Category</th>
+                <th className="py-2">GL code</th>
                 {usesGst && <th className="py-2 text-center">GST claimed back</th>}
                 <th className="py-2 text-right">Receipt required above</th>
               </tr>
@@ -199,7 +217,11 @@ export default function OrganizationPage() {
             <tbody className="divide-y divide-slate-100">
               {categories.map((c) => (
                 <tr key={c.id}>
-                  <td className="py-2 text-slate-900">{c.name}</td>
+                  <td className="py-2">
+                    <Link href={`/admin/organization/categories/${c.id}`} className="text-brand-700 hover:underline">{c.name}</Link>
+                    {!c.active && <span className="ml-2 text-xs text-slate-500">not in use</span>}
+                  </td>
+                  <td className="py-2 text-slate-600">{c.glCode ?? '–'}</td>
                   {usesGst && (
                     <td className="py-2 text-center">
                       <input
@@ -220,6 +242,17 @@ export default function OrganizationPage() {
               ))}
             </tbody>
           </table>
+          <form method="post" onSubmit={(e) => void addCategory(e)} className="mt-4 flex flex-wrap items-end gap-3">
+            <Field label="Name" className="min-w-40 flex-1">
+              <Input name="name" required maxLength={80} placeholder="Office rent" />
+            </Field>
+            <Field label="Code" className="w-40">
+              <Input name="code" required maxLength={30} placeholder="RENT" />
+            </Field>
+            <Button type="submit" variant="secondary" disabled={busy}>
+              Add category
+            </Button>
+          </form>
         </Card>
       </div>
     </>

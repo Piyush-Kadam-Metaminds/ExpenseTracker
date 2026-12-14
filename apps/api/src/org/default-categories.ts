@@ -1,0 +1,99 @@
+import type { Prisma } from '@prisma/client';
+import type { CategoryField, FieldType } from './category-fields';
+
+const field = (key: string, label: string, type: FieldType, required = false, options?: string[]): CategoryField => ({ key, label, type, required, ...(options && { options }), active: true });
+const PAID = ['Monthly', 'Quarterly', 'Yearly', 'One-time'];
+
+interface DefaultCategory {
+  code: string;
+  name: string;
+  gstCredit?: boolean;
+  subcategories: string[];
+  fields: CategoryField[];
+}
+
+/**
+ * The ten IT expense categories every new company starts with (BRD: IT expense categories).
+ * GST on meals, cabs and gifts can normally not be claimed back, so those start without credit; admins can change it.
+ * The BRD's vendor and provider are the claim's merchant, except for cloud, where spend is compared by provider.
+ * The category_fields migration gave companies from before it the same lists, with nothing required.
+ */
+export const DEFAULT_CATEGORIES: readonly DefaultCategory[] = [
+  {
+    code: 'INTERNET_MOBILE',
+    name: 'Internet and mobile bills',
+    subcategories: ['Home broadband', 'Mobile postpaid', 'Data card'],
+    fields: [field('billingMonth', 'Billing month', 'MONTH', true), field('connection', 'Connection or phone number', 'TEXT', true)],
+  },
+  {
+    code: 'FOOD_TRANSPORT',
+    name: 'Office food and transportation',
+    gstCredit: false,
+    subcategories: ['Team meals', 'Overtime meals', 'Cab', 'Fuel', 'Parking'],
+    fields: [field('attendees', 'Who was there (meals)', 'TEXT'), field('from', 'From (cab)', 'TEXT'), field('to', 'To (cab)', 'TEXT')],
+  },
+  {
+    code: 'HARDWARE',
+    name: 'Laptop and hardware purchases',
+    subcategories: ['Laptop', 'Monitor', 'Peripherals', 'Mobile device', 'Server hardware'],
+    fields: [field('assetTag', 'Asset tag', 'TEXT'), field('serialNumber', 'Serial number', 'TEXT'), field('warrantyEnd', 'Warranty ends', 'DATE'), field('assignedTo', 'Assigned to', 'TEXT')],
+  },
+  {
+    code: 'SOFTWARE',
+    name: 'Software subscriptions',
+    subcategories: ['SaaS seats', 'Annual licences', 'Plugins'],
+    fields: [field('plan', 'Plan', 'TEXT'), field('seats', 'Seats', 'NUMBER'), field('billingCycle', 'Billed', 'CHOICE', false, PAID), field('renewalDate', 'Renewal date', 'DATE'), field('owner', 'Who looks after it', 'TEXT')],
+  },
+  {
+    code: 'CLOUD',
+    name: 'Cloud services (AWS, Azure, GCP)',
+    subcategories: ['Compute', 'Storage', 'Database', 'Networking', 'Marketplace'],
+    fields: [
+      field('provider', 'Provider', 'CHOICE', true, ['AWS', 'Azure', 'GCP', 'Other']),
+      field('accountId', 'Account or subscription ID', 'TEXT', true),
+      field('billingMonth', 'Billing month', 'MONTH', true),
+      field('environment', 'Environment', 'CHOICE', false, ['Production', 'Development', 'Shared']),
+    ],
+  },
+  {
+    code: 'DEV_TOOLS',
+    name: 'Development tools and licenses',
+    subcategories: ['IDEs', 'CI/CD', 'Testing tools', 'API credits', 'Domains', 'SSL'],
+    fields: [field('seats', 'Seats', 'NUMBER'), field('billingCycle', 'Billed', 'CHOICE', false, PAID), field('renewalDate', 'Licence ends', 'DATE')],
+  },
+  {
+    code: 'TRAINING',
+    name: 'Employee training and certifications',
+    subcategories: ['Courses', 'Exam fees', 'Conferences', 'Books'],
+    fields: [field('certification', 'Course or certification', 'TEXT'), field('examDate', 'Exam date', 'DATE'), field('result', 'Result', 'CHOICE', false, ['Passed', 'Failed', 'Not known yet'])],
+  },
+  {
+    code: 'CLIENT_MEETING',
+    name: 'Client meeting expenses',
+    gstCredit: false,
+    subcategories: ['Client meals', 'Gifts', 'Venue'],
+    fields: [field('clientName', 'Client', 'TEXT', true), field('purpose', 'Purpose', 'TEXT', true), field('attendees', 'Who was there', 'TEXT')],
+  },
+  {
+    code: 'TRAVEL',
+    name: 'Business travel',
+    subcategories: ['Flights', 'Trains', 'Hotel', 'Local conveyance', 'Per diem', 'Visa'],
+    fields: [field('tripId', 'Trip ID', 'TEXT'), field('from', 'From', 'TEXT'), field('to', 'To', 'TEXT'), field('startDate', 'First day', 'DATE'), field('endDate', 'Last day', 'DATE'), field('purpose', 'Purpose', 'TEXT')],
+  },
+  {
+    // Project, client and billable are on every claim.
+    code: 'PROJECT',
+    name: 'Project-related expenses',
+    subcategories: ['Third-party services', 'Test devices', 'Project events', 'Courier'],
+    fields: [],
+  },
+];
+
+export async function createDefaultCategories(tx: Prisma.TransactionClient, tenantId: string): Promise<void> {
+  const created = await tx.expenseCategory.createManyAndReturn({
+    data: DEFAULT_CATEGORIES.map(({ subcategories: _later, fields, ...c }) => ({ ...c, fields: fields as unknown as Prisma.InputJsonValue, tenantId })),
+    select: { id: true, code: true },
+  });
+  const idOf = new Map(created.map((c) => [c.code, c.id]));
+  await tx.expenseSubcategory.createMany({ data: DEFAULT_CATEGORIES.flatMap((c) => c.subcategories.map((name) => ({ tenantId, categoryId: idOf.get(c.code)!, name }))) });
+}

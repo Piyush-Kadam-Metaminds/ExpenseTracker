@@ -84,7 +84,7 @@ function Analytics() {
   const pick = (d: SpendDimension) => (key: string) => narrow({ [FILTER[d]]: key });
 
   useEffect(() => {
-    Promise.all([api<Category[]>('/categories'), api<Department[]>('/departments'), api<Project[]>('/projects')])
+    Promise.all([api<Category[]>('/categories?includeInactive=true'), api<Department[]>('/departments'), api<Project[]>('/projects')])
       .then(([category, department, project]) => setRefs({ category, department, project }))
       .catch((e: unknown) => setError(errorMessage(e)));
   }, []);

@@ -1,6 +1,7 @@
-import { Transform } from 'class-transformer';
-import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { IsGstin } from '../common/gst';
+import { FIELD_TYPES, FieldType } from './category-fields';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const upperTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() : value);
@@ -58,10 +59,98 @@ export class UpdateCompanyDto {
   gstin?: string | null;
 }
 
-export class UpdateCategoryDto {
-  /** Whether the company claims back the GST on these expenses. */
+const emptyIsNull = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() || null : value);
+const LINE = /^\P{Cc}+$/u;
+const IsLabel = (label: string, max: number) => (target: object, key: string) => {
+  MaxLength(max, { message: `${label} can have at most ${max} characters` })(target, key);
+  Matches(LINE, { message: `${label} is needed, on one line` })(target, key);
+  Transform(trim)(target, key);
+};
+const IsGlCode = () => (target: object, key: string) => {
+  Matches(/^[\w][\w ./-]{0,29}$/, { message: 'A GL code has 1 to 30 letters, digits, spaces, or . / - _' })(target, key);
+  IsOptional()(target, key);
+  Transform(emptyIsNull)(target, key);
+};
+
+export class CategoryFieldDto {
+  /** Left out for a new field. */
+  @IsOptional() @IsString() @MaxLength(40)
+  key?: string;
+
+  @IsLabel('The name of a field', 60)
+  label: string;
+
+  @IsIn(FIELD_TYPES)
+  type: FieldType;
+
   @IsBoolean()
-  gstCredit: boolean;
+  required: boolean;
+
+  @ValidateIf((f: CategoryFieldDto) => f.type === 'CHOICE')
+  @IsArray() @ArrayMinSize(2, { message: 'A list needs at least 2 choices' }) @ArrayMaxSize(50) @ArrayUnique({ message: 'A choice is in the list twice' })
+  @Transform(({ value }: { value: unknown }) => (Array.isArray(value) ? value.map((v: unknown) => (typeof v === 'string' ? v.trim() : v)) : value))
+  @Matches(LINE, { each: true, message: 'A choice cannot be empty' }) @MaxLength(60, { each: true, message: 'A choice can have at most 60 characters' })
+  options?: string[];
+
+  @IsBoolean()
+  active: boolean;
+}
+
+export class SubcategoryDto {
+  /** Left out for a new one. */
+  @IsOptional() @IsUUID()
+  id?: string;
+
+  @IsLabel('The name of a sub-category', 60)
+  name: string;
+
+  @IsGlCode()
+  glCode?: string | null;
+
+  @IsBoolean()
+  active: boolean;
+}
+
+/** Whatever is left out stays as it is. */
+export class UpdateCategoryDto {
+  @ValidateIf(given) @IsLabel('The name', 80)
+  name?: string;
+
+  /** Null clears it. */
+  @IsGlCode()
+  glCode?: string | null;
+
+  /** A receipt is needed to submit a claim above this amount. */
+  @ValidateIf(given) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(999_999_999)
+  receiptRequiredAbove?: number;
+
+  /** Whether the company claims back the GST on these expenses. */
+  @ValidateIf(given) @IsBoolean()
+  gstCredit?: boolean;
+
+  /** Whether a new claim starts out billable to the client. */
+  @ValidateIf(given) @IsBoolean()
+  billable?: boolean;
+
+  /** One out of use cannot be chosen for new claims. */
+  @ValidateIf(given) @IsBoolean()
+  active?: boolean;
+
+  /** In the order of the form. Existing ones that are left out go out of use. */
+  @ValidateIf(given) @IsArray() @ArrayMaxSize(40) @ValidateNested({ each: true }) @Type(() => CategoryFieldDto)
+  fields?: CategoryFieldDto[];
+
+  /** Existing ones that are left out stay as they are. */
+  @ValidateIf(given) @IsArray() @ArrayMaxSize(100) @ArrayUnique((s: SubcategoryDto) => s?.name?.toLowerCase(), { message: 'A sub-category is in the list twice' }) @ValidateNested({ each: true }) @Type(() => SubcategoryDto)
+  subcategories?: SubcategoryDto[];
+}
+
+export class CreateCategoryDto {
+  @IsLabel('The name', 80)
+  name: string;
+
+  @Transform(upperTrim) @Matches(CODE, { message: CODE_MSG })
+  code: string;
 }
 
 export class UpdateProjectDto {

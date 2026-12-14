@@ -136,8 +136,8 @@ function Entry({ line, company }: { line: AuditLine; company: Company }) {
   const list = (
     <dl className="mt-1 space-y-0.5 text-slate-600">
       {changes.map((c) => (
-        <div key={c.field} className="flex flex-wrap gap-x-2">
-          <dt className="text-slate-500">{fieldLabel(c.field)}:</dt>
+        <div key={c.label ?? c.field} className="flex flex-wrap gap-x-2">
+          <dt className="text-slate-500">{c.label ?? fieldLabel(c.field)}:</dt>
           <dd className="min-w-0 break-words">{isChange || c.hidden ? auditChange(line.entity, c, company) : auditValue(line.entity, c.field, line.action === 'CREATED' ? c.to : c.from, company)}</dd>
         </div>
       ))}

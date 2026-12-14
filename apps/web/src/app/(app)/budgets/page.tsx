@@ -76,7 +76,7 @@ export default function BudgetsPage() {
     Promise.all([
       api<Department[]>('/departments'),
       api<Project[]>('/projects'),
-      api<Category[]>('/categories'),
+      api<Category[]>('/categories?includeInactive=true'),
       api<Ref[]>('/delegations/candidates'),
     ])
       .then(([departments, projects, categories, people]) =>
@@ -314,7 +314,7 @@ function BudgetEditor({ draft, setDraft, refs, busy, onSave }: { draft: Draft; s
               <Field label="Category">
                 <Select value={draft.categoryId} onChange={(e) => set({ categoryId: e.target.value })}>
                   <option value="">Any category</option>
-                  {refs.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  {refs.categories.map((c) => <option key={c.id} value={c.id}>{c.name}{c.active ? '' : ' (not in use)'}</option>)}
                 </Select>
               </Field>
               <Field label="Period">

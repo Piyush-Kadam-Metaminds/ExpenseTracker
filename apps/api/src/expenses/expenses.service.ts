@@ -12,6 +12,7 @@ import { FILERS } from '../common/roles';
 import { QueueTimeout, serializable } from '../common/serializable';
 import { cannotCover, delegatorsCoveredBy, hasOtherStep, inForceToday, StepParty } from '../delegations/active-delegations';
 import { NotificationsService } from '../notifications/notifications.service';
+import { checkDetails, Details, detailsOf, fieldsOf, missingDetails } from '../org/category-fields';
 import { PrismaService } from '../prisma/prisma.service';
 import { BulkApproveDto, CreateExpenseDto, ExpenseView, GstDto, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
 import { liveLink } from './live-link';
@@ -42,7 +43,8 @@ const LIST_SELECT = {
 } satisfies Prisma.ExpenseSelect;
 
 const DETAIL_INCLUDE = {
-  category: { select: { id: true, name: true, receiptRequiredAbove: true } },
+  category: { select: { id: true, name: true, receiptRequiredAbove: true, fields: true } },
+  subcategory: { select: { id: true, name: true } },
   department: { select: { id: true, name: true } },
   project: { select: { id: true, code: true, name: true } },
   user: { select: { id: true, name: true, email: true } },
@@ -181,6 +183,7 @@ export class ExpensesService {
     return {
       ...claim,
       expenseDate: toDateString(expense.expenseDate),
+      missingDetails: missingDetails(fieldsOf(expense.category), detailsOf(expense)),
       batch: payout && { ...payout.batch, payDate: toDateString(payout.batch.payDate) },
       coveredBy: await this.coveredBy(expense, steps),
       // Only for a waiting claim, and only to people deciding it or who see every budget anyway.
@@ -203,6 +206,7 @@ export class ExpensesService {
     const gst = gstFrom(dto.gst);
     assertGst(gst, amount, tenant);
     await this.assertRefs(actor.tenantId, dto.categoryId, dto.departmentId, dto.projectId);
+    const { details } = await this.detailsFor(actor.tenantId, dto.categoryId, dto);
 
     const owner = await this.prisma.user.findUniqueOrThrow({ where: { id: actor.id } });
     const expense = await this.prisma.$transaction(async (tx) => {
@@ -217,6 +221,8 @@ export class ExpensesService {
           ...gst,
           currency: tenant.baseCurrency,
           categoryId: dto.categoryId,
+          subcategoryId: dto.subcategoryId,
+          details: details ?? {},
           departmentId: dto.departmentId ?? owner.departmentId,
           projectId: dto.projectId,
           billable: dto.billable ?? false,
@@ -244,6 +250,9 @@ export class ExpensesService {
       dto.departmentId,
       dto.projectId === expense.projectId ? undefined : dto.projectId,
     );
+    const recategorized = dto.categoryId !== undefined && dto.categoryId !== expense.categoryId;
+    const { details } = await this.detailsFor(actor.tenantId, dto.categoryId ?? expense.categoryId, dto, recategorized ? undefined : expense);
+    const subcategoryId = dto.subcategoryId ?? (recategorized ? null : dto.subcategoryId);
 
     await this.prisma.$transaction(async (tx) => {
       const res = await tx.expense.updateMany({
@@ -255,6 +264,8 @@ export class ExpensesService {
           // The half of the GST check that was read before this must still be what is stored.
           ...(amount && !gst && { cgst: expense.cgst, sgst: expense.sgst, igst: expense.igst }),
           ...(gst && !amount && { amount: expense.amount }),
+          // The details and sub-category were checked against this category.
+          categoryId: expense.categoryId,
         },
         data: {
           expenseDate: dto.expenseDate ? new Date(`${dto.expenseDate}T00:00:00Z`) : undefined,
@@ -263,6 +274,8 @@ export class ExpensesService {
           amount,
           ...gst,
           categoryId: dto.categoryId,
+          subcategoryId,
+          details: details ?? (recategorized ? {} : undefined),
           departmentId: dto.departmentId,
           projectId: dto.projectId,
           billable: dto.billable,
@@ -338,6 +351,8 @@ export class ExpensesService {
           `A receipt is required for ${category.name} expenses above ${category.receiptRequiredAbove.toFixed(2)}`,
         );
       }
+      const missing = missingDetails(fieldsOf(category), detailsOf(expense));
+      if (missing.length > 0) throw new BadRequestException(`Fill in before submitting: ${missing.join(', ')}`);
       // Fixed here, so a claim cannot leave its department's budget by clearing the department.
       const departmentId = expense.departmentId ?? expense.user.departmentId;
       const over = await budgetsOver(tx, { ...expense, departmentId });
@@ -749,6 +764,26 @@ export class ExpensesService {
     if (expense.status === ExpenseStatus.SUBMITTED && covered.some((d) => d.id === expense.approverId)) return true;
     // Someone who acted on it earlier (a past approver) keeps read access.
     return (expense.events ?? []).some((e) => (e.actorId ?? e.actor?.id) === actor.id);
+  }
+
+  /** Checks the sub-category and the category's own fields. `current` is the claim when it stays in its category. */
+  private async detailsFor(
+    tenantId: string,
+    categoryId: string,
+    dto: { subcategoryId?: string | null; details?: Record<string, unknown> },
+    current?: { subcategoryId: string | null; details: Prisma.JsonValue },
+  ): Promise<{ details?: Details }> {
+    // One that went out of use stays valid on a claim that has it.
+    if (dto.subcategoryId && dto.subcategoryId !== current?.subcategoryId) {
+      const found = await this.prisma.expenseSubcategory.count({ where: { id: dto.subcategoryId, tenantId, categoryId, active: true } });
+      if (found === 0) throw new BadRequestException('Choose a sub-category of this category');
+    }
+    if (!dto.details) return {};
+    const fields = fieldsOf(await this.prisma.expenseCategory.findFirstOrThrow({ where: { id: categoryId, tenantId }, select: { fields: true } }));
+    const details = checkDetails(fields, dto.details);
+    // The form does not show answers to fields that went out of use, so it cannot clear them either.
+    const kept = fields.filter((f) => !f.active && current && detailsOf(current)[f.key] !== undefined).map((f) => [f.key, detailsOf(current!)[f.key]]);
+    return { details: { ...(Object.fromEntries(kept) as Details), ...details } };
   }
 
   private async assertRefs(

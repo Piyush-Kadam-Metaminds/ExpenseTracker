@@ -3,7 +3,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '@/lib/api';
 import { PAYMENT_MODE_LABEL, todayIn } from '@/lib/format';
-import type { Category, Department, Expense, PaymentMode, Project } from '@/lib/types';
+import type { Category, Department, Details, Expense, PaymentMode, Project } from '@/lib/types';
+import { DetailFields, detailsFrom } from './detail-fields';
 import { GstFields, gstFrom, hasGst, type GstValues } from './gst-fields';
 import { useSession } from './session';
 import { Button, ErrorBanner, Field, Input, Select, Spinner, Textarea } from './ui';
@@ -14,6 +15,8 @@ export interface ExpenseFormValues {
   description: string;
   amount: number;
   categoryId: string;
+  subcategoryId: string | null;
+  details: Details;
   departmentId: string | null;
   projectId: string | null;
   billable: boolean;
@@ -41,10 +44,14 @@ export function ExpenseForm({
   const [departments, setDepartments] = useState<Department[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [categoryId, setCategoryId] = useState(initial?.categoryId ?? '');
+  // Starts as the category says, until the person decides.
+  const [billable, setBillable] = useState<boolean | null>(initial?.billable ?? null);
+  const category = categories?.find((c) => c.id === categoryId);
   const usesGst = me.tenant.baseCurrency === 'INR';
 
   useEffect(() => {
-    Promise.all([api<Category[]>('/categories'), api<Project[]>('/projects?includeInactive=true'), api<Department[]>('/departments')])
+    Promise.all([api<Category[]>('/categories?includeInactive=true'), api<Project[]>('/projects?includeInactive=true'), api<Department[]>('/departments')])
       .then(([c, p, d]) => {
         setCategories(c);
         setProjects(p);
@@ -66,7 +73,9 @@ export function ExpenseForm({
           merchant: String(f.get('merchant')),
           description: String(f.get('description') ?? ''),
           amount: Number(f.get('amount')),
-          categoryId: String(f.get('categoryId')),
+          categoryId,
+          subcategoryId: (f.get('subcategoryId') as string) || null,
+          details: detailsFrom(category?.fields ?? [], f),
           departmentId: (f.get('departmentId') as string) || null,
           projectId: (f.get('projectId') as string) || null,
           billable: f.get('billable') === 'on',
@@ -99,17 +108,19 @@ export function ExpenseForm({
           <Input name="merchant" required maxLength={120} placeholder="e.g. Uber, AWS, Croma" defaultValue={initial?.merchant} />
         </Field>
         <Field label="Category">
-          <Select name="categoryId" required defaultValue={initial?.categoryId ?? ''}>
+          <Select name="categoryId" required value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
             <option value="" disabled>
               Choose a category
             </option>
-            {categories.map((c) => (
+            {categories.filter((c) => c.active || c.id === initial?.categoryId).map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
+                {c.active ? '' : ' (no longer in use)'}
               </option>
             ))}
           </Select>
         </Field>
+        <CategoryParts key={categoryId} category={category} initial={initial?.categoryId === categoryId ? initial : undefined} />
         <Field label="Project" hint="Needed for project and client costs.">
           <Select name="projectId" defaultValue={initial?.projectId ?? ''}>
             <option value="">No project</option>
@@ -141,7 +152,7 @@ export function ExpenseForm({
           </Select>
         </Field>
         <label className="flex items-center gap-2 self-end pb-2 text-sm text-slate-700">
-          <input type="checkbox" name="billable" defaultChecked={initial?.billable} className="h-4 w-4 rounded border-slate-300 text-brand-600" />
+          <input type="checkbox" name="billable" checked={billable ?? category?.billable ?? false} onChange={(e) => setBillable(e.target.checked)} className="h-4 w-4 rounded border-slate-300 text-brand-600" />
           Billable to the client
         </label>
       </div>
@@ -176,5 +187,24 @@ export function ExpenseForm({
         )}
       </div>
     </form>
+  );
+}
+
+/** What the chosen category asks for. Starts over when another one is chosen. */
+function CategoryParts({ category, initial }: { category?: Category; initial?: Expense }) {
+  if (!category) return null;
+  const subcategories = category.subcategories.filter((s) => s.active || s.id === initial?.subcategory?.id);
+  return (
+    <>
+      {subcategories.length > 0 && (
+        <Field label="Sub-category">
+          <Select name="subcategoryId" defaultValue={initial?.subcategory?.id ?? ''}>
+            <option value="">None</option>
+            {subcategories.map((s) => <option key={s.id} value={s.id}>{s.name}{s.active ? '' : ' (no longer in use)'}</option>)}
+          </Select>
+        </Field>
+      )}
+      <DetailFields fields={category.fields} initial={initial?.details} />
+    </>
   );
 }

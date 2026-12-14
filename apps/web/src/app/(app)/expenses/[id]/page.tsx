@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ExpenseForm } from '@/components/expense-form';
+import { detailText } from '@/components/detail-fields';
 import { GstFields, gstFrom, hasGst } from '@/components/gst-fields';
 import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, Spinner, StatusBadge, Textarea } from '@/components/ui';
@@ -96,7 +97,7 @@ function ExpenseDetail() {
             ) : (
               <>
                 <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
-                  <Detail label="Category">{expense.category.name}</Detail>
+                  <Detail label="Category">{expense.category.name}{expense.subcategory && ` · ${expense.subcategory.name}`}</Detail>
                   <Detail label="Amount">{money(expense.amount, expense.currency)}</Detail>
                   <Detail label="Project">{expense.project ? `${expense.project.code} · ${expense.project.name}` : '—'}</Detail>
                   <Detail label="Department">{expense.department?.name ?? '—'}</Detail>
@@ -119,6 +120,9 @@ function ExpenseDetail() {
                     </Detail>
                   )}
                   {expense.paymentReference && <Detail label="Payment reference">{expense.paymentReference}</Detail>}
+                  {expense.category.fields.filter((f) => expense.details[f.key] !== undefined).map((f) => (
+                    <Detail key={f.key} label={f.label}>{detailText(f, expense.details[f.key])}</Detail>
+                  ))}
                   <div className="sm:col-span-2">
                     <Detail label="Description">{expense.description || '—'}</Detail>
                   </div>
@@ -157,6 +161,10 @@ function ExpenseDetail() {
               Attach a receipt before submitting: {expense.category.name} claims above{' '}
               {money(expense.category.receiptRequiredAbove, expense.currency)} need one.
             </Notice>
+          )}
+
+          {p.canEdit && !editing && expense.missingDetails.length > 0 && (
+            <Notice>Edit the claim before submitting. Still needed: {expense.missingDetails.join(', ')}.</Notice>
           )}
 
           <Receipts expense={expense} busy={busy} act={act} />

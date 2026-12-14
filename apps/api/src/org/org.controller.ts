@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, ParseBoolPipe, ParseUUIDPipe, Patch, Post
 import { Role } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
-import { CreateDepartmentDto, CreateProjectDto, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
+import { CreateCategoryDto, CreateDepartmentDto, CreateProjectDto, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 import { OrgService } from './org.service';
 
 /** Reference data. Everyone in the company can read it (to fill an expense); admins change it. */
@@ -59,8 +59,17 @@ export class OrgController {
   }
 
   @Get('categories')
-  listCategories(@CurrentUser() u: AuthUser) {
-    return this.org.listCategories(u.tenantId);
+  listCategories(
+    @CurrentUser() u: AuthUser,
+    @Query('includeInactive', new ParseBoolPipe({ optional: true })) includeInactive?: boolean,
+  ) {
+    return this.org.listCategories(u.tenantId, includeInactive ?? false);
+  }
+
+  @Post('categories')
+  @Roles(Role.ADMIN)
+  createCategory(@CurrentUser() u: AuthUser, @Body() dto: CreateCategoryDto) {
+    return this.org.createCategory(u.tenantId, dto);
   }
 
   @Patch('categories/:id')

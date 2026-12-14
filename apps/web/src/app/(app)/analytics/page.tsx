@@ -173,6 +173,7 @@ function Analytics() {
           </Button>
         )}
         {me.tenant.baseCurrency === 'INR' && has('FINANCE', 'ADMIN', 'AUDITOR') && <Link href="/analytics/gst" className="ml-2 text-sm text-brand-700 hover:underline">GST input report</Link>}
+        {has('FINANCE', 'ADMIN', 'AUDITOR') && <Link href={`/analytics/it?period=${period}${period === 'custom' ? `&from=${range.from}&to=${range.to}` : ''}`} className="ml-2 text-sm text-brand-700 hover:underline">IT spend report</Link>}
         <label className="ml-auto flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={asTable} onChange={(e) => setAsTable(e.target.checked)} />
           Show as tables

@@ -90,6 +90,7 @@ export function ExpenseTable({
                 {showOwner && e.brokenRules > 0 && (
                   <span className="ml-2 whitespace-nowrap rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800 ring-1 ring-inset ring-amber-200">breaks {e.brokenRules === 1 ? 'a rule' : `${e.brokenRules} rules`}</span>
                 )}
+                {showOwner && e.billedNote?.look && <span className="mt-1 block max-w-md text-xs text-amber-800">{e.billedNote.text}</span>}
                 {approverId && e.approver && e.approver.id !== approverId && (
                   <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">for {e.approver.name}</span>
                 )}
@@ -97,6 +98,7 @@ export function ExpenseTable({
               <td className="px-4 py-3 text-slate-600">{e.category.name}</td>
               <td className="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums text-slate-900">
                 {money(e.amount, e.currency)}
+                {e.billedAmount && e.billedCurrency && <span className="block text-xs font-normal text-slate-500">{money(e.billedAmount, e.billedCurrency, 3)}</span>}
               </td>
               <td className="px-4 py-3">
                 <StatusBadge status={e.status} />

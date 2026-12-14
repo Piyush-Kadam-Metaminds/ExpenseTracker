@@ -19,13 +19,13 @@ export function GstFields({ initial }: { initial?: Gst }) {
         <Input name="invoiceNumber" autoComplete="off" spellCheck={false} className="uppercase" defaultValue={initial?.invoiceNumber ?? ''} />
       </Field>
       <div className="grid gap-5 sm:col-span-2 sm:grid-cols-3">
-        {([['cgst', 'CGST'], ['sgst', 'SGST or UTGST'], ['igst', 'IGST']] as const).map(([name, label]) => (
+        {([['cgst', 'CGST (INR)'], ['sgst', 'SGST or UTGST (INR)'], ['igst', 'IGST (INR)']] as const).map(([name, label]) => (
           <Field key={name} label={label}>
             <Input name={name} type="number" inputMode="decimal" min="0" max="10000000" step="0.01" defaultValue={tax(initial?.[name])} />
           </Field>
         ))}
       </div>
-      <p className="text-xs text-slate-500 sm:col-span-2">The amount of the claim includes this GST. A bill has either CGST and SGST, or only IGST.</p>
+      <p className="text-xs text-slate-500 sm:col-span-2">The amount of the claim includes this GST. Enter it in INR, also when the bill is in another currency. A bill has either CGST and SGST, or only IGST.</p>
     </div>
   );
 }

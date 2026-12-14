@@ -22,6 +22,8 @@ export interface AppEnv {
   approvalCheckMinutes: number;
   /** How often to look for reports to email; 0 turns it off. */
   reportCheckMinutes: number;
+  /** A service that speaks like https://api.frankfurter.dev/v2. Without one, people enter converted amounts themselves. */
+  ratesUrl?: string;
 }
 
 export interface PushEnv {
@@ -58,7 +60,15 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     push: pushEnv(source),
     approvalCheckMinutes: minutes(source, 'APPROVAL_CHECK_MINUTES'),
     reportCheckMinutes: minutes(source, 'REPORT_CHECK_MINUTES'),
+    ratesUrl: ratesUrl(source),
   };
+}
+
+function ratesUrl(source: NodeJS.ProcessEnv): string | undefined {
+  const value = source.EXCHANGE_RATES_URL;
+  if (!value) return undefined;
+  if (!/^https?:\/\/[^\s?#]+$/.test(value)) throw new Error('EXCHANGE_RATES_URL must be an http(s) address without ? or #');
+  return value.replace(/\/+$/, '');
 }
 
 function proxies(source: NodeJS.ProcessEnv): number {

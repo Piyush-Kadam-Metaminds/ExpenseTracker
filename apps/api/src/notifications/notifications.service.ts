@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, NotificationType, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
+import { billedNote } from '../common/billed';
+import { oneLine } from '../common/text';
 import { APPROVAL_LINK_DAYS, newToken } from '../common/security';
 import { mustOpenToApprove } from '../budgets/budget-control';
 import { BudgetRow, budgetsOver } from '../budgets/budget-usage';
@@ -19,6 +21,8 @@ interface Approvable {
   breaches: Breach[];
   /** Its receipt is declared missing. */
   noReceipt: boolean;
+  /** Its converted amount should be compared with the bill. */
+  oddRate: boolean;
   lastStep: boolean;
 }
 
@@ -41,7 +45,7 @@ const CLAIM_INCLUDE = {
 } satisfies Prisma.ExpenseInclude;
 type Claim = Prisma.ExpenseGetPayload<{ include: typeof CLAIM_INCLUDE }>;
 
-const describe = (e: Claim) => `${e.currency} ${e.amount.toFixed(2)} at ${e.merchant} (${e.category.name})`;
+const describe = (e: Claim) => `${e.currency} ${e.amount.toFixed(2)} at ${oneLine(e.merchant)} (${e.category.name})`;
 
 /**
  * Tells people when something needs them or has happened to their claim: an in-app entry and
@@ -338,8 +342,9 @@ export class NotificationsService {
   /** Asks these people to approve this one claim, with a link to do so where that is allowed. */
   private async askToApprove(e: Claim, notice: { type: NotificationType; title: string; lines: string[] }, told: { userId: string; lines: string[] }[]): Promise<void> {
     const broken = breachesOf(e);
-    const rules = broken.length > 0 ? [`Breaks ${broken.length === 1 ? 'a spending rule' : `${broken.length} spending rules`}:`, ...broken.map((b) => b.message)] : [];
+    const rules = broken.length > 0 ? [`Breaks ${broken.length === 1 ? 'a spending rule' : `${broken.length} spending rules`}:`, ...broken.map((b) => oneLine(b.message))] : [];
     const noReceipt = e.missingReceiptReason ? [`No receipt: ${e.missingReceiptReason}`] : [];
+    const billed = billedNote(e);
     const approve = told.length > 0 ? await this.approvable(e) : undefined;
     for (const r of told) {
       await this.deliver({
@@ -347,7 +352,7 @@ export class NotificationsService {
         userId: r.userId,
         type: notice.type,
         title: notice.title,
-        body: [describe(e), ...noReceipt, ...notice.lines, ...r.lines, ...rules].join('\n'),
+        body: [describe(e), ...(billed ? [billed.text] : []), ...noReceipt, ...notice.lines, ...r.lines, ...rules].join('\n'),
         link: `/expenses/${e.id}`,
         actionLabel: 'Review it',
         approve,
@@ -399,7 +404,7 @@ export class NotificationsService {
           await this.askToApprove(e, { type: NotificationType.EXPENSE_SUBMITTED, title: `${e.user.name} sent you an expense to approve`, lines: [`Part of the expense report “${report.title}”.`] }, [{ userId, lines: [...mine.lines] }]);
           continue;
         }
-        const look = (e: Claim) => [e.missingReceiptReason !== null && 'no receipt', breachesOf(e).length > 0 && 'breaks a spending rule'].filter(Boolean).join(', ');
+        const look = (e: Claim) => [e.missingReceiptReason !== null && 'no receipt', breachesOf(e).length > 0 && 'breaks a spending rule', billedNote(e)?.look && 'check the converted amount'].filter(Boolean).join(', ');
         const listed = mine.claims.slice(0, 10).map((e) => [describe(e), look(e)].filter(Boolean).join(': '));
         if (mine.claims.length > listed.length) listed.push(`and ${mine.claims.length - listed.length} more`);
         const total = mine.claims.reduce((sum, e) => sum.add(e.amount), new Prisma.Decimal(0));
@@ -542,8 +547,8 @@ export class NotificationsService {
   /** The same notice on the devices where this person turned notifications on. */
   private async toDevices(user: { id: string; roles: Role[] }, n: Notice) {
     for (const device of await this.push.devicesOf(n.tenantId, user.id)) {
-      // A notification has no room to explain an overrun, a broken rule or a missing receipt, so such a claim is opened first.
-      const approve = n.approve && n.approve.over.length + n.approve.breaches.length === 0 && !n.approve.noReceipt ? await this.approvalToken(user, n.approve, device.id) : undefined;
+      // A notification has no room to explain an overrun, a broken rule, a missing receipt or an odd amount, so such a claim is opened first.
+      const approve = n.approve && n.approve.over.length + n.approve.breaches.length === 0 && !n.approve.noReceipt && !n.approve.oddRate ? await this.approvalToken(user, n.approve, device.id) : undefined;
       this.push.send(device, {
         title: n.title,
         // Push services refuse messages over 4 KB.
@@ -568,6 +573,7 @@ export class NotificationsService {
         over: await this.prisma.$transaction((tx) => budgetsOver(tx, e)),
         breaches: breachesOf(e),
         noReceipt: e.missingReceiptReason !== null,
+        oddRate: billedNote(e)?.look ?? false,
         lastStep: later === 0,
       };
     } catch (err) {

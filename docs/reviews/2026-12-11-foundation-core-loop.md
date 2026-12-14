@@ -476,3 +476,21 @@ One round, one fresh reviewer (correctness and security, plus a harm check, beca
 | 11 | nit | Submitting an empty report said that everything is submitted; "Expense report of yours"; a count that could be old; the audit log did not name a deleted report | Fixed |
 | 12 | nit | A claim's history does not say that it was filed into a report, or that its report was deleted | Recorded: the audit log says both |
 | 13 | nit | Someone who covers for a colleague cannot tell from the message which claims are whose | Recorded: the Approvals list marks them |
+
+# Review record: claims for bills in other currencies (PR #29)
+
+One round, one fresh reviewer (correctness and security, plus a harm check, because it has a migration on the claims table and changes when a notification can approve), on commit 50b2c8b. "Fixed" means fixed in the commit "Fix what the review of other currencies found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Any edit asked for the rate again, so a service that was down refused the edit or lost the stored rate, and a corrected rate changed the amount | Fixed: the rate stays until the currency or date changes, in the API and the form, with a test. The service also gets 10 seconds instead of 4 |
+| 2 | must-fix | A merchant's name with a line break could forge the line "converted at the day's rate" in emails and notifications | Fixed: the name has to be on one line, and names saved earlier are put on one line in messages, with a test |
+| 3 | should-fix | Rates were cut to 8 decimals, which changed amounts of very small currencies | Fixed: 14 decimals, written out in full, with a test |
+| 4 | should-fix | An amount far below the rate was not marked | Fixed: more than 5% either way is, with a test |
+| 5 | should-fix | The GST fields did not say that they are in rupees | Fixed |
+| 6 | should-fix | The guide did not say that the migration waits for the claims table | Fixed |
+| 7 | should-fix | After going back and coming forward, a claim could show the rate of another day | Fixed: the guide has a statement that clears those |
+| 8 | should-fix | The form could show an amount 0.01 off what is saved | Fixed: it multiplies exactly, as the API does |
+| 9 | nit | The 5% was compared after rounding | Fixed, with a test |
+| 10 | nit | The new columns are in the middle of the CSV register, and the rate is text in Excel | Recorded: columns go beside what they explain, as earlier ones did, and have headings to read them by. Rates need more decimals than the amounts format |
+| 11 | nit | The page behind the email link did not stress an odd amount; the rate was not announced to screen readers; without a date the form kept "looking up" | Fixed |

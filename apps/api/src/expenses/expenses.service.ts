@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, PolicyEffect, Prisma, Role, UserStatus } from '@prisma/client';
+import { ApprovalStepStatus, Expense, ExpenseAction, ExpenseStatus, PolicyEffect, Prisma, Role, UserStatus } from '@prisma/client';
 import { buildChain } from '../approvals/approval-routing';
 import { activeFinanceIds, chainCanFinish, CoverageStep } from '../approvals/finance-coverage';
 import { addFinanceReview, assertNotBlocked, financeStep, needsFinance, nobodyInFinanceNow, Reasons } from '../budgets/budget-control';
@@ -8,6 +8,7 @@ import { BudgetsService } from '../budgets/budgets.service';
 import { moneyText } from '../analytics/report';
 import { AuthUser } from '../common/auth-user';
 import { fromDateString, isRealDate, toDateString, todayIn } from '../common/dates';
+import { Billed, billedNote, convert, isCurrency } from '../common/billed';
 import { assertGst, GstDetails } from '../common/gst';
 import { FILERS } from '../common/roles';
 import { QueueTimeout, serializable } from '../common/serializable';
@@ -16,7 +17,8 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { checkDetails, Details, detailsOf, fieldsOf, missingDetails, usableDetails } from '../org/category-fields';
 import { breachesOf, brokenRules, needsSignOff } from '../policies/policy-check';
 import { PrismaService } from '../prisma/prisma.service';
-import { BulkApproveDto, CheckExpenseDto, CreateExpenseDto, ExpenseView, GstDto, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
+import { RatesService } from '../rates/rates.service';
+import { BilledDto, BulkApproveDto, CheckExpenseDto, CreateExpenseDto, ExpenseView, GstDto, ListExpensesQuery, MAX_AMOUNT, PayDto, RateQuery, UpdateExpenseDto } from './expenses.dto';
 import { liveLink } from './live-link';
 
 /** Statuses in which the owner may still edit, attach receipts, delete or (re)submit. */
@@ -32,6 +34,9 @@ export const LIST_SELECT = {
   merchant: true,
   amount: true,
   currency: true,
+  billedAmount: true,
+  billedCurrency: true,
+  dayRate: true,
   status: true,
   billable: true,
   submittedAt: true,
@@ -48,8 +53,9 @@ export const LIST_SELECT = {
 } satisfies Prisma.ExpenseSelect;
 
 /** A claim as the lists show it. */
-export const listItem = ({ payout, policyFlags, ...e }: Prisma.ExpenseGetPayload<{ select: typeof LIST_SELECT }>) => ({
+export const listItem = ({ payout, policyFlags, dayRate, ...e }: Prisma.ExpenseGetPayload<{ select: typeof LIST_SELECT }>) => ({
   ...e,
+  billedNote: billedNote({ ...e, dayRate }),
   // How many spending rules it broke when it was submitted. A draft is checked when it is opened.
   brokenRules: EDITABLE.includes(e.status) ? 0 : breachesOf({ policyFlags }).length,
   expenseDate: toDateString(e.expenseDate),
@@ -102,6 +108,8 @@ const DETAIL_INCLUDE = {
 
 type Tx = Prisma.TransactionClient;
 
+const zero = new Prisma.Decimal(0);
+
 const needsReceipt = (e: { amount: Prisma.Decimal; category: { receiptRequiredAbove: Prisma.Decimal } }, receipts: number) => receipts === 0 && e.amount.gt(e.category.receiptRequiredAbove);
 const declarationRefused = (limit: Prisma.Decimal, currency: string) =>
   limit.lte(0) ? 'Your company does not accept claims without their receipt' : `Without its receipt, a claim can be at most ${moneyText(limit, currency)}`;
@@ -120,6 +128,7 @@ export class ExpensesService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly budgets: BudgetsService,
+    private readonly rates: RatesService,
   ) {}
 
   async list(actor: AuthUser, q: ListExpensesQuery) {
@@ -187,6 +196,8 @@ export class ExpensesService {
       missingDetails: missingDetails(fieldsOf(expense.category), detailsOf(expense)),
       // As things stand now while the owner can still change it, and else as it was submitted.
       breaches: canEdit ? await this.prisma.$transaction((tx) => brokenRules(tx, { ...expense, details: detailsOf(expense) })) : breachesOf({ policyFlags }),
+      dayRate: expense.dayRate?.toFixed() ?? null,
+      billedNote: billedNote(expense),
       batch: payout && { ...payout.batch, payDate: toDateString(payout.batch.payDate) },
       coveredBy: await this.coveredBy(expense, steps),
       // Only for a waiting claim, and only to people deciding it or who see every budget anyway.
@@ -201,6 +212,36 @@ export class ExpensesService {
         canPay: payable && (expense.status === ExpenseStatus.APPROVED || expense.status === ExpenseStatus.SCHEDULED),
       },
     };
+  }
+
+  /** For the form: what a bill in another currency comes to. */
+  async rate(actor: AuthUser, q: RateQuery) {
+    const { baseCurrency, timezone } = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { baseCurrency: true, timezone: true } });
+    assertExpenseDate(q.date, timezone);
+    if (!isCurrency(q.currency) || q.currency === baseCurrency) throw new BadRequestException('Choose another currency than the company\'s own');
+    return { rate: (await this.rates.rate(q.currency, baseCurrency, q.date))?.toFixed() ?? null };
+  }
+
+  /**
+   * The amount in the company's currency: as given, or the bill's at the day's rate. The rate that `before`
+   * has for the same currency and day stays, so an edit of something else neither changes the amount nor needs the service.
+   */
+  private async amounts(baseCurrency: string, date: string, dto: { amount?: number | null; billed?: BilledDto | null }, before?: Expense): Promise<Billed & { amount: Prisma.Decimal }> {
+    const given = typeof dto.amount === 'number' ? new Prisma.Decimal(dto.amount.toFixed(2)) : null;
+    if (!dto.billed) {
+      if (!given) throw new BadRequestException('Enter the amount');
+      return { amount: given, billedAmount: null, billedCurrency: null, dayRate: null };
+    }
+    const { currency } = dto.billed;
+    if (!isCurrency(currency)) throw new BadRequestException(`There is no currency ${currency}`);
+    if (currency === baseCurrency) throw new BadRequestException(`${currency} is the company's own currency. Enter only the amount`);
+    const billedAmount = new Prisma.Decimal(dto.billed.amount.toFixed(3));
+    const known = before?.billedCurrency === currency && toDateString(before.expenseDate) === date ? before.dayRate : null;
+    const dayRate = known ?? (await this.rates.rate(currency, baseCurrency, date));
+    const amount = given ?? (dayRate && convert(billedAmount, dayRate));
+    if (!amount) throw new BadRequestException(`There is no exchange rate for ${currency} on this day. Enter the amount in ${baseCurrency} that you paid`);
+    if (amount.lt(0.01) || amount.gt(MAX_AMOUNT)) throw new BadRequestException(`This comes to ${moneyText(amount, baseCurrency)}. A claim must be between 0.01 and ${moneyText(MAX_AMOUNT, baseCurrency)}`);
+    return { amount, billedAmount, billedCurrency: currency, dayRate };
   }
 
   /** For the form: the spending rules a claim would break as it is filled in so far. */
@@ -229,7 +270,7 @@ export class ExpensesService {
   async create(actor: AuthUser, dto: CreateExpenseDto) {
     const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
     assertExpenseDate(dto.expenseDate, tenant.timezone);
-    const amount = new Prisma.Decimal(dto.amount.toFixed(2));
+    const { amount, ...billed } = await this.amounts(tenant.baseCurrency, dto.expenseDate, dto);
     const gst = gstFrom(dto.gst);
     assertGst(gst, amount, tenant);
     await this.assertRefs(actor.tenantId, dto.categoryId, dto.departmentId, dto.projectId);
@@ -246,6 +287,7 @@ export class ExpensesService {
           merchant: dto.merchant,
           description: dto.description || null,
           amount,
+          ...billed,
           ...gst,
           currency: tenant.baseCurrency,
           categoryId: dto.categoryId,
@@ -268,7 +310,20 @@ export class ExpensesService {
     const expense = await this.ownedEditable(actor, id);
     const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
     if (dto.expenseDate) assertExpenseDate(dto.expenseDate, tenant.timezone);
-    const amount = typeof dto.amount === 'number' ? new Prisma.Decimal(dto.amount.toFixed(2)) : undefined;
+    const given = typeof dto.amount === 'number' ? new Prisma.Decimal(dto.amount.toFixed(2)) : undefined;
+    const date = dto.expenseDate ?? toDateString(expense.expenseDate);
+    let amount = given;
+    let billed: Billed | undefined;
+    if (dto.billed === null) billed = { billedAmount: null, billedCurrency: null, dayRate: null };
+    else if (dto.billed) ({ amount, ...billed } = await this.amounts(tenant.baseCurrency, date, dto, expense));
+    else if (expense.billedAmount && expense.billedCurrency && date !== toDateString(expense.expenseDate)) {
+      // Another day has another rate. The amount follows it, unless it was entered by hand.
+      const byRate = expense.dayRate !== null && expense.amount.eq(convert(expense.billedAmount, expense.dayRate));
+      ({ amount, ...billed } = await this.amounts(tenant.baseCurrency, date, {
+        amount: dto.amount ?? (byRate ? null : expense.amount.toNumber()),
+        billed: { currency: expense.billedCurrency, amount: expense.billedAmount.toNumber() },
+      }));
+    }
     const gst = dto.gst === undefined ? undefined : gstFrom(dto.gst);
     // Also when only the amount changes, because the GST is part of it.
     if (gst || amount) assertGst(gst ?? expense, amount ?? expense.amount, tenant);
@@ -287,6 +342,7 @@ export class ExpensesService {
       expense.missingReceiptReason !== null &&
       (recategorized ||
         (amount !== undefined && !amount.eq(expense.amount)) ||
+        (billed !== undefined && (billed.billedCurrency !== expense.billedCurrency || !(billed.billedAmount ?? zero).eq(expense.billedAmount ?? zero))) ||
         (dto.merchant !== undefined && dto.merchant !== expense.merchant) ||
         (dto.expenseDate !== undefined && dto.expenseDate !== toDateString(expense.expenseDate)));
 
@@ -302,6 +358,8 @@ export class ExpensesService {
           // The half of the GST check that was read before this must still be what is stored.
           ...(amount && !gst && { cgst: expense.cgst, sgst: expense.sgst, igst: expense.igst }),
           ...(gst && !amount && { amount: expense.amount }),
+          // The rate is of the day, the bill and the amount that were read before this.
+          ...((billed || expense.billedCurrency !== null) && { updatedAt: expense.updatedAt }),
           // The details and sub-category were checked against this category.
           categoryId: expense.categoryId,
         },
@@ -310,6 +368,7 @@ export class ExpensesService {
           merchant: dto.merchant,
           description: dto.description === undefined ? undefined : dto.description || null,
           amount,
+          ...billed,
           ...gst,
           categoryId: dto.categoryId,
           subcategoryId,
@@ -480,7 +539,8 @@ export class ExpensesService {
     const overBudget = over.length > 0 ? `Over the ${budgetNames(over)} budget` : undefined;
     const broken = breaches.length > 0 ? `Breaks ${breaches.length === 1 ? 'a spending rule' : `${breaches.length} spending rules`}: ${breaches.map((b) => b.message).join(' ')}` : undefined;
     const noReceipt = missingReceiptReason && `No receipt: ${missingReceiptReason}`;
-    const notes = [routed, overBudget, broken, noReceipt].filter(Boolean).join('\n') || undefined;
+    const note = billedNote(expense);
+    const notes = [routed, overBudget, broken, noReceipt, note?.look ? note.text : undefined].filter(Boolean).join('\n') || undefined;
     await this.log(tx, actor, id, ExpenseAction.SUBMITTED, expense.status, ExpenseStatus.SUBMITTED, notes);
   }
 

@@ -1,5 +1,6 @@
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateBy, ValidateIf, ValidateNested } from 'class-validator';
+import { isSupportedTimezone } from '../auth/auth.dto';
 import { IsGstin } from '../common/gst';
 import { FIELD_TYPES, FieldType } from './category-fields';
 
@@ -45,7 +46,37 @@ export class CreateProjectDto {
 /** Leaves out null, which IsOptional would let through to a column that needs a value. */
 const given = (_o: unknown, value: unknown) => value !== undefined;
 
+const LINE = /^[^\p{Cc}\p{Cs}]+$/u;
+const emptyIsNull = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() || null : value);
+
 export class UpdateCompanyDto {
+  @ValidateIf(given) @Transform(trim) @Matches(LINE, { message: 'Enter the name of the company, on one line' }) @MaxLength(120)
+  name?: string;
+
+  /** As registered, if that is another name. */
+  @IsOptional() @Transform(emptyIsNull) @Matches(LINE, { message: 'Write the registered name on one line' }) @MaxLength(200)
+  legalName?: string | null;
+
+  @IsOptional() @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() || null : value))
+  @Matches(/^[A-Z]{5}\d{4}[A-Z]$/, { message: 'That is not a valid PAN: 5 letters, 4 digits and a letter' })
+  pan?: string | null;
+
+  @IsOptional() @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() || null : value))
+  @Matches(/^[^\p{Cs}\p{Cc}]*(\n[^\p{Cs}\p{Cc}]*)*$/u, { message: 'The address has characters that cannot be used' }) @MaxLength(500)
+  address?: string | null;
+
+  /** 1 is January. */
+  @ValidateIf(given) @IsInt() @Min(1) @Max(12)
+  fiscalYearStartMonth?: number;
+
+  @ValidateIf(given) @IsString() @MaxLength(64)
+  @ValidateBy({ name: 'isTimezone', validator: { validate: (v) => typeof v === 'string' && isSupportedTimezone(v), defaultMessage: () => 'Unknown time zone' } })
+  timezone?: string;
+
+  /** The setup guide was gone through. It does not open by itself again. */
+  @ValidateIf(given) @IsIn([true])
+  setupDone?: true;
+
   /** Hours an approval may wait before it moves up; the reminder goes out at half. */
   @ValidateIf(given) @IsInt() @Min(2) @Max(720)
   approvalSlaHours?: number;
@@ -63,8 +94,6 @@ export class UpdateCompanyDto {
   receiptDeclarationUpTo?: number;
 }
 
-const emptyIsNull = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() || null : value);
-const LINE = /^[^\p{Cc}\p{Cs}]+$/u;
 const IsLabel = (label: string, max: number) => (target: object, key: string) => {
   MaxLength(max, { message: `${label} can have at most ${max} characters` })(target, key);
   Matches(LINE, { message: `${label} is needed, on one line` })(target, key);

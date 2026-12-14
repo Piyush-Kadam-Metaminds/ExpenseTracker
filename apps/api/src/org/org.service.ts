@@ -1,12 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, UserStatus } from '@prisma/client';
+import { BudgetPeriod, Prisma, UserStatus } from '@prisma/client';
 import { serializable } from '../common/serializable';
 import { PrismaService } from '../prisma/prisma.service';
 import { CategoryField, fieldsOf } from './category-fields';
 import { CategoryFieldDto, CreateCategoryDto, CreateDepartmentDto, CreateProjectDto, MAX_FIELDS, TOO_MANY_FIELDS, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 
-const COMPANY_SELECT = { id: true, name: true, approvalSlaHours: true, emailApprovals: true, gstin: true, receiptDeclarationUpTo: true } satisfies Prisma.TenantSelect;
+const COMPANY_SELECT = {
+  id: true, name: true, legalName: true, pan: true, address: true, baseCurrency: true, fiscalYearStartMonth: true, timezone: true, setupDoneAt: true,
+   approvalSlaHours: true, emailApprovals: true, gstin: true, receiptDeclarationUpTo: true,
+} satisfies Prisma.TenantSelect;
 const CATEGORY_SELECT = {
   id: true,
   code: true,
@@ -29,13 +32,25 @@ export class OrgService {
     return this.prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: COMPANY_SELECT });
   }
 
-  updateCompany(tenantId: string, dto: UpdateCompanyDto) {
-    return this.prisma.$transaction(async (tx) => {
+  updateCompany(tenantId: string, { setupDone, ...dto }: UpdateCompanyDto) {
+    return serializable(this.prisma, async (tx) => {
+      const before = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: COMPANY_SELECT });
+      const gstin = dto.gstin === undefined ? before.gstin : dto.gstin;
+      const pan = dto.pan === undefined ? before.pan : dto.pan;
+      // Characters 3 to 12 of a GSTIN are the PAN it was given for.
+      if ((dto.gstin || dto.pan) && gstin && pan && gstin.slice(2, 12) !== pan) {
+        throw new BadRequestException(`The GSTIN ${gstin} belongs to the PAN ${gstin.slice(2, 12)}, not to ${pan}. Check both`);
+      }
+      // Budgets keep the dates they were made with, so new ones would overlap them.
+      if (dto.fiscalYearStartMonth !== undefined && dto.fiscalYearStartMonth !== before.fiscalYearStartMonth
+        && (await tx.budget.count({ where: { tenantId, period: { in: [BudgetPeriod.QUARTER, BudgetPeriod.YEAR] } } })) > 0) {
+        throw new ConflictException('There are budgets for a quarter or a year already, so the first month of the fiscal year stays. Delete those budgets first');
+      }
       // Off means off for good: turning it on again must not bring back links already sent.
       if (dto.emailApprovals === false) await tx.approvalLink.deleteMany({ where: { tenantId } });
       return tx.tenant.update({
         where: { id: tenantId },
-        data: { approvalSlaHours: dto.approvalSlaHours, emailApprovals: dto.emailApprovals, gstin: dto.gstin, receiptDeclarationUpTo: dto.receiptDeclarationUpTo },
+        data: { ...dto, ...(setupDone && !before.setupDoneAt && { setupDoneAt: new Date() }) },
         select: COMPANY_SELECT,
       });
     });

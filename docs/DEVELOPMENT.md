@@ -10,7 +10,8 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | --- | --- | --- |
 | Login and registration | Company self-registration, email + password login, 12-character minimum, 15-minute lockout after 5 failed attempts, invite emails, password reset by email, change password; a password change or reset signs out every other session | AUTH-01 (for people who register a company, or are invited to finance or as an admin), AUTH-04 (no breach check yet), AUTH-05, AUTH-06 |
 | Two-step sign-in | Finance and admins always enter a code after their password: one we email, or from an authenticator app they set up on the account page. Everyone else can set up the app too. Ten recovery codes cover a lost phone, and another admin can reset the app on the People page. Registering a company, and accepting an invite to finance or as an admin, ends with the emailed code, so the address is known to work. Five wrong codes block signing in for 15 minutes and warn the person by email | AUTH-03 |
-| Organization | Company profile, departments, projects with client and billable flag | ORG-01 (no PAN or address), ORG-04 (no start and end dates) |
+| Organization | Company profile with registered name, PAN, GSTIN, address, fiscal year and time zone; departments, projects with client and billable flag | ORG-01, ORG-04 (no start and end dates) |
+| Setup guide | After registering, the admin goes through company details, departments, people, projects, categories, approvals and spending rules. Every step saves on its own and can be skipped; a line on every page leads back until the guide is finished, and it stays on the Organization page | ORG-02 |
 | Employees | Invite, edit, roles, reporting manager, deactivate (pending approvals move to the person's own manager). Admins can add up to 1,000 people at once from a CSV or Excel file: the People page first shows who would be added with their roles, and what to correct on which row, then adds everyone and emails their invites, or nobody while a row has a problem | EMP-01, EMP-02 (no phone number or cost centre), EMP-03 (not one person on several projects), EMP-04, EMP-06 |
 | Expenses | Create and delete drafts, edit drafts and sent-back claims, submit, status tracking, full history (a submitted claim can no longer be deleted). A bill in another currency is converted at the day's exchange rate, or the person enters what they paid; approvers see both | EXP-01, EXP-03, EXP-11, EXP-12 |
 | Expense reports | Claims that belong together, such as one trip or one month, under a title of the person's own, with their total and dates. Up to 50 claims, submitted together: all of them, or none with what is missing on which. The first approver of each claim gets one message for all of theirs and can approve them together; later steps are told claim by claim. Every claim keeps its own approval, rules and payment | EXP-04 |
@@ -364,6 +365,10 @@ UPDATE "Expense" SET "dayRate" = NULL WHERE "dayRate" IS NOT NULL AND "id" IN (
 );
 ```
 
+### Company details and the setup guide
+
+Apply the migration (`company_setup`), start the new API, then the new web app. The migration marks every company that exists as set up, so only new ones see the guide. The older API runs on the new table. To go back, switch the web app first, then the API; the new columns can stay. A company that registers while the older API runs sees the guide once the new one is back.
+
 ### Adding people from a file
 
 There is no migration. Start the new API, then the new web app; to go back, switch the web app first, then the API. People who were added stay.
@@ -585,15 +590,20 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Signing out or a new password turns notifications off; a session that merely runs out does not | Sessions last 8 hours, so notifications would otherwise stop every evening. If someone else signs in on that browser, the app stops the earlier person's and closes the ones still showing |
 | 2026-12-12 | The API sends only to the push services of Chrome, Firefox, Safari and Edge | The address comes from the browser, so anything else could aim the API at machines inside its own network |
 | 2026-12-12 | Approvals, submissions and the other checks that must not overlap take turns per company, in the API rather than with a database lock | They all read the same budget totals, so together they kept clashing and could run out of tries. A database lock would hold a connection for everyone waiting. With several API instances, one from each can still clash, and trying again covers that. One change waits 10 seconds at most, then the person is asked to try again. A turn lasts at most 2 seconds before the next may start alongside, so one stuck change does not stop the company; Postgres still refuses real clashes. Bulk approval starts no more claims after 18 seconds and says which it left. Very large budgets make each turn longer: with 300,000 claims on one budget, about 28 of 47 approvals sent at the same instant got through in 10 seconds |
+| 2026-12-14 | The setup guide can be left at any step, and nothing is locked until it is finished | Admins seldom have everything at hand on the first day |
+| 2026-12-14 | The guide saves to the same places as the Organization, People and Approval rules pages | There is one version of each form, and everything can be changed later |
+| 2026-12-14 | Everyone in the company can see its PAN, GSTIN and address | People need them when a shop makes out a bill to the company. They are on the company's invoices anyway |
+| 2026-12-14 | The PAN must be the one inside the GSTIN when both are there | The GSTIN contains it, so a difference is always a typing mistake |
+| 2026-12-14 | The first month of the fiscal year cannot change once there are budgets for a quarter or a year | Those budgets would cover other months than people agreed on |
 
 ## Known gaps, in planned order
 
-Must items come first, in the order we plan to build them. We went through the BRD's Must and Should items on 2026-12-14; the BRD stays the reference, and Could items are not listed.
+The pilot is planned for Friday 18 December 2026, on the web only. Items 2 to 4 are planned for it as far as they fit; the rest comes after. Must items come first, in the order we plan to build them. We went through the BRD's Must and Should items on 2026-12-14; the BRD stays the reference, and Could items are not listed.
 
 1. Spending rules that need a list kept elsewhere: an asset record for each hardware purchase, a check for two tools that do the same, and paying back training when someone leaves early.
 2. AI layer, starting with reading receipts (RCP-04, EXP-02), then questions in plain language (ANL-08) and the rest of the AI section.
 3. Google and Microsoft sign-in (AUTH-02), checking new passwords against known leaks (AUTH-04), changing an email address, and freeing an address that someone registered without ever confirming it.
-4. Setup wizard (ORG-02), cost centres (ADM-02), the admin's overview of open work (ADM-01), and the missing fields: company PAN and address (ORG-01), project start and end dates (ORG-04), phone number (EMP-02) and several projects for one person (EMP-03).
+4. Cost centres (ADM-02), the admin's overview of open work (ADM-01), a way to close company registration, and the missing fields: project start and end dates (ORG-04), phone number (EMP-02) and several projects for one person (EMP-03).
 5. Object storage with write-once retention for receipts (RCP-07), and the iOS and Android app with camera capture and cropping (RCP-02).
 6. Running it as a service: plans, seats and billing (ORG-06) and our own console (ADM-09). Open question for the product owner: should there be a limit on how many invites a company can send in a day? A new company can now invite 1,000 addresses at once, under a name it chooses.
 7. Changing the key for bank details and authenticator apps without asking everyone to set them up again, a retention rule for people who have left, and one for the audit log: the BRD asks for 8 years, and today it is kept for good. The log cannot be downloaded or searched for one record yet.

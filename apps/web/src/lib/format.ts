@@ -127,3 +127,5 @@ export const OVER_EFFECT: Record<BudgetControl, string> = {
   EXTRA_APPROVAL: 'Someone in finance must approve it.',
   BLOCK: 'It cannot be approved until finance raises the budget.',
 };
+
+export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

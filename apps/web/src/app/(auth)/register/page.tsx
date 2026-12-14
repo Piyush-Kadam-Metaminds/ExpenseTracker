@@ -32,7 +32,7 @@ export default function RegisterPage() {
           password: f.get('password'),
         },
       });
-      enter(signedIn, '/admin/organization');
+      enter(signedIn, '/admin/setup');
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
@@ -42,7 +42,7 @@ export default function RegisterPage() {
   return (
     <Card className="p-8">
       <h1 className="text-xl font-semibold text-slate-900">Register your company</h1>
-      <p className="mt-1 text-sm text-slate-600">You become the company admin. You can invite your team next.</p>
+      <p className="mt-1 text-sm text-slate-600">You become the company admin. A short guide then helps you set it up.</p>
       <form method="post" onSubmit={(e) => void onSubmit(e)} className="mt-6 space-y-4">
         <ErrorBanner message={error} />
         <Field label="Company name">

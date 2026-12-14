@@ -67,6 +67,8 @@ model Tenant {
   name                 String
   legalName            String?
   gstin                String?
+  pan                  String?  @db.VarChar(10)
+  address              String?  @db.VarChar(500)
   baseCurrency         String   @default("INR") @db.Char(3)
   fiscalYearStartMonth Int      @default(4)
   timezone             String   @default("Asia/Kolkata")
@@ -76,6 +78,8 @@ model Tenant {
   emailApprovals       Boolean  @default(true)
   // Up to this amount, a claim whose receipt is lost can be submitted with a reason. 0: never.
   receiptDeclarationUpTo Decimal @default(0) @db.Decimal(14, 2)
+  // When an admin finished the setup guide. Until then the app points admins to it.
+  setupDoneAt          DateTime?
   // The last payment batch number given out; batches count up from 1 in each company.
   lastBatchNumber      Int      @default(0)
   createdAt            DateTime @default(now())

@@ -53,6 +53,7 @@ describe('Spending rules', () => {
     const rules = async (s: Session) => (await list(s)).map((r) => `${r.category?.name}: ${r.kind} ${r.effect} ${r.limit ?? ''}`.trim()).sort();
     const rupees = await registerCompany(app, 'Rupees');
     expect(await rules(rupees)).toEqual([
+      'Cloud services (AWS, Azure, GCP): MONTH_JUMP WARN',
       'Cloud services (AWS, Azure, GCP): PROJECT_REQUIRED WARN',
       'Development tools and licenses: CLAIM_LIMIT WARN 50000',
       'Internet and mobile bills: MONTH_LIMIT WARN 1500',
@@ -65,6 +66,7 @@ describe('Spending rules', () => {
     const res = await agent.post('/auth/register-company').send({ companyName: 'Dollars', adminName: 'Ann', email, password: PASSWORD, baseCurrency: 'USD' }).expect(201);
     await finishSignIn(app, agent, email, res.body as { step?: string }, ['ADMIN']);
     expect(await rules({ agent, id: '' })).toEqual([
+      'Cloud services (AWS, Azure, GCP): MONTH_JUMP WARN',
       'Cloud services (AWS, Azure, GCP): PROJECT_REQUIRED WARN',
       'Internet and mobile bills: ONCE_A_MONTH WARN',
       'Project-related expenses: PROJECT_REQUIRED WARN',
@@ -126,6 +128,14 @@ describe('Spending rules', () => {
     await bad({ kind: 'UNIT_LIMIT', limit: 5 }, /divide the amount/);
     await bad({ kind: 'UNIT_LIMIT', limit: 5, categoryId: food.id, fieldKey: 'attendees' }, /number field/);
     await bad({ kind: 'ONCE_A_MONTH', categoryId: software.id, fieldKey: 'seats' }, /text field/);
+    await bad({ kind: 'MONTH_JUMP', categoryId: software.id }, /Enter the percentage/);
+    await bad({ kind: 'MONTH_JUMP', percent: 20 }, /Choose a category/);
+    await bad({ kind: 'MONTH_JUMP', percent: -1, categoryId: software.id }, /percent/);
+    const night = { kind: 'TIME_OF_DAY', categoryId: food.id, fieldKey: 'time', fromTime: '21:00', toTime: '06:00' };
+    for (const times of [{ toTime: null }, { toTime: '21:00' }]) await bad({ ...night, ...times }, /two different times/);
+    await bad({ ...night, toTime: '24:00' }, /HH:MM/);
+    await bad({ ...night, fieldKey: null }, /field with the time/);
+    await bad({ ...night, fieldKey: 'from' }, /time field/);
     const travel = cat('TRAVEL');
     await bad({ kind: 'ALLOWED_ANSWERS', answers: ['x'] }, /Choose the field/);
     await bad({ kind: 'ALLOWED_ANSWERS', categoryId: travel.id, fieldKey: 'travelClass' }, /at least one allowed answer/);
@@ -355,6 +365,101 @@ describe('Spending rules', () => {
     // One that was sent back no longer counts.
     await lead.agent.post(`/expenses/${first.id}/send-back`).send({ comment: 'Wrong bill' }).expect(200);
     expect(await check('INTERNET_MOBILE', bill('98765 43210'))).toEqual([]);
+  });
+
+  it('find a bill that is much higher than the month before', async () => {
+    const cloud = cat('CLOUD');
+    await add({ kind: 'MONTH_JUMP', percent: 20, categoryId: cloud.id, fieldKey: 'accountId' });
+    await admin.agent.patch(`/categories/${cloud.id}`).send({ receiptRequiredAbove: 9000 }).expect(200);
+    const bill = (billingMonth: string, amount: number, accountId = '1234-5678') => ({ amount, details: { provider: 'AWS', accountId, billingMonth } });
+    // Nothing to compare with yet. The bill is paid in November, like the next one.
+    expect(await check('CLOUD', bill('2026-12', 5000))).toEqual([]);
+    for (const amount of [600, 400]) await submit((await file('CLOUD', bill('2026-12', amount))).id);
+    expect(await check('CLOUD', bill('2027-01', 1200))).toEqual([]);
+    const jump = ['With this claim, January 2027 is more than 20% above December 2026 for the same “Account or subscription ID” (Cloud services (AWS, Azure, GCP)).'];
+    expect(await check('CLOUD', bill('2027-01', 1200.01))).toEqual(jump);
+    // What is filed for the month already counts too, also by a colleague and with the number written differently.
+    const part = await file('CLOUD', bill('2027-01', 700));
+    await submit(part.id);
+    expect(await check('CLOUD', bill('2027-01', 500, '12345678'), lead)).toEqual([]);
+    expect(await check('CLOUD', bill('2027-01', 501, '12345678'), lead)).toEqual(jump);
+    expect(await check('CLOUD', { ...bill('2027-01', 1200), id: part.id })).toEqual([]);
+    expect(await check('CLOUD', bill('2027-01', 5000, '999'))).toEqual([]);
+    expect(await check('CLOUD', bill('2027-02', 841))).toEqual([expect.stringContaining('February 2027 is more than 20% above January 2027')]);
+    expect(await check('CLOUD', bill('2027-01', 1, ''))).toEqual(['"Account or subscription ID" is empty. Each is compared with the month before (Cloud services (AWS, Azure, GCP)).']);
+
+    // By date and person where the category asks for neither.
+    await prisma.policyRule.deleteMany({});
+    const food = cat('FOOD_TRANSPORT');
+    await add({ kind: 'MONTH_JUMP', percent: 0, categoryId: food.id });
+    await submit((await file('FOOD_TRANSPORT', { expenseDate: '2026-10-31' })).id);
+    expect(await check('FOOD_TRANSPORT', { amount: 100, expenseDate: '2026-11-01' })).toEqual([]);
+    expect(await check('FOOD_TRANSPORT', { amount: 101, expenseDate: '2026-11-30' })).toEqual(['With this claim, November 2026 is above October 2026 (Office food and transportation).']);
+    expect(await check('FOOD_TRANSPORT', { amount: 101, expenseDate: '2026-11-30' }, lead)).toEqual([]);
+  });
+
+  it('compare a bill only with those that count', async () => {
+    const cloud = cat('CLOUD');
+    const [compute, storage] = ['Compute', 'Storage'].map((name) => cloud.subcategories.find((s) => s.name === name)!.id);
+    await admin.agent.patch(`/categories/${cloud.id}`).send({ receiptRequiredAbove: 9000 }).expect(200);
+    await add({ kind: 'MONTH_JUMP', percent: 20, effect: 'BLOCK', categoryId: cloud.id, subcategoryId: compute, fieldKey: 'accountId' });
+    const bill = (billingMonth: string, amount: number, subcategoryId = compute) => ({ amount, subcategoryId, details: { provider: 'AWS', accountId: '1234', billingMonth } });
+    const last = await file('CLOUD', bill('2026-12', 1000));
+    expect(await check('CLOUD', bill('2027-01', 5000))).toEqual([]);
+    await submit(last.id);
+    await submit((await file('CLOUD', bill('2026-12', 9000, storage))).id);
+    const jump = 'With this claim, January 2027 is more than 20% above December 2026 for the same “Account or subscription ID” (Compute).';
+    expect(await check('CLOUD', bill('2027-01', 5000))).toEqual([jump]);
+    expect(await check('CLOUD', bill('2027-01', 50000, storage))).toEqual([]);
+    const next = await file('CLOUD', bill('2027-01', 5000));
+    expect(message({ body: await submit(next.id, 400) })).toContain(jump);
+    for (const [status, counts] of [['SENT_BACK', false], ['REJECTED', false], ['PAID', true]] as const) {
+      await prisma.expense.update({ where: { id: last.id }, data: { status } });
+      expect(await check('CLOUD', bill('2027-01', 5000))).toEqual(counts ? [jump] : []);
+    }
+  });
+
+  it('see a jump between two bills in one report, whichever was written down first', async () => {
+    const cloud = cat('CLOUD');
+    await admin.agent.patch(`/categories/${cloud.id}`).send({ receiptRequiredAbove: 9000 }).expect(200);
+    await add({ kind: 'MONTH_JUMP', percent: 20, categoryId: cloud.id, fieldKey: 'accountId' });
+    const bill = (billingMonth: string, amount: number) => file('CLOUD', { amount, details: { provider: 'AWS', accountId: '1234', billingMonth } });
+    const [january, december] = [await bill('2027-01', 5000), await bill('2026-12', 1000)];
+    const { id } = (await dev.agent.post('/expense-reports').send({ title: 'Cloud' }).expect(201)).body as { id: string };
+    await dev.agent.post(`/expense-reports/${id}/expenses`).send({ expenseIds: [january.id, december.id] }).expect(200);
+    await dev.agent.post(`/expense-reports/${id}/submit`).expect(200);
+    expect((await get(january.id, lead)).breaches).toMatchObject([{ kind: 'MONTH_JUMP', message: expect.stringContaining('January 2027 is more than 20% above December 2026') }]);
+    expect((await get(december.id, lead)).breaches).toEqual([]);
+  });
+
+  it('keep what they found about the time, and a time can be required', async () => {
+    const food = cat('FOOD_TRANSPORT');
+    await add({ kind: 'TIME_OF_DAY', categoryId: food.id, fieldKey: 'time', fromTime: '21:00', toTime: '06:00' });
+    const ride = await file('FOOD_TRANSPORT', { details: { time: '12:00' } });
+    await submit(ride.id);
+    expect((await get(ride.id, lead)).breaches).toMatchObject([{ kind: 'TIME_OF_DAY', message: 'Time (cab): 12:00 is not between 21:00 and 06:00 (Office food and transportation).' }]);
+    const required = (on: boolean) => prisma.expenseCategory.update({ where: { id: food.id }, data: { fields: food.fields.map((f) => (f.key === 'time' ? { ...f, required: on } : f)) } });
+    await required(true);
+    const without = await file('FOOD_TRANSPORT');
+    expect(message({ body: await submit(without.id, 400) })).toContain('Time (cab)');
+    await dev.agent.patch(`/expenses/${without.id}`).send({ details: { time: '23:00' } }).expect(200);
+    await submit(without.id);
+    await required(false);
+  });
+
+  it('allow cabs only late at night', async () => {
+    const food = cat('FOOD_TRANSPORT');
+    const cab = food.subcategories.find((s) => s.name === 'Cab')!.id;
+    const ride = (time?: string) => check('FOOD_TRANSPORT', { subcategoryId: cab, details: { time } });
+    const rule = await add({ kind: 'TIME_OF_DAY', categoryId: food.id, subcategoryId: cab, fieldKey: 'time', fromTime: '21:00', toTime: '06:00' });
+    for (const time of ['21:00', '23:59', '00:00', '06:00']) expect(await ride(time)).toEqual([]);
+    for (const time of ['20:59', '06:01', '12:00']) expect(await ride(time)).toEqual([`Time (cab): ${time} is not between 21:00 and 06:00 (Cab).`]);
+    expect(await ride()).toEqual(['"Time (cab)" is empty. Allowed: 21:00 to 06:00 (Cab).']);
+    await prisma.policyRule.update({ where: { id: rule.id }, data: { fromTime: '09:00', toTime: '18:00' } });
+    expect(await ride('12:00')).toEqual([]);
+    expect(await ride('21:00')).toHaveLength(1);
+    const bad = await dev.agent.post('/expenses').send(draft('FOOD_TRANSPORT', { details: { time: '25:00' } })).expect(400);
+    expect(message(bad)).toBe('Time (cab): enter a time');
   });
 
   it('allow one claim a month for each person where no field is chosen', async () => {

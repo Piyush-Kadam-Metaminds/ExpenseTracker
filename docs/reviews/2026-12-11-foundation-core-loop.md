@@ -536,3 +536,18 @@ One round, one fresh reviewer (correctness and security, plus a harm check, beca
 | 9 | nit | Choices made of signs only could not be used in a rule | Fixed |
 | 10 | nit | The message listed every allowed answer | Fixed: the first five |
 | 11 | tests | Two colleagues at once, blocking on submit, and the new columns in the audit log were not tested | Fixed |
+
+# Review record: bills that jump and times of the day (PR #32)
+
+One round, one fresh reviewer (correctness and security, plus a harm check, because it has a migration and a new default rule), on commit 4770f76. "Fixed" means fixed in the commit "Fix what the review of jump and time rules found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | The guide let an older API run beside the new one, where it fails for companies that register meanwhile, because they start with the rule for cloud bills | Fixed: the guide says to stop every older one first, and why |
+| 2 | should-fix | A report with two months of one account, paid on the same day, could be submitted later month first, so the jump was missed | Fixed: claims go in the order of the months they are for, with a test |
+| 3 | should-fix | Trying amounts in the form shows what was filed for an account the month before | Recorded in the decisions, as for the yearly limit for a client |
+| 4 | should-fix | An account ID written with another word in it counts as a first bill, and nothing said so | Recorded in the decisions, and the form says so |
+| 5 | should-fix | Not tested: sent-back and rejected bills, rules for some sub-categories, what is kept on submit or stops it, and a required time | Fixed |
+| 6 | nit | Two searches for each check | Fixed: one |
+| 7 | nit | A rule about times without a sub-category asks for a time on meals too, and nothing said so | Fixed: the form says so |
+| 8 | nit | "From" and "To" did not say what they are about | Fixed: "Allowed from" and "Allowed until" |

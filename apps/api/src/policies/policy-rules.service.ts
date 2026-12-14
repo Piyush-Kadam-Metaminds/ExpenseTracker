@@ -18,10 +18,12 @@ const FIELD_TYPE: Partial<Record<PolicyKind, FieldType[]>> = {
   UNIT_LIMIT: ['NUMBER'],
   YEAR_LIMIT: ['TEXT'],
   ONCE_A_MONTH: ['TEXT'],
+  MONTH_JUMP: ['TEXT'],
+  TIME_OF_DAY: ['TIME'],
   ALLOWED_ANSWERS: ['TEXT', 'CHOICE'],
 };
 /** These add up or compare claims, so a rule for some answers only would have to count only those too. */
-const COMPARES: PolicyKind[] = [PolicyKind.DAY_LIMIT, PolicyKind.MONTH_LIMIT, PolicyKind.YEAR_LIMIT, PolicyKind.ONCE_A_MONTH];
+const COMPARES: PolicyKind[] = [PolicyKind.DAY_LIMIT, PolicyKind.MONTH_LIMIT, PolicyKind.YEAR_LIMIT, PolicyKind.ONCE_A_MONTH, PolicyKind.MONTH_JUMP];
 const typeNames = (types: FieldType[]) => types.map((t) => t.toLowerCase()).join(' or ');
 const distinct = (lines: string[] | null | undefined) => [...new Map((lines ?? []).map((m) => [inWords(m), m])).values()];
 
@@ -86,6 +88,9 @@ export class PolicyRulesService {
       advice: dto.advice || null,
       limit: LIMITS.includes(kind) ? (dto.limit ?? null) : null,
       days: kind === PolicyKind.TOO_OLD ? (dto.days ?? null) : null,
+      percent: kind === PolicyKind.MONTH_JUMP ? (dto.percent ?? null) : null,
+      fromTime: kind === PolicyKind.TIME_OF_DAY ? (dto.fromTime ?? null) : null,
+      toTime: kind === PolicyKind.TIME_OF_DAY ? (dto.toTime ?? null) : null,
       fieldKey: FIELD_TYPE[kind] ? (dto.fieldKey ?? null) : null,
       merchants: kind === PolicyKind.APPROVED_MERCHANTS ? distinct(dto.merchants) : [],
       answers: kind === PolicyKind.ALLOWED_ANSWERS ? [...new Set(dto.answers ?? [])] : [],
@@ -95,6 +100,9 @@ export class PolicyRulesService {
     };
     if (LIMITS.includes(kind) && data.limit === null) throw new BadRequestException('Enter the limit');
     if (kind === PolicyKind.TOO_OLD && data.days === null) throw new BadRequestException('Enter the number of days');
+    if (kind === PolicyKind.MONTH_JUMP && data.percent === null) throw new BadRequestException('Enter the percentage');
+    if (kind === PolicyKind.TIME_OF_DAY && (!data.fromTime || !data.toTime || data.fromTime === data.toTime)) throw new BadRequestException('Enter two different times, from and to');
+    if (kind === PolicyKind.TIME_OF_DAY && !data.fieldKey) throw new BadRequestException('Choose the field with the time');
     if (kind === PolicyKind.APPROVED_MERCHANTS && data.merchants.length === 0) throw new BadRequestException('Enter at least one approved merchant');
     if (kind === PolicyKind.UNIT_LIMIT && !data.fieldKey) throw new BadRequestException('Choose the number to divide the amount by');
     if (kind === PolicyKind.ALLOWED_ANSWERS && !data.fieldKey) throw new BadRequestException('Choose the field with the answers');
@@ -103,7 +111,7 @@ export class PolicyRulesService {
 
     const category = data.categoryId ? await this.prisma.expenseCategory.findFirst({ where: { id: data.categoryId, tenantId }, include: { subcategories: true } }) : null;
     if (data.categoryId && !category) throw new BadRequestException('Category not found');
-    if (!category && (data.subcategoryId || data.fieldKey || whenKey || kind === PolicyKind.ONCE_A_MONTH)) throw new BadRequestException('Choose a category for this rule');
+    if (!category && (data.subcategoryId || data.fieldKey || whenKey || kind === PolicyKind.ONCE_A_MONTH || kind === PolicyKind.MONTH_JUMP)) throw new BadRequestException('Choose a category for this rule');
     const before = [current?.subcategoryId, ...(current?.otherSubcategoryIds ?? [])];
     if (subcategoryId && ![subcategoryId, ...otherSubcategoryIds].every((id) => category!.subcategories.some((s) => s.id === id && (s.active || before.includes(s.id))))) {
       throw new BadRequestException('Choose a sub-category of this category');

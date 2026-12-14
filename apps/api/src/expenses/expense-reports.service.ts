@@ -5,6 +5,8 @@ import { toDateString } from '../common/dates';
 import { FILERS } from '../common/roles';
 import { serializable } from '../common/serializable';
 import { NotificationsService } from '../notifications/notifications.service';
+import { detailsOf, fieldsOf } from '../org/category-fields';
+import { monthOf } from '../policies/policy-check';
 import { PrismaService } from '../prisma/prisma.service';
 import { ListReportsQuery } from './expense-reports.dto';
 import { EDITABLE, ExpensesService, LIST_SELECT, listItem, MAX_IN_REPORT } from './expenses.service';
@@ -148,12 +150,15 @@ export class ExpenseReportsService {
       if (report._count.expenses === 0) throw new ConflictException('There are no claims in this report yet');
       const claims = await tx.expense.findMany({
         where: { reportId: id, tenantId: actor.tenantId, userId: actor.id, status: { in: EDITABLE } },
-        select: { id: true, merchant: true },
+        select: { id: true, merchant: true, expenseDate: true, details: true, category: { select: { fields: true } } },
         orderBy: [{ expenseDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
         take: MAX_IN_REPORT + 1,
       });
       if (claims.length === 0) throw new ConflictException('Every claim in this report is submitted already');
       if (claims.length > MAX_IN_REPORT) throw new BadRequestException(`An expense report holds at most ${MAX_IN_REPORT} claims. Take some out first`);
+      // Two bills paid together go in the order of the months they are for, because a rule may compare the later one with the earlier.
+      const monthFor = new Map(claims.map((c) => [c.id, monthOf(fieldsOf(c.category), { expenseDate: c.expenseDate, details: detailsOf(c) })]));
+      claims.sort((a, b) => monthFor.get(a.id)!.localeCompare(monthFor.get(b.id)!));
       const failed: { id: string; merchant: string; reason: string }[] = [];
       for (const { id: expenseId, merchant } of claims) {
         try {

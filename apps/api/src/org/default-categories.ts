@@ -18,14 +18,14 @@ interface DefaultCategory {
 }
 
 /** The amounts are the BRD's examples in rupees, so a company with another currency starts without those. */
-type DefaultRule = { kind: PolicyKind; limit?: number; fieldKey?: string; advice?: string };
+type DefaultRule = { kind: PolicyKind; limit?: number; percent?: number; fieldKey?: string; advice?: string };
 
 /**
  * The ten IT expense categories every new company starts with (BRD: IT expense categories).
  * GST on meals, cabs and gifts can normally not be claimed back, so those start without credit; admins can change it.
  * The BRD's vendor and provider are the claim's merchant, except for cloud, where spend is compared by provider.
  * The category_fields migration gave companies from before it the same lists, with nothing required and without the number of people. Nor do companies from
- * before them have the class, city and nights of travel: their admins can add those.
+ * before them have the class, city and nights of travel, or the time of a cab: their admins can add those.
  * The spending rules only warn, so a new company can work before anyone has looked at them.
  */
 export const DEFAULT_CATEGORIES: readonly DefaultCategory[] = [
@@ -41,7 +41,7 @@ export const DEFAULT_CATEGORIES: readonly DefaultCategory[] = [
     name: 'Office food and transportation',
     gstCredit: false,
     subcategories: ['Team meals', 'Overtime meals', 'Cab', 'Fuel', 'Parking'],
-    fields: [field('attendees', 'Who was there (meals)', 'TEXT'), PEOPLE, field('from', 'From (cab)', 'TEXT'), field('to', 'To (cab)', 'TEXT')],
+    fields: [field('attendees', 'Who was there (meals)', 'TEXT'), PEOPLE, field('from', 'From (cab)', 'TEXT'), field('to', 'To (cab)', 'TEXT'), field('time', 'Time (cab)', 'TIME')],
   },
   {
     code: 'HARDWARE',
@@ -66,7 +66,7 @@ export const DEFAULT_CATEGORIES: readonly DefaultCategory[] = [
       field('billingMonth', 'Billing month', 'MONTH', true),
       field('environment', 'Environment', 'CHOICE', false, ['Production', 'Development', 'Shared']),
     ],
-    rules: [{ kind: PolicyKind.PROJECT_REQUIRED }],
+    rules: [{ kind: PolicyKind.PROJECT_REQUIRED }, { kind: PolicyKind.MONTH_JUMP, fieldKey: 'accountId', percent: 20 }],
   },
   {
     code: 'DEV_TOOLS',

@@ -518,3 +518,21 @@ One round, one fresh reviewer (correctness and security), on commit c06e97e. "Fi
 | 15 | question | Should invites be limited for each company and day? | Open, for the product owner: listed in the gaps |
 
 The author also found, while trying it out, that the Manager role was missing in the check (part of 3).
+
+# Review record: more spending rules (PR #31)
+
+One round, one fresh reviewer (correctness and security, plus a harm check, because it has a migration and changes what a claim check accepts), on commit f946c41. "Fixed" means fixed in the commit "Fix what the review of more spending rules found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | The limit a day refused a claim exactly on it when bills were shared by three | Fixed: the sum is rounded before it is compared, with a test |
+| 2 | must-fix | A rule that depends on an answer spoke up for an empty answer even when the claim could not break it, or the rule was at rest | Fixed: only when the claim would break it for some answer, with tests. Rules at rest no longer ask for a sub-category either |
+| 3 | must-fix | Meals for each person in a day could not be capped without counting cabs, or giving team and overtime meals a cap each | Fixed: a rule can be for several sub-categories, which count together, with a test |
+| 4 | should-fix | Renaming a choice silently changed the rules that use it | Fixed: refused while an active rule uses it, with a test, and the list marks choices that are gone |
+| 5 | should-fix | Trying amounts in the form shows what colleagues claimed for a client in total | Recorded in the decisions: a live check cannot avoid it, and it does not say whose claims they are |
+| 6 | should-fix | After going back and coming forward, a condition could come back without anybody seeing it | Fixed: the guide's statement takes the conditions away |
+| 7 | should-fix | A page from before the update could take a condition away | Fixed: such a change is refused, with a test |
+| 8 | should-fix | A client spelt in two ways gets two yearly limits, and nothing said so | Recorded in the decisions, and the form says so |
+| 9 | nit | Choices made of signs only could not be used in a rule | Fixed |
+| 10 | nit | The message listed every allowed answer | Fixed: the first five |
+| 11 | tests | Two colleagues at once, blocking on submit, and the new columns in the audit log were not tested | Fixed |

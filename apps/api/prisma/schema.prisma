@@ -620,8 +620,11 @@ model ApprovalRule {
 enum PolicyKind {
   CLAIM_LIMIT
   MONTH_LIMIT
+  DAY_LIMIT
+  YEAR_LIMIT
   UNIT_LIMIT
   ONCE_A_MONTH
+  ALLOWED_ANSWERS
   PROJECT_REQUIRED
   APPROVED_MERCHANTS
   WEEKEND
@@ -648,13 +651,23 @@ model PolicyRule {
   category      ExpenseCategory?    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   subcategoryId String?             @db.Uuid
   subcategory   ExpenseSubcategory? @relation(fields: [subcategoryId], references: [id], onDelete: Cascade)
+  // More of the category's own, which count together with subcategoryId, such as team and overtime meals.
+  otherSubcategoryIds String[]      @default([]) @db.Uuid
   grade         String?
-  // Amount in the company's currency, for the three limits.
+  // Only for claims with, or with whenNot without, one of these answers to one of the category's own
+  // fields, such as the city of a hotel. For rules that look at one claim alone.
+  whenKey       String?
+  whenAnswers   String[]            @default([])
+  whenNot       Boolean             @default(false)
+  // Amount in the company's currency, for the limits.
   limit         Decimal?            @db.Decimal(14, 2)
   // For TOO_OLD.
   days          Int?
-  // One of the category's own fields: the number to divide by, or what may be claimed once a month.
+  // One of the category's own fields: the number to divide by, what may be claimed once a month or has
+  // a limit a year, or what must have one of `answers`.
   fieldKey      String?
+  // For ALLOWED_ANSWERS.
+  answers       String[]            @default([])
   // For APPROVED_MERCHANTS.
   merchants     String[]            @default([])
   // Shown with the warning, such as whom to ask.

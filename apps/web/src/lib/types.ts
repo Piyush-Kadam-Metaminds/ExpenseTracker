@@ -181,7 +181,7 @@ export interface BudgetImpact {
   remainingAfter: string;
 }
 
-export type PolicyKind = 'CLAIM_LIMIT' | 'MONTH_LIMIT' | 'UNIT_LIMIT' | 'ONCE_A_MONTH' | 'PROJECT_REQUIRED' | 'APPROVED_MERCHANTS' | 'WEEKEND' | 'TOO_OLD';
+export type PolicyKind = 'CLAIM_LIMIT' | 'DAY_LIMIT' | 'MONTH_LIMIT' | 'YEAR_LIMIT' | 'UNIT_LIMIT' | 'ONCE_A_MONTH' | 'ALLOWED_ANSWERS' | 'PROJECT_REQUIRED' | 'APPROVED_MERCHANTS' | 'WEEKEND' | 'TOO_OLD';
 export type PolicyEffect = 'WARN' | 'EXTRA_APPROVAL' | 'BLOCK';
 export interface PolicyRule {
   id: string;
@@ -192,11 +192,18 @@ export interface PolicyRule {
   category: (Ref & { active: boolean }) | null;
   subcategoryId: string | null;
   subcategory: (Ref & { active: boolean }) | null;
+  /** More of the same category, which count together with that one. */
+  otherSubcategoryIds: string[];
   grade: string | null;
   limit: string | null;
   days: number | null;
   fieldKey: string | null;
   merchants: string[];
+  answers: string[];
+  /** Only for claims with, or with whenNot without, one of whenAnswers in this field. */
+  whenKey: string | null;
+  whenAnswers: string[];
+  whenNot: boolean;
   advice: string | null;
   updatedAt: string;
 }

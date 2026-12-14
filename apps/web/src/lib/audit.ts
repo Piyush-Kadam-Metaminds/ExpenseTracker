@@ -37,6 +37,7 @@ const FIELD_LABEL: Record<string, string> = {
   auth: 'Second key',
   appSecret: 'Authenticator app',
   approvalSlaHours: 'Hours an approval may wait',
+  answers: 'Allowed answers',
   approverId: 'Waiting for',
   awaitingRole: 'Waiting for the team',
   baseCurrency: 'Currency',
@@ -83,6 +84,7 @@ const FIELD_LABEL: Record<string, string> = {
   minAmount: 'From amount',
   missingReceiptReason: 'Why there is no receipt',
   mode: 'Paid by',
+  otherSubcategoryIds: 'And sub-categories',
   ownerId: 'Owner',
   p256dh: 'First key',
   passwordHash: 'Password',
@@ -108,6 +110,9 @@ const FIELD_LABEL: Record<string, string> = {
   thresholds: 'Alert at',
   timezone: 'Time zone',
   userId: 'Person',
+  whenAnswers: 'These answers',
+  whenKey: 'Depends on',
+  whenNot: 'For every other answer',
 };
 /** Where the claim's own history says it in a way that does not fit before "claim". */
 const CLAIM_VERB: Record<string, string> = { CREATED: 'Added', CHANGED: 'Changed', DELETED: 'Removed', SCHEDULED: 'Scheduled payment of' };

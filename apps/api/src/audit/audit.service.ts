@@ -64,6 +64,7 @@ const REFERENCES: Record<string, 'person' | 'department' | 'project' | 'category
   projectId: 'project',
   categoryId: 'category',
   subcategoryId: 'subcategory',
+  otherSubcategoryIds: 'subcategory',
   expenseId: 'claim',
   batchId: 'batch',
   payoutId: 'payout',
@@ -176,7 +177,8 @@ export class AuditService {
   private changes(row: Row, names: Map<string, string>): Change[] {
     const show = (field: string, value: Prisma.JsonValue | undefined): Prisma.JsonValue => {
       if (value === undefined || value === null) return null;
-      if (field === 'fieldKey') return names.get(`${text(row.data.categoryId)} ${text(value)}`) ?? value;
+      if (field === 'fieldKey' || field === 'whenKey') return names.get(`${text(row.data.categoryId)} ${text(value)}`) ?? value;
+      if (field in REFERENCES && Array.isArray(value)) return value.map((id) => names.get(text(id)) ?? 'Unknown');
       if (field in REFERENCES) return names.get(text(value)) ?? 'Unknown';
       // Stored in UTC without saying so.
       if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+$/.test(value)) return `${value}Z`;
@@ -258,7 +260,7 @@ export class AuditService {
       if (row.entity === 'ApprovalRuleStep') ids.rule.add(row.entityId);
       for (const data of [row.data, row.was ?? {}]) {
         for (const [field, value] of Object.entries(data)) {
-          if (field in REFERENCES && typeof value === 'string') ids[REFERENCES[field]].add(value);
+          if (field in REFERENCES) for (const id of [value].flat()) if (typeof id === 'string') ids[REFERENCES[field]].add(id);
         }
       }
     }

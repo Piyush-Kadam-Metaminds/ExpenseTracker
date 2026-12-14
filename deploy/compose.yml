@@ -1,5 +1,6 @@
 # A whole installation on one server. Set up with ./setup.sh; see docs/SERVER.md.
-name: ${INSTALLATION:-expense-tracker}
+# Not called expense-tracker: the compose file for development takes that name from its folder.
+name: ${INSTALLATION:-expense-tracker-server}
 
 x-service: &service
   restart: unless-stopped
@@ -23,13 +24,19 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - certificates:/data
     networks: [front]
+    healthcheck:
+      # Its own page about its settings, which only the container itself can open.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
     depends_on:
       api: { condition: service_healthy }
       web: { condition: service_healthy }
 
   web:
     <<: *service
-    image: ${INSTALLATION:-expense-tracker}-web
+    image: ${INSTALLATION:-expense-tracker-server}-web
     build: { context: .., target: web }
     networks: [front]
     healthcheck:
@@ -40,7 +47,7 @@ services:
 
   api:
     <<: *service
-    image: ${INSTALLATION:-expense-tracker}-api
+    image: ${INSTALLATION:-expense-tracker-server}-api
     build: { context: .., target: api }
     environment:
       DATABASE_URL: postgresql://expense_app:${DB_APP_PASSWORD:?}@db:5432/expense_tracker?schema=public
@@ -70,7 +77,7 @@ services:
   migrate:
     <<: *service
     restart: "no"
-    image: ${INSTALLATION:-expense-tracker}-migrate
+    image: ${INSTALLATION:-expense-tracker-server}-migrate
     build: { context: .., target: migrate }
     environment:
       DIRECT_URL: &owner_url postgresql://expense:${DB_OWNER_PASSWORD:?}@db:5432/expense_tracker?schema=public
@@ -103,7 +110,7 @@ services:
 
   backup: &backup
     <<: *service
-    image: ${INSTALLATION:-expense-tracker}-backup
+    image: ${INSTALLATION:-expense-tracker-server}-backup
     build: { context: .., target: backup }
     environment:
       PGHOST: db

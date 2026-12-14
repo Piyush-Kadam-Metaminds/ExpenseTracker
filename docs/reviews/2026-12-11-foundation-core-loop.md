@@ -551,3 +551,28 @@ One round, one fresh reviewer (correctness and security, plus a harm check, beca
 | 6 | nit | Two searches for each check | Fixed: one |
 | 7 | nit | A rule about times without a sub-category asks for a time on meals too, and nothing said so | Fixed: the form says so |
 | 8 | nit | "From" and "To" did not say what they are about | Fixed: "Allowed from" and "Allowed until" |
+
+# Review record: server installation (PR #33)
+
+One round, one fresh reviewer (correctness and security, plus a harm check, because it is a deploy step), on commit b692373. "Fixed" means fixed in the commit "Fix what the review of the server installation found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | The update changed the database before its backup, beside the older API | Fixed: the app stops, then the backup, then the change. The trial now has an update that changes the database |
+| 2 | must-fix | The server and the development setup had the same project name, so a command in the wrong folder replaced the database container | Fixed: another name, and the guide says where to run the commands |
+| 3 | must-fix | After a restore from copies with another owner, no receipts could be added | Fixed, and in the trial |
+| 4 | must-fix | A restore left damaged receipts as they were | Fixed: each file is compared with the checksum from its upload, also by `backup check`, and in the trial |
+| 5 | must-fix | A mistyped file name or a failed restore left the app stopped | Fixed: the name is looked up first, and the app starts again after a failure. The name is in the trial, the failure is not |
+| 6 | must-fix | Three statements in the guide were not true: what can be lost, "healthy" for the proxy, and that the trial removes everything | Fixed; setup now also tries the public address |
+| 7 | should-fix | A restore brought deleted receipts back for good | Fixed: only files that the restored database knows, and in the trial |
+| 8 | should-fix | Failing copies of receipts could fill the disk | Fixed: a failed backup leaves nothing, and none is made with less than 1 GB free |
+| 9 | should-fix | The copy to another place needs root, and the guide did not say so | Fixed, with a command |
+| 10 | should-fix | Signs such as # in the mail password stopped the installation | Fixed: setup asks for the parts and writes the address itself |
+| 11 | should-fix | Without openssl the keys were empty | Fixed |
+| 12 | should-fix | Security updates of Caddy, Postgres and Node never came | Fixed: with each update |
+| 13 | should-fix | Visitors over IPv6 could get an address of the server in the audit log | The guide asks for an IPv4 address only |
+| 14 | should-fix | Two backups at once could break each other | Fixed: the second waits |
+| 15 | nit | The check of a new dump did not read all of it | Fixed |
+| 16 | nit | The database password was in the process list for a moment | Fixed |
+| 17 | nit | An update removed unused images of other projects | Fixed |
+| 18 | question | Is it fine for the pilot that names, claims and receipts are not encrypted by the app itself? | Open, for the product owner. The guide asks for an encrypted disk, which is what the BRD's encryption at rest needs at least |

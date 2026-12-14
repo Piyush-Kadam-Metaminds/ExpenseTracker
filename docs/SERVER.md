@@ -5,9 +5,10 @@ One server runs everything: the app, its database, https and backups. That is ri
 ## What you need
 
 - A Linux server with 2 processors, 4 GB of memory and 40 GB of disk, in India if your customers' data must stay there. Docker with the compose plugin and git must be on it.
-- A name for the app, such as `expenses.example.com`, that points to the server's address.
+- A disk that is encrypted. Most hosting companies offer that when you create the server. The app encrypts bank details and keys itself, but not names, claims and receipts.
+- A name for the app, such as `expenses.example.com`, that points to the server's IPv4 address (an A record). Leave out an AAAA record: for visitors over IPv6 the audit log would show an address of the server itself.
 - Ports 80 and 443 open to everyone, and nothing else but your own way in (ssh).
-- A mail server or email service that sends for you. People cannot sign in as finance or admin without email.
+- The name, port, user name and password of a mail server or email service that sends for you. People cannot sign in as finance or admin without email.
 
 ## Install
 
@@ -16,7 +17,9 @@ git clone <this repository> expense-tracker && cd expense-tracker/deploy
 ./setup.sh
 ```
 
-It asks for the name, the sender and the mail server, makes the keys, builds the app (about 10 minutes the first time) and starts it. The certificate for https comes from Let's Encrypt and renews itself.
+It asks for the name, the sender and the mail server, makes the keys, builds the app (about 10 minutes the first time), starts it and looks whether its address can be reached. The certificate for https comes from Let's Encrypt and renews itself.
+
+**Run every command of this guide in the `deploy` folder.** The folder above it has settings for development, with a database of its own.
 
 Then:
 
@@ -38,11 +41,19 @@ The app backs itself up within 10 minutes of the first company signing up, then 
 
 Change `BACKUP_DIR`, `BACKUP_EVERY_HOURS` or `BACKUP_KEEP_DAYS` in `deploy/.env`, then run `docker compose up -d`.
 
-**These files are on the same server, so they do not help when the server is lost.** Copy the folder to another place every day, such as another data centre, with the tool your hosting offers or with `rsync` from another computer. They hold personal data: bank details and authenticator keys in them are encrypted, names, claims and receipts are not. Keep them where only you can read them.
+**These files are on the same server, so they do not help when the server or its disk is lost.** Copy the folder to another place every day, such as another data centre. Only root can read it, so let root do it. For example, with an ssh key of root that the other computer accepts, add this line with `sudo crontab -e`:
 
-What was entered since the last backup is lost if the disk breaks, so up to 6 hours. The BRD asks for at most 15 minutes; that needs a database service with continuous backup.
+```
+0 3 * * * rsync -a --delete /home/you/expense-tracker/deploy/backups/ you@other-computer:expense-backups/
+```
 
-Once a month, see whether a backup really works. This restores the newest one beside the real database, checks that every receipt has its file, and removes it again:
+The files hold personal data: bank details and authenticator keys in them are encrypted, names, claims and receipts are not. Keep them where only you can read them.
+
+If the server is lost, so is what was entered since the last copy, up to about a day and 6 hours with the line above. Copy more often to lose less. The BRD asks for at most 15 minutes; that needs a database service with continuous backup.
+
+Backups stop when less than 1 GB is free, so that they do not fill the disk the database needs. Look at the disk now and then with `df -h`.
+
+Once a month, see whether a backup really works. This restores the newest one beside the real database, checks that every receipt has its file just as it was uploaded, and removes it again:
 
 ```bash
 docker compose exec backup backup check
@@ -55,7 +66,7 @@ docker compose exec backup backup check
 ./restore.sh 20261218T060000Z.dump    # or one from deploy/backups/db
 ```
 
-Everything entered after that backup is gone from the app. The database from before is kept beside it, as `expense_tracker_before_…`. Once you are sure that you do not need it:
+Everything entered after that backup is gone from the app. Receipts that were deleted before it stay deleted. If the restore fails, the app starts again with the data it had. The database from before is kept beside it, as `expense_tracker_before_…`. Once you are sure that you do not need it:
 
 ```bash
 docker compose exec db dropdb -U expense expense_tracker_before_20261218061500
@@ -69,12 +80,12 @@ docker compose exec db dropdb -U expense expense_tracker_before_20261218061500
 git pull && ./update.sh
 ```
 
-It builds the new version, makes a backup, stops the app, changes the database and starts the app again. The app is away for about a minute. If the new version does not start, the old one is not started by itself: read the log, and for going back see the part about that version in [DEVELOPMENT.md](DEVELOPMENT.md).
+It builds the new version with the latest security updates of what the app runs on, stops the app, makes a backup, changes the database and starts the app again. The app is away for about a minute. Do this at least once a month, also when the app itself has nothing new. If the new version does not start, the old one is not started by itself: read the log, and for going back see the part about that version in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Looking after it
 
 ```bash
-docker compose ps                  # every line should say "healthy"; "backup" is unhealthy if backups fail
+docker compose ps                  # every line should say "healthy"; "backup" turns unhealthy some hours after backups start to fail
 docker compose logs -f api         # what the app is doing
 docker compose restart api         # after a change in .env, use: docker compose up -d
 ```
@@ -89,4 +100,4 @@ The keys and passwords in `.env` belong to the data:
 
 ## Trying it out on your own computer
 
-`deploy/smoke-test.sh` installs everything under another name on ports 8081 and 8444, signs up, files a claim with a receipt, makes a backup, restores it, updates, and removes it all again. CI runs it for every change.
+`deploy/smoke-test.sh` installs everything under another name on ports 8081 and 8444, signs up, files a claim with a receipt, makes a backup, restores it, updates, loses the server and starts again from the backups, and removes it all again. It needs about 5 GB of disk for a while. CI runs it for every change.

@@ -10,20 +10,26 @@ export INSTALLATION=et-smoke HTTP_PORT=8081 HTTPS_PORT=8444 MAILPIT_PORT=8026
 export COMPOSE_ENV_FILES="$work/env" COMPOSE_FILE=compose.yml:compose.smoke.yml
 export DOMAIN=localhost PUBLIC_URL=https://localhost:8444 MAIL_FROM='Smoke <smoke@example.test>' SMTP_URL=smtp://mail:1025 EXCHANGE_RATES_URL='' BACKUP_DIR="$work/backups"
 mkdir "$BACKUP_DIR"
+# The certificate for localhost is not one that curl trusts.
+export CURL_HOME="$work"
+echo insecure > "$work/.curlrc"
+# A change to the database that only the update brings.
+new_version=../apps/api/prisma/migrations/29991231000000_smoke_test
 
 finish() {
   status=$?
   [ "$status" -eq 0 ] || docker compose logs --tail 40 || true
   # The backups belong to root, so the container removes them.
-  docker compose run --rm --no-deps -T backup sh -c 'rm -rf /backups/*' > /dev/null 2>&1 || true
+  docker compose run --rm --no-deps -T backup sh -c "find /backups -mindepth 1 -delete; chown $(id -u):$(id -g) /backups" > /dev/null 2>&1 || true
   docker compose --profile tools down --volumes --remove-orphans > /dev/null 2>&1 || true
-  rm -rf "$work"
+  docker image rm et-smoke-web et-smoke-api et-smoke-migrate et-smoke-backup > /dev/null 2>&1 || true
+  rm -rf "$work" "$new_version"
   [ "$status" -eq 0 ] && echo "PASSED" || echo "FAILED"
 }
 trap finish EXIT
 
 web="$PUBLIC_URL"
-call() { curl -ksS --fail-with-body --retry 3 --retry-connrefused -b "$work/jar" -c "$work/jar" "$@"; }
+call() { curl -sS --fail-with-body --retry 3 --retry-connrefused -b "$work/jar" -c "$work/jar" "$@"; }
 json() { local path=$1 body=$2; shift 2; call -H 'Content-Type: application/json' --data "$body" "$@" "$web/api$path"; }
 field() { grep -oE "\"$1\":\"[^\"]*\"" | head -n 1 | cut -d'"' -f4; }
 sql() { docker compose exec -T db psql -v ON_ERROR_STOP=1 -U expense -d expense_tracker -At -c "$1"; }
@@ -44,7 +50,7 @@ for _ in $(seq 20); do
 done
 json /auth/step "{\"code\":\"$code\"}" > /dev/null
 same "signing in with a code by email works" "$(call "$web/api/auth/me" | field email)" asha@example.test
-same "the audit log has the browser's address" "$(sql "SELECT count(*) > 0 FROM \"AuditLog\" WHERE ip IS NOT NULL AND ip <> 'unknown'")" t
+same "the audit log has addresses" "$(sql "SELECT count(*) > 0 FROM \"AuditLog\" WHERE ip IS NOT NULL AND ip <> 'unknown'")" t
 same "a browser cannot make up its address for the audit log" "$(sql "SELECT count(*) FROM \"AuditLog\" WHERE ip = '6.6.6.6'")" 0
 
 category=$(call "$web/api/categories" | field id)
@@ -64,22 +70,40 @@ call -X DELETE "$web/api/receipts/$receipt" > /dev/null
 sql "SET app.system = 'on'; UPDATE \"Expense\" SET merchant = 'Changed later'" > /dev/null
 docker compose exec -T backup backup once
 docker compose exec -T backup backup check "$first"
+if CONFIRM=yes ./restore.sh mistyped.dump; then echo "A backup that is not there was restored" >&2; exit 1; fi
+same "a mistyped name stops nothing" "$(call "$web/api/health")" '{"status":"ok"}'
 CONFIRM=yes ./restore.sh "$first"
 same "the restore brings the claim back" "$(call "$web/api/expenses/$claim" | field merchant)" Cafe
 same "and its deleted receipt" "$(receipt_sum)" "$(sha256sum < "$work/receipt.png")"
 same "the database from before is kept" "$(sql "SELECT count(*) FROM pg_database WHERE datname LIKE 'expense_tracker_before_%'")" 1
 same "row-level security is still on" "$(sql "SELECT count(*) FROM pg_class WHERE relname IN ('Expense', 'User') AND relrowsecurity AND relforcerowsecurity")" 2
 
+docker compose exec -T api sh -c "echo damaged > /data/receipts/$(sql 'SELECT "storageKey" FROM "Receipt"')"
+CONFIRM=yes ./restore.sh "$first"
+same "a restore repairs a damaged receipt" "$(receipt_sum)" "$(sha256sum < "$work/receipt.png")"
+
+mkdir "$new_version"
+echo 'CREATE TABLE "SmokeTest" ("id" integer PRIMARY KEY);' > "$new_version/migration.sql"
 ./update.sh
+same "the update changed the database" "$(sql "SELECT count(*) FROM pg_class WHERE relname = 'SmokeTest'")" 1
+newest=$(docker compose exec -T backup backup which)
+same "and made its backup before that" "$(docker compose exec -T backup pg_restore --list "/backups/db/$newest" | grep -c SmokeTest || true)" 0
 same "the app runs after an update, still signed in" "$(call "$web/api/auth/me" | field email)" asha@example.test
 
-echo "The server is lost: only the settings and the backups are left"
+call -X DELETE "$web/api/receipts/$receipt" > /dev/null
+call -F "file=@$work/receipt.png;type=image/png" "$web/api/expenses/$claim/receipts" > /dev/null
+docker compose exec -T backup backup once
+echo "The server is lost: only the settings and the backups are left, which were on another computer"
+docker compose exec -T backup chown -R 501:501 /backups
 docker compose --profile tools down --volumes
 ./setup.sh
 docker compose up -d mail
 same "the new server is empty" "$(sql 'SELECT count(*) FROM "Tenant"')" 0
 CONFIRM=yes ./restore.sh
 same "the newest backup brings the claim to the new server" "$(call "$web/api/expenses/$claim" | field merchant)" Cafe
+receipt=$(sql 'SELECT id FROM "Receipt"')
 same "and the receipt" "$(receipt_sum)" "$(sha256sum < "$work/receipt.png")"
+same "but not the one that was deleted" "$(docker compose exec -T api sh -c 'find /data/receipts -type f | wc -l')" 1
 call -F "file=@$work/receipt.png;type=image/png" "$web/api/expenses/$claim/receipts" > /dev/null
+docker compose exec -T backup backup check
 echo "ok: new receipts can be added there"

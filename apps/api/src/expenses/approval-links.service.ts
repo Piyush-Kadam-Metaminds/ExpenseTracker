@@ -4,7 +4,7 @@ import { mustOpenToApprove } from '../budgets/budget-control';
 import { AuthUser } from '../common/auth-user';
 import { sha256Hex } from '../common/security';
 import { PrismaService } from '../prisma/prisma.service';
-import { asSystem, setRequestTenant } from '../prisma/tenant-context';
+import { asSystem, setRequestActor, setRequestTenant } from '../prisma/tenant-context';
 import { ExpensesService } from './expenses.service';
 import { liveLink } from './live-link';
 
@@ -66,6 +66,7 @@ export class ApprovalLinksService {
     const link = await liveLink(this.prisma, found.tenantId, found.id);
     if (!link) throw this.invalid();
     const { user } = link;
+    setRequestActor(user.id);
     const mine = await this.prisma.expenseApproval.count({
       where: {
         tenantId: link.tenantId,

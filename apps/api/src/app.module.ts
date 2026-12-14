@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { ApprovalsModule } from './approvals/approvals.module';
+import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
 import { BankDetailsModule } from './bank-details/bank-details.module';
 import { BudgetsModule } from './budgets/budgets.module';
@@ -48,6 +49,7 @@ class EnvModule {}
     PaymentsModule,
     BankDetailsModule,
     AnalyticsModule,
+    AuditModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],

@@ -2,9 +2,10 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { currentDbContext, DbContext } from './tenant-context';
 
-/** The SQL that tells row-level security who is asking, for the current transaction only. */
+/** The SQL that tells row-level security and the audit log who is asking, for the current transaction only. */
 function settings(client: PrismaClient | Prisma.TransactionClient, ctx: DbContext) {
-  return client.$executeRaw`SELECT set_config('app.tenant_id', ${ctx.tenantId ?? ''}, true), set_config('app.system', ${ctx.system ? 'on' : ''}, true)`;
+  return client.$executeRaw`SELECT set_config('app.tenant_id', ${ctx.tenantId ?? ''}, true), set_config('app.system', ${ctx.system ? 'on' : ''}, true),
+    set_config('app.actor_id', ${ctx.actorId ?? ''}, true), set_config('app.ip', ${ctx.ip ?? ''}, true)`;
 }
 
 function withTenantSettings(base: PrismaClient) {

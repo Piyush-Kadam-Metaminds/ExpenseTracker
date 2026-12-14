@@ -28,6 +28,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Reports by email | Anyone can get a summary or register by email as PDF or Excel, each Monday or on the 1st from 7 am company time, for the week or month that just ended. It holds what they may see in Analytics on that day. Chosen on the account page, only for oneself | ANL-07 |
 | GST input report | Claims can hold the supplier's GSTIN, invoice number and CGST, SGST or IGST from the bill. For any dates, finance, admins and auditors see the GST on approved claims sorted into complete, to check (with the reason) and no credit, and the claims without GST details, with Excel, PDF and CSV. Finance and admins can complete approved claims of others. Admins set the company's GSTIN and which categories are claimed back | ANL-05 (GST input report), GST-compliant tax fields |
 | Categories | The ten IT categories are created for every new company | IT expense categories |
+| Audit log | Every record that is added, changed or removed, every step a claim takes and every sign-in, with the person, the time, their address, and what was there before and after. What was saved together, such as a payment batch with its claims, is one entry. Admins and auditors read it on the Audit log page and narrow it by date, person and subject. Nobody can change it. Passwords, keys and bank details show only that they changed | ADM-06 |
 | Notifications | In-app list with an unread badge, plus email, when a claim is submitted to you, approved, sent back, rejected or paid, and when approvals move to you; the person who acted is not notified | Notifications (in-app and email; no Slack or WhatsApp yet) |
 
 ## Stack
@@ -261,6 +262,20 @@ WHERE "userId" = (SELECT "id" FROM "User" WHERE "email" = 'person@company.exampl
 DELETE FROM "PushDevice" WHERE "userId" = (SELECT "id" FROM "User" WHERE "email" = 'person@company.example');
 ```
 
+### The audit log
+
+Database triggers write the log, in the same transaction as the change. So no code path can forget it, and a change that cannot be logged is not made. The API's role can only read it. Changing, deleting or emptying it is refused for the owner too.
+
+**The addresses are only as good as the servers in front.** The web app passes on the `X-Forwarded-For` header as it arrives, so a browser that reaches it directly can claim any address. In production, put a proxy in front that adds the caller's real address at the end of that header (nginx: `$proxy_add_x_forwarded_for`), and let nobody reach the web app or the API around it. `TRUSTED_PROXIES` says how many servers stand between the API and the proxy that first sees the browser: 1, the web app, in this setup, and 2 when a load balancer comes before that proxy.
+
+An entry by "IT Expense Tracker" has no person and no address: the app did it by itself, such as moving an overdue approval, or someone changed the database directly. "Not signed in" is a request from before signing in, such as accepting an invite or a wrong password.
+
+To deploy, run `npm ci` and `prisma migrate deploy`, then switch the API and the web app in any order. The migration adds a trigger to 19 tables and a column to `User`, so run it at a quiet moment: it waits for running queries on those tables and holds up new ones meanwhile. The log starts then; a claim's earlier steps stay on its own page.
+
+An older API works with the new database. Its changes are logged too, without person and address. There is nothing to undo.
+
+With 1,000,000 entries in one company, the query that finds a page took under 1 ms. An entry takes about 350 bytes with its indexes, more for records with many fields.
+
 ### Deploying and rolling back GST details
 
 Run `prisma migrate deploy`, switch to the new API, then to the new web app, whose claim form the old API refuses. The migration adds columns with fixed defaults, so no table is rewritten, but it needs a short lock on `Expense` and then on `ExpenseCategory`: it waits for running queries there, and others wait for it. Run it at a quiet moment. It marks two categories in every company, "Office food and transportation" and "Client meeting expenses", as not claimed back; tell admins to check the list on the Organization page and to enter the company's GSTIN. To go back, switch the web app first, then the API. The older API ignores the new columns and what is in them stays; it lets people lower an amount below the GST stored with it, which the new API then refuses only when they edit the claim again.
@@ -303,6 +318,7 @@ npm run build
 - Only five flows run before a tenant is known: register, sign-in (with its second step), invite acceptance, password reset and an approval link from an email or a notification. They use `asSystem()`, the last one only to find the link by its token. The approval check and the emailed reports also use it, only to list companies, and then work inside each one with `asTenant()`. Nothing else should.
 - Use `$transaction(async (tx) => …)` only. The batched `$transaction([...])` form would skip the tenant settings, and the type system rejects it.
 - A new table with a `tenantId` needs its own policy migration. The tenancy test fails until it has one.
+- A new table needs the `audit` trigger in its migration, with its secret columns named, or a reason in the audit test. The test fails until it has one. A new secret column in a logged table must be added to that table's trigger.
 - `serializable()` runs its callback again when Postgres reports a clash, so the callback must not send mail, touch files or rely on values left from an earlier try. A company's `serializable()` transactions take turns within one API instance, so the callback must also be short and must not call `serializable()` itself. What was read before the call can be seconds old when the callback runs, so it must read again whatever it decides on, including the caller's own access.
 - Status changes are compare-and-set updates inside a transaction that also writes the history event, so two people acting at once cannot both succeed.
 - The browser-supplied file name and type are never trusted for receipts.
@@ -382,6 +398,9 @@ These were settled by the working session and can be overruled.
 | 2026-12-12 | Excel and PDF files say "Paid" and "Personal card"; the CSV keeps codes such as `PAID` | People read the first two; other programs read the CSV |
 | 2026-12-14 | Finance and admins get codes by email from the first day; the authenticator app is their choice | The BRD allows both and asks for two steps for these roles. Email needs no setup, so it works from the first day for everyone whose address is right (see the deploy steps). It is weaker, because a password reset goes to the same mailbox; the account page says so |
 | 2026-12-14 | Someone with an app cannot fall back to an emailed code, only to a recovery code or a reset by another admin | A fallback to email would make the app no safer than email |
+| 2026-12-14 | Admins and auditors read the audit log, finance does not | It shows sign-ins and changes to people; the BRD gives managing people to admins, and viewing to auditors |
+| 2026-12-14 | The log holds who was signed in. Before that, such as on a wrong password or an invite, it says nobody was | Holding a link or knowing an address does not prove who someone is |
+| 2026-12-14 | Looking at data is not logged, except downloading a bank file | The BRD asks for changes. Logging every page view would bury them |
 | 2026-12-14 | Adding an app asks for the password, not also for an emailed code | As for bank details. Someone at an unlocked computer who knows the password could add their own; the owner is told by email at once and an admin can reset it |
 | 2026-12-14 | Adding or removing an app turns notifications off on every other device | They can approve a claim without signing in, and a lost phone is a common reason for the change |
 | 2026-12-14 | Codes are asked at every sign-in, with no "trust this device" | A session lasts 8 hours, so that is about once a working day. It can be added if people ask |
@@ -419,14 +438,13 @@ These were settled by the working session and can be overruled.
 
 Must items come first, in the order we plan to build them. We went through the BRD's Must and Should items on 2026-12-14; the BRD stays the reference, and Could items are not listed.
 
-1. Audit log of every create, edit, approval, payment and settings change, with person, time and IP address (ADM-06). Claims have a history; settings, people and sign-ins have none.
-2. Fields for each category, such as seats and renewal date (EXP-05), and spending policy rules with live warnings on the form (EXP-13, ADM-03), with sub-categories and GL codes. These also give SaaS renewals (ANL-03) and the policy violation rate (ANL-04).
-3. AI layer, starting with reading receipts (RCP-04, EXP-02), then questions in plain language (ANL-08) and the rest of the AI section.
-4. Grouping claims into one report, such as a trip (EXP-04), the missing-receipt declaration (RCP-06), and claims in a currency other than the company's (EXP-01).
-5. Google and Microsoft sign-in (AUTH-02), checking new passwords against known leaks (AUTH-04), changing an email address, and freeing an address that someone registered without ever confirming it.
-6. Setup wizard (ORG-02), CSV or Excel upload of employees (EMP-01), cost centres (ADM-02), the admin's overview of open work (ADM-01), and the missing fields: company PAN and address (ORG-01), project start and end dates (ORG-04), phone number (EMP-02) and several projects for one person (EMP-03).
-7. Object storage with write-once retention for receipts (RCP-07), and the iOS and Android app with camera capture and cropping (RCP-02).
-8. Running it as a service: plans, seats and billing (ORG-06) and our own console (ADM-09).
-9. Changing the key for bank details and authenticator apps without asking everyone to set them up again, and a retention rule for people who have left.
-10. Upgrade to NestJS 12, Prisma 7 and Next.js 16; the previous majors are pinned for stability.
-11. Should items: limits by grade (EMP-05), request before spending (APR-08), mileage, per diem, split and recurring claims, and cash advances (EXP-06 to EXP-10, REI-05), receipts by email and a receipt wallet (RCP-03, RCP-05), payroll file and statement for each person (REI-04, REI-07), budget history, transfers, forecasts and client billing (BUD-05 to BUD-07), idle timeout and a sessions list (AUTH-07), integrations such as accounting export (ADM-07), notification preferences, Slack and a daily digest (ADM-08), and several companies or branches under one (ORG-03).
+1. Fields for each category, such as seats and renewal date (EXP-05), and spending policy rules with live warnings on the form (EXP-13, ADM-03), with sub-categories and GL codes. These also give SaaS renewals (ANL-03) and the policy violation rate (ANL-04).
+2. AI layer, starting with reading receipts (RCP-04, EXP-02), then questions in plain language (ANL-08) and the rest of the AI section.
+3. Grouping claims into one report, such as a trip (EXP-04), the missing-receipt declaration (RCP-06), and claims in a currency other than the company's (EXP-01).
+4. Google and Microsoft sign-in (AUTH-02), checking new passwords against known leaks (AUTH-04), changing an email address, and freeing an address that someone registered without ever confirming it.
+5. Setup wizard (ORG-02), CSV or Excel upload of employees (EMP-01), cost centres (ADM-02), the admin's overview of open work (ADM-01), and the missing fields: company PAN and address (ORG-01), project start and end dates (ORG-04), phone number (EMP-02) and several projects for one person (EMP-03).
+6. Object storage with write-once retention for receipts (RCP-07), and the iOS and Android app with camera capture and cropping (RCP-02).
+7. Running it as a service: plans, seats and billing (ORG-06) and our own console (ADM-09).
+8. Changing the key for bank details and authenticator apps without asking everyone to set them up again, a retention rule for people who have left, and one for the audit log: the BRD asks for 8 years, and today it is kept for good. The log cannot be downloaded or searched for one record yet.
+9. Upgrade to NestJS 12, Prisma 7 and Next.js 16; the previous majors are pinned for stability.
+10. Should items: limits by grade (EMP-05), request before spending (APR-08), mileage, per diem, split and recurring claims, and cash advances (EXP-06 to EXP-10, REI-05), receipts by email and a receipt wallet (RCP-03, RCP-05), payroll file and statement for each person (REI-04, REI-07), budget history, transfers, forecasts and client billing (BUD-05 to BUD-07), idle timeout and a sessions list (AUTH-07), integrations such as accounting export (ADM-07), notification preferences, Slack and a daily digest (ADM-08), and several companies or branches under one (ORG-03).

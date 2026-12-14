@@ -305,7 +305,7 @@ model Expense {
   billedAmount     Decimal?        @db.Decimal(14, 3)
   billedCurrency   String?         @db.Char(3)
   // What one unit of billedCurrency was worth in the company's currency on expenseDate, if known.
-  dayRate          Decimal?        @db.Decimal(18, 8)
+  dayRate          Decimal?        @db.Decimal(24, 14)
   categoryId       String          @db.Uuid
   category         ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   // Always one of categoryId's.

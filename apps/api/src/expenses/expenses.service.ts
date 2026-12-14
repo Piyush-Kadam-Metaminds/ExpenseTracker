@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, PolicyEffect, Prisma, Role, UserStatus } from '@prisma/client';
+import { ApprovalStepStatus, Expense, ExpenseAction, ExpenseStatus, PolicyEffect, Prisma, Role, UserStatus } from '@prisma/client';
 import { buildChain } from '../approvals/approval-routing';
 import { activeFinanceIds, chainCanFinish, CoverageStep } from '../approvals/finance-coverage';
 import { addFinanceReview, assertNotBlocked, financeStep, needsFinance, nobodyInFinanceNow, Reasons } from '../budgets/budget-control';
@@ -196,6 +196,7 @@ export class ExpensesService {
       missingDetails: missingDetails(fieldsOf(expense.category), detailsOf(expense)),
       // As things stand now while the owner can still change it, and else as it was submitted.
       breaches: canEdit ? await this.prisma.$transaction((tx) => brokenRules(tx, { ...expense, details: detailsOf(expense) })) : breachesOf({ policyFlags }),
+      dayRate: expense.dayRate?.toFixed() ?? null,
       billedNote: billedNote(expense),
       batch: payout && { ...payout.batch, payDate: toDateString(payout.batch.payDate) },
       coveredBy: await this.coveredBy(expense, steps),
@@ -218,11 +219,14 @@ export class ExpensesService {
     const { baseCurrency, timezone } = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { baseCurrency: true, timezone: true } });
     assertExpenseDate(q.date, timezone);
     if (!isCurrency(q.currency) || q.currency === baseCurrency) throw new BadRequestException('Choose another currency than the company\'s own');
-    return { rate: await this.rates.rate(q.currency, baseCurrency, q.date) };
+    return { rate: (await this.rates.rate(q.currency, baseCurrency, q.date))?.toFixed() ?? null };
   }
 
-  /** The amount in the company's currency: as given, or the bill's at the day's rate. */
-  private async amounts(baseCurrency: string, date: string, dto: { amount?: number | null; billed?: BilledDto | null }): Promise<Billed & { amount: Prisma.Decimal }> {
+  /**
+   * The amount in the company's currency: as given, or the bill's at the day's rate. The rate that `before`
+   * has for the same currency and day stays, so an edit of something else neither changes the amount nor needs the service.
+   */
+  private async amounts(baseCurrency: string, date: string, dto: { amount?: number | null; billed?: BilledDto | null }, before?: Expense): Promise<Billed & { amount: Prisma.Decimal }> {
     const given = typeof dto.amount === 'number' ? new Prisma.Decimal(dto.amount.toFixed(2)) : null;
     if (!dto.billed) {
       if (!given) throw new BadRequestException('Enter the amount');
@@ -232,7 +236,8 @@ export class ExpensesService {
     if (!isCurrency(currency)) throw new BadRequestException(`There is no currency ${currency}`);
     if (currency === baseCurrency) throw new BadRequestException(`${currency} is the company's own currency. Enter only the amount`);
     const billedAmount = new Prisma.Decimal(dto.billed.amount.toFixed(3));
-    const dayRate = await this.rates.rate(currency, baseCurrency, date);
+    const known = before?.billedCurrency === currency && toDateString(before.expenseDate) === date ? before.dayRate : null;
+    const dayRate = known ?? (await this.rates.rate(currency, baseCurrency, date));
     const amount = given ?? (dayRate && convert(billedAmount, dayRate));
     if (!amount) throw new BadRequestException(`There is no exchange rate for ${currency} on this day. Enter the amount in ${baseCurrency} that you paid`);
     if (amount.lt(0.01) || amount.gt(MAX_AMOUNT)) throw new BadRequestException(`This comes to ${moneyText(amount, baseCurrency)}. A claim must be between 0.01 and ${moneyText(MAX_AMOUNT, baseCurrency)}`);
@@ -310,7 +315,7 @@ export class ExpensesService {
     let amount = given;
     let billed: Billed | undefined;
     if (dto.billed === null) billed = { billedAmount: null, billedCurrency: null, dayRate: null };
-    else if (dto.billed) ({ amount, ...billed } = await this.amounts(tenant.baseCurrency, date, dto));
+    else if (dto.billed) ({ amount, ...billed } = await this.amounts(tenant.baseCurrency, date, dto, expense));
     else if (expense.billedAmount && expense.billedCurrency && date !== toDateString(expense.expenseDate)) {
       // Another day has another rate. The amount follows it, unless it was entered by hand.
       const byRate = expense.dayRate !== null && expense.amount.eq(convert(expense.billedAmount, expense.dayRate));

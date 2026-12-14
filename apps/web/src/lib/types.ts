@@ -276,6 +276,8 @@ export interface Expense {
   /** Set when the bill is in another currency; `amount` is always in the company's. */
   billedAmount: string | null;
   billedCurrency: string | null;
+  /** What one unit of billedCurrency was worth that day, if known. */
+  dayRate: string | null;
   billedNote: BilledNote | null;
   status: ExpenseStatus;
   billable: boolean;

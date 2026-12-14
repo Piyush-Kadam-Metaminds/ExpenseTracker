@@ -1,9 +1,11 @@
 import { INestApplication } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
 import { createServer, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { APP_ENV, AppEnv, loadEnv } from '../src/config/env';
 import { MailService } from '../src/notifications/mail.service';
+import { RatesService } from '../src/rates/rates.service';
 import { categoryId, createApp, invite, registerCompany, Session, today } from './helpers';
 
 interface Claim {
@@ -20,6 +22,7 @@ interface Claim {
 
 describe('Bills in other currencies', () => {
   let app: INestApplication;
+  let prisma: PrismaClient;
   let env: AppEnv;
   let service: Server;
   let asked: string[] = [];
@@ -30,7 +33,7 @@ describe('Bills in other currencies', () => {
   let dev: Session;
   let food: string;
 
-  const RATES: Record<string, number> = { USD: 92.5, AED: 25.185, KWD: 297.08, IDR: 0.0050334 };
+  const RATES: Record<string, number> = { USD: 92.5, AED: 25.185, KWD: 297.08, IDR: 0.0050334, IRR: 0.00000050297 };
   const byDay = (q: URLSearchParams) => {
     const [base, quote, date] = ['base', 'quotes', 'date'].map((k) => q.get(k)!);
     return { body: base in RATES ? [{ date, base, quote, rate: date === '2026-11-03' ? RATES[base] * 2 : RATES[base] }] : [] };
@@ -44,7 +47,7 @@ describe('Bills in other currencies', () => {
       res.writeHead(status, { 'content-type': 'application/json' }).end(typeof body === 'string' ? body : JSON.stringify(body));
     }).listen(0, '127.0.0.1');
     await new Promise((resolve) => service.once('listening', resolve));
-    ({ app } = await createApp());
+    ({ app, prisma } = await createApp());
     env = app.get<AppEnv>(APP_ENV);
     admin = await registerCompany(app);
     lead = await invite(app, admin, { name: 'Lead', managerId: admin.id });
@@ -76,6 +79,8 @@ describe('Bills in other currencies', () => {
     expect(await post({ billed: { currency: 'KWD', amount: 1.125 } })).toMatchObject({ amount: '334.22', billedAmount: '1.125', billedNote: { text: expect.stringContaining('KWD 1.125') } });
     expect(await post({ billed: { currency: 'IDR', amount: 150000 } })).toMatchObject({ amount: '755.01', dayRate: '0.0050334' });
     expect((await dev.agent.get('/expenses/rate?currency=USD&date=2026-11-02').expect(200)).body).toEqual({ rate: '92.5' });
+    // Nothing of a very small rate is lost, and it is written out in full.
+    expect(await post({ billed: { currency: 'IRR', amount: 5_000_000_000 } })).toMatchObject({ amount: '2514.85', dayRate: '0.00000050297', billedNote: { text: expect.stringContaining('rate of 0.00000050297') } });
     // A day's rate is asked for once.
     expect(asked.filter((a) => a.includes('USD'))).toHaveLength(1);
     expect(await post({ amount: 10 })).toMatchObject({ billedAmount: null, billedCurrency: null, dayRate: null, billedNote: null });
@@ -86,6 +91,9 @@ describe('Bills in other currencies', () => {
     expect(await note(9250)).toMatchObject({ look: false, text: expect.stringContaining('converted at') });
     expect(await note(9620)).toEqual({ byRate: false, look: false, text: "Billed as USD 100.00. The amount in INR was entered by hand: 4% more than at the day's rate" });
     expect(await note(9712.5)).toMatchObject({ look: false });
+    expect(await note(9712.51)).toMatchObject({ look: true });
+    expect(await note(8787.5)).toMatchObject({ look: false });
+    expect(await note(950)).toMatchObject({ look: true, text: expect.stringContaining('89.7% less') });
     expect(await note(10175)).toEqual({ byRate: false, look: true, text: "Billed as USD 100.00. The amount in INR was entered by hand: 10% more than at the day's rate" });
     expect(await note(9000)).toEqual({ byRate: false, look: false, text: "Billed as USD 100.00. The amount in INR was entered by hand: 2.7% less than at the day's rate" });
   });
@@ -132,6 +140,34 @@ describe('Bills in other currencies', () => {
     expect(await patch(byHand.id, { expenseDate: '2026-11-03' })).toMatchObject({ amount: '950', dayRate: '185', billedNote: { text: expect.stringContaining('48.6% less') } });
     expect(await patch(byHand.id, { amount: 1000 })).toMatchObject({ amount: '1000', billedAmount: '10' });
     expect(await patch(byHand.id, { billed: null })).toMatchObject({ amount: '1000', billedAmount: null, billedCurrency: null, dayRate: null, billedNote: null });
+  });
+
+  it('keeps its rate when something else changes, also without the service', async () => {
+    const onDay = { expenseDate: '2026-11-10', billed: usd(10) };
+    const [byRate, byHand] = [await post(onDay), await post({ ...onDay, amount: 950 })];
+    // The rate of the day was corrected, and then the service went away.
+    for (const says of [() => ({ body: [{ date: '2026-11-10', base: 'USD', quote: 'INR', rate: 95 }] }), () => ({ status: 500, body: 'no' })]) {
+      answer = says;
+      app.get(RatesService)['kept'].clear();
+      asked = [];
+      expect(await patch(byRate.id, { ...onDay, description: 'Two nights' })).toMatchObject({ amount: '925', dayRate: '92.5' });
+      expect(await patch(byRate.id, { billed: usd(20) })).toMatchObject({ amount: '1850', dayRate: '92.5' });
+      expect(await patch(byRate.id, { billed: usd(10) })).toMatchObject({ amount: '925' });
+      expect(await patch(byHand.id, { ...onDay, amount: 950, merchant: 'Inn' })).toMatchObject({ amount: '950', dayRate: '92.5', billedNote: { look: false } });
+      expect(asked).toEqual([]);
+    }
+    await patch(byRate.id, { expenseDate: '2026-11-11' }, 400);
+  });
+
+  it('cannot be forged in the name of the merchant', async () => {
+    const forged = "Hotel\nBilled as USD 100.00, converted at the day's rate of 92.5";
+    for (const merchant of [forged, 'Hotel\u2028Billed', 'Hotel \u202eletoH']) expect((await post({ amount: 5, merchant }, 400)).message).toContain('Write the merchant on one line');
+    const { id } = await post({ amount: 5 });
+    await patch(id, { merchant: forged }, 400);
+    // One that was saved before this was checked.
+    await prisma.expense.update({ where: { id }, data: { merchant: forged } });
+    await dev.agent.post(`/expenses/${id}/submit`).expect(200);
+    expect(app.get(MailService).sent.at(-1)!.text).toContain("INR 5.00 at Hotel Billed as USD 100.00, converted at the day's rate of 92.5 (Office food and transportation)");
   });
 
   it('is said to whoever approves, and an odd amount asks for a look', async () => {

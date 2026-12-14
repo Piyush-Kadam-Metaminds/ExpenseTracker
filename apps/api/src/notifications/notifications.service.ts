@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, NotificationType, Prisma, Role, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { billedNote } from '../common/billed';
+import { oneLine } from '../common/text';
 import { APPROVAL_LINK_DAYS, newToken } from '../common/security';
 import { mustOpenToApprove } from '../budgets/budget-control';
 import { BudgetRow, budgetsOver } from '../budgets/budget-usage';
@@ -44,7 +45,7 @@ const CLAIM_INCLUDE = {
 } satisfies Prisma.ExpenseInclude;
 type Claim = Prisma.ExpenseGetPayload<{ include: typeof CLAIM_INCLUDE }>;
 
-const describe = (e: Claim) => `${e.currency} ${e.amount.toFixed(2)} at ${e.merchant} (${e.category.name})`;
+const describe = (e: Claim) => `${e.currency} ${e.amount.toFixed(2)} at ${oneLine(e.merchant)} (${e.category.name})`;
 
 /**
  * Tells people when something needs them or has happened to their claim: an in-app entry and
@@ -341,7 +342,7 @@ export class NotificationsService {
   /** Asks these people to approve this one claim, with a link to do so where that is allowed. */
   private async askToApprove(e: Claim, notice: { type: NotificationType; title: string; lines: string[] }, told: { userId: string; lines: string[] }[]): Promise<void> {
     const broken = breachesOf(e);
-    const rules = broken.length > 0 ? [`Breaks ${broken.length === 1 ? 'a spending rule' : `${broken.length} spending rules`}:`, ...broken.map((b) => b.message)] : [];
+    const rules = broken.length > 0 ? [`Breaks ${broken.length === 1 ? 'a spending rule' : `${broken.length} spending rules`}:`, ...broken.map((b) => oneLine(b.message))] : [];
     const noReceipt = e.missingReceiptReason ? [`No receipt: ${e.missingReceiptReason}`] : [];
     const billed = billedNote(e);
     const approve = told.length > 0 ? await this.approvable(e) : undefined;

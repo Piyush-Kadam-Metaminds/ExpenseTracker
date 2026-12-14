@@ -3,4 +3,4 @@
 -- AlterTable
 ALTER TABLE "Expense" ADD COLUMN     "billedAmount" DECIMAL(14,3),
 ADD COLUMN     "billedCurrency" CHAR(3),
-ADD COLUMN     "dayRate" DECIMAL(18,8);
+ADD COLUMN     "dayRate" DECIMAL(24,14);

@@ -24,7 +24,9 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { IsGstin } from '../common/gst';
+import { ONE_LINE } from '../common/text';
 
+const MERCHANT_MSG = { message: 'Write the merchant on one line' };
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const MAX_AMOUNT = 10_000_000;
@@ -107,7 +109,7 @@ export class CreateExpenseDto {
   @Matches(DATE, { message: 'expenseDate must be YYYY-MM-DD' })
   expenseDate: string;
 
-  @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
+  @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120) @Matches(ONE_LINE, MERCHANT_MSG)
   merchant: string;
 
   @IsOptional() @Transform(trim) @IsString() @MaxLength(1000)
@@ -155,7 +157,7 @@ export class UpdateExpenseDto {
   @IsOptional() @Matches(DATE, { message: 'expenseDate must be YYYY-MM-DD' })
   expenseDate?: string;
 
-  @IsOptional() @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
+  @IsOptional() @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120) @Matches(ONE_LINE, MERCHANT_MSG)
   merchant?: string;
 
   @IsOptional() @Transform(trim) @IsString() @MaxLength(1000)

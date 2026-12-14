@@ -15,6 +15,17 @@ export interface AmountValues {
   billed: { currency: string; amount: number } | null;
 }
 
+/** Rounded to the cent as the API does it. Plain numbers would now and then be a cent off. */
+function convert(billed: number, rate: string): string {
+  const [amount, unit] = [billed.toFixed(3), rate].map((n) => {
+    const [whole, decimals = ''] = n.split('.');
+    return { digits: BigInt(whole + decimals), decimals: decimals.length };
+  });
+  const one = BigInt(10) ** BigInt(amount.decimals + unit.decimals);
+  const cents = (amount.digits * unit.digits * BigInt(200) + one) / (one * BigInt(2));
+  return `${cents / BigInt(100)}.${String(cents % BigInt(100)).padStart(2, '0')}`;
+}
+
 const numberFrom = (f: FormData, name: string) => Number((f.get(name) as string | null) ?? '') || 0;
 
 /** What the fields say now. */
@@ -40,9 +51,12 @@ export function AmountFields({ base, date, initial, onRate }: { base: string; da
   const names = useMemo(() => new Intl.DisplayNames('en', { type: 'currency' }), []);
   const currencies = useMemo(() => Intl.supportedValuesOf('currency').filter((c) => c !== base && !COMMON.includes(c)), [base]);
 
+  // The rate a claim has for this currency and day stays.
+  const known = initial?.billedCurrency === currency && initial.expenseDate === date ? initial.dayRate : null;
+
   useEffect(() => {
-    setRate(undefined);
-    if (!currency || !date) return;
+    setRate(known ?? undefined);
+    if (!currency || !date || known) return;
     let stale = false;
     api<{ rate: string | null }>(`/expenses/rate?currency=${currency}&date=${date}`)
       .then((r) => !stale && setRate(r.rate))
@@ -50,11 +64,21 @@ export function AmountFields({ base, date, initial, onRate }: { base: string; da
     return () => {
       stale = true;
     };
-  }, [currency, date]);
+  }, [currency, date, known]);
 
-  const converted = currency && rate && Number(billed) > 0 ? (Math.round(Number(billed) * Number(rate) * 100) / 100).toFixed(2) : '';
+  const converted = currency && rate && Number(billed) > 0 ? convert(Number(billed), rate) : '';
   // The spending rules look at the converted amount, which comes after the last key was pressed.
   useEffect(onRate, [converted, onRate]);
+
+  const hint = !currency
+    ? undefined
+    : !date
+      ? 'Choose the date to see the exchange rate.'
+      : rate === undefined
+        ? 'Looking up the exchange rate…'
+        : rate === null
+          ? 'There is no exchange rate for this day, so enter what your card or bank statement says.'
+          : `From your card or bank statement. Leave it empty to use the day's rate${converted ? `: ${money(converted, base)}` : ''} (1 ${currency} = ${rate} ${base}, from central banks).`;
 
   const option = (c: string) => <option key={c} value={c}>{c} · {names.of(c)}</option>;
   return (
@@ -83,18 +107,12 @@ export function AmountFields({ base, date, initial, onRate }: { base: string; da
       )}
       <Field
         label={currency ? `What you paid in ${base}${rate === null ? '' : ' (if you know it)'}` : `Amount (${base})`}
-        hint={
-          !currency
-            ? undefined
-            : rate === undefined
-              ? 'Looking up the exchange rate…'
-              : rate === null
-                ? `There is no exchange rate for this day, so enter what your card or bank statement says.`
-                : `From your card or bank statement. Leave it empty to use the day's rate${converted ? `: ${money(converted, base)}` : ''} (1 ${currency} = ${rate} ${base}, from central banks).`
-        }
+        hint={hint}
       >
         <Input name="amount" type="number" inputMode="decimal" required={!currency || rate === null} min="0.01" max="10000000" step="0.01" value={paid} onChange={(e) => setPaid(e.target.value)} />
       </Field>
+      {/* The rate comes after the currency or date was chosen, and without one the amount is required. */}
+      <p role="status" className="sr-only">{currency && rate ? `1 ${currency} = ${rate} ${base}` : currency && rate === null ? hint : ''}</p>
       <input type="hidden" name="converted" value={converted} />
     </>
   );

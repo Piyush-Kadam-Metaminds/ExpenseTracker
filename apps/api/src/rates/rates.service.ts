@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client';
 import { toDateString } from '../common/dates';
 import { APP_ENV, AppEnv } from '../config/env';
 
-const TIMEOUT_MS = 4_000;
+/** It usually answers within a second, but now and then takes several. */
+const TIMEOUT_MS = 10_000;
 /** The rate of a day can still change on that day and shortly after. */
 const KEEP_MS = 60 * 60_000;
 const MAX_KEPT = 5_000;
@@ -49,7 +50,8 @@ export class RatesService {
     const oldest = toDateString(new Date(Date.parse(date) - MAX_DAYS_OLD * 86_400_000));
     if (found.base !== from || found.quote !== to || typeof found.date !== 'string' || typeof found.rate !== 'number' || !(found.rate > 0) || !Number.isFinite(found.rate)) throw new Error('the answer was not understood');
     if (found.date > date || found.date < oldest) return null;
-    const rate = new Prisma.Decimal(found.rate).toDecimalPlaces(8);
+    // As many decimals as the database keeps. A rial is worth 0.0000005 dollars, and bills in it are long numbers.
+    const rate = new Prisma.Decimal(found.rate).toDecimalPlaces(14);
     return rate.gt(0) && rate.lt(1e9) ? rate : null;
   }
 }

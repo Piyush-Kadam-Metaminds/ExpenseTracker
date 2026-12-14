@@ -6,8 +6,8 @@ import { toXlsx } from '../src/analytics/xlsx';
 import { MailService } from '../src/notifications/mail.service';
 import { createApp, invite, PASSWORD, PNG, registerCompany, Session, uniqueEmail } from './helpers';
 
-interface Row { row: number; state: string; problems: string[]; name: string; email: string; employeeCode: string | null; department: { name: string } | null; manager: { id: string | null; name: string } | null; roles: string[] }
-interface Plan { rows: Row[]; ignored: string[]; checked: string; message?: string }
+interface Row { row: number; state: string; deactivated: boolean; problems: string[]; name: string; email: string; employeeCode: string | null; department: { name: string } | null; manager: { id: string | null; name: string } | null; roles: string[] }
+interface Plan { rows: Row[]; newManagers: { name: string }[]; ignored: string[]; checked: string; message?: string }
 interface Result { added: number; notAdded: { row: number; name: string }[]; withoutManager: { row: number; name: string }[]; message?: string }
 interface Person { id: string; name: string; email: string; status: string; roles: string[]; employeeCode: string | null; department: { name: string } | null; manager: { id: string; name: string } | null }
 
@@ -48,9 +48,10 @@ describe('Adding people from a file (EMP-01)', () => {
     expect(plan.ignored).toEqual(['Blood group']);
     expect(plan.rows).toEqual([
       expect.objectContaining({ row: 2, state: 'ADD', problems: [], name: 'Dev Rao', email: dev, employeeCode: 'E2', roles: ['EMPLOYEE'], manager: { id: null, name: 'Head, Cloud', email: head } }),
-      expect.objectContaining({ row: 4, state: 'ADD', problems: [], name: 'Head, Cloud', roles: ['EMPLOYEE', 'FINANCE'], manager: { id: lead.id, name: 'Lead', email: lead.email } }),
+      expect.objectContaining({ row: 4, state: 'ADD', problems: [], name: 'Head, Cloud', roles: ['EMPLOYEE', 'FINANCE', 'MANAGER'], manager: { id: lead.id, name: 'Lead', email: lead.email } }),
       expect.objectContaining({ row: 5, state: 'HERE', problems: [], name: 'Lead' }),
     ]);
+    expect(plan.newManagers).toEqual([{ id: lead.id, name: 'Lead', email: lead.email }]);
     expect(await people()).toHaveLength(2);
     expect(mail.sent).toEqual([]);
 
@@ -58,8 +59,8 @@ describe('Adding people from a file (EMP-01)', () => {
     const boss = await person(head);
     expect(boss).toMatchObject({ status: 'INVITED', roles: ['EMPLOYEE', 'FINANCE', 'MANAGER'], department: { name: 'Cloud Operations' }, manager: { id: lead.id } });
     expect(await person(dev)).toMatchObject({ name: 'Dev Rao', employeeCode: 'E2', designation: 'Engineer', grade: 'L2', roles: ['EMPLOYEE'], manager: { id: boss.id } });
-    // Lead was here already, and stays as they were.
-    expect(await person(lead.email)).toMatchObject({ name: 'Lead', department: null, manager: { id: admin.id } });
+    // Lead was here already, and stays as they were, apart from becoming a manager.
+    expect(await person(lead.email)).toMatchObject({ name: 'Lead', department: null, manager: { id: admin.id }, roles: ['EMPLOYEE', 'MANAGER'] });
 
     expect(mail.sent.map((m) => m.to).sort()).toEqual([dev, head].sort());
     const token = /token=([\w-]+)/.exec(mail.sent.find((m) => m.to === dev)!.text)![1];
@@ -89,6 +90,7 @@ describe('Adding people from a file (EMP-01)', () => {
     ['A,a@x.in,,,,,Lead,', ['Nobody here or in the file has the employee code "Lead", given as the manager. Use the manager\'s email or employee code.']],
     ['A,a@x.in,,,,,A@x.in,', ['A person cannot be their own manager.']],
     ['A,a@x.in,7,,,,7,', ['A person cannot be their own manager.']],
+    ['#N/A,a@x.in,,#REF!,,,#N/A,', ['The name is an error from Excel: #N/A.', 'The designation is an error from Excel: #REF!.', 'The manager is an error from Excel: #N/A.']],
     ['A,a@x.in,,,,,,"Boss, Admin"', ['"Boss" is not a role. Use Employee, Manager, Finance, Admin or Auditor, with a comma between them.']],
   ])('adds nobody while a row has a problem: %s', async (line, expected) => {
     const file = `Name,Email,Employee code,Designation,Grade,Department,Manager,Roles\n${line}\nFine,fine@x.in,,,,,,`;
@@ -108,6 +110,26 @@ describe('Adding people from a file (EMP-01)', () => {
       ['The manager, Gone, is deactivated.', 'The same email is on row 4.', 'The same employee code is on row 4.'],
       ['The same email is on row 3.', 'The same employee code is on row 3.'],
     ]);
+  });
+
+  it('finds a manager who is here already by the code that only the file has', async () => {
+    const file = `Name,Email,Code,Employee code,Manager\nAsha,${admin.email},,1,\nDev,dev@x.in,,2,1`;
+    const plan = await check(file);
+    expect(plan.rows[1]).toMatchObject({ state: 'ADD', problems: [], manager: { id: admin.id } });
+    await add(file, plan.checked);
+    expect(await person('dev@x.in')).toMatchObject({ manager: { id: admin.id } });
+    expect(await person(admin.email)).toMatchObject({ employeeCode: null });
+
+    // Here the code belongs to someone else than in the file.
+    await admin.agent.patch(`/users/${lead.id}`).send({ employeeCode: '1' }).expect(200);
+    const { rows } = await check(file.replaceAll('dev@', 'dev2@').replace('2,1', '3,1'));
+    expect(rows[1].problems).toEqual(['More than one person has the employee code "1", given as the manager. Use the manager\'s email.']);
+  });
+
+  it('says who in the file is deactivated', async () => {
+    await admin.agent.post(`/users/${lead.id}/deactivate`).expect(200);
+    const { rows } = await check(`Name,Email\nLead,${lead.email}\nBoss,${admin.email}`);
+    expect(rows.map((r) => [r.state, r.deactivated])).toEqual([['HERE', true], ['HERE', false]]);
   });
 
   it('adds nobody when something changed since the check', async () => {
@@ -170,6 +192,11 @@ describe('Adding people from a file (EMP-01)', () => {
       expect(await names('Email,Name\na@x.in,"Says ""hi"",\nthere"\nb@x.in,B')).toEqual(['Says "hi", there', 'B']);
       expect(await names(Buffer.from('Name,Email\nJosé,a@x.in', 'latin1'))).toEqual(['José']);
       expect(await names(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('Name\tEmail\nआशा\ta@x.in', 'utf16le')]))).toEqual(['आशा']);
+      expect(await names('"Full\nname";Email\nA;a@x.in')).toEqual(['A']);
+      expect((await check('sep=;\r\nName;Email\r\nA, B;a@x.in')).rows).toEqual([expect.objectContaining({ row: 2, name: 'A, B' })]);
+      const wide = (n: number) => `Name,Email,${'x,'.repeat(n)}Manager\nA,a@x.in,${','.repeat(n)}${lead.email}`;
+      expect((await check(wide(100))).rows[0]).toMatchObject({ manager: { id: lead.id } });
+      expect((await check(wide(500), 400)).message).toBe('The file has more than 500 columns. Remove the ones that are not needed.');
       expect(await names('Name,Email\nA‮B​ C,a@x.in')).toEqual(['AB C']);
     });
 
@@ -203,6 +230,27 @@ describe('Adding people from a file (EMP-01)', () => {
 
     it('reads what Excel itself writes', async () => {
       expect((await check(await excel())).rows).toEqual([expect.objectContaining({ row: 5, name: 'Ravi K', email: 'r@x.in', employeeCode: '12345678', state: 'ADD' })]);
+    });
+
+    it('keeps the zeros that Excel only shows', async () => {
+      const styles = '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="00000"/><numFmt numFmtId="165" formatCode="&quot;E&quot;000"/></numFmts><cellStyleXfs><xf numFmtId="164"/></cellStyleXfs><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>';
+      const row = (r: number, name: string, style: number) => `<row r="${r}"><c r="A${r}" t="inlineStr"><is><t>${name}</t></is></c><c r="B${r}" s="${style}"><v>42</v></c><c r="C${r}" t="inlineStr"><is><t>${name}@x.in</t></is></c></row>`;
+      const head = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>2</v></c><c r="C1" t="s"><v>1</v></c></row>';
+      const file = await excel({ 'xl/styles.xml': styles, 'xl/worksheets/sheet2.xml': `<worksheet><sheetData>${head}${row(2, 'a', 0)}${row(3, 'b', 1)}${row(4, 'c', 2)}</sheetData></worksheet>` });
+      expect((await check(file)).rows.map((r) => r.employeeCode)).toEqual(['42', '00042', 'E042']);
+    });
+
+    it('is not held up by a small file whose cells all point to one long text', async () => {
+      const cells = (r: number) => Array.from({ length: 26 }, (_, i) => `<c r="${String.fromCharCode(65 + i)}${r}" t="s"><v>3</v></c>`).join('');
+      const head = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>';
+      const file = await excel({
+        'xl/sharedStrings.xml': `<sst><si><t>Name</t></si><si><t>Email</t></si><si><t>x</t></si><si><t>${'a b'.repeat(1024 * 1024)}</t></si></sst>`,
+        'xl/worksheets/sheet2.xml': `<worksheet><sheetData>${head}${Array.from({ length: 1000 }, (_, i) => `<row r="${i + 2}">${cells(i + 2)}</row>`).join('')}</sheetData></worksheet>`,
+      });
+      expect(file.length).toBeLessThan(200_000);
+      const start = Date.now();
+      expect((await check(file)).rows[0].problems).toContain('The name is too long.');
+      expect(Date.now() - start).toBeLessThan(5000);
     });
 
     it('explains files it cannot read', async () => {

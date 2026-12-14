@@ -1,15 +1,13 @@
 'use client';
 
 import { useRef, useState, type FormEvent } from 'react';
-import { api, errorMessage } from '@/lib/api';
+import { api, ApiError, errorMessage } from '@/lib/api';
 import type { ImportPlan, ImportResult, ImportRow } from '@/lib/types';
 import { Button, Card, ErrorBanner, Field, Input, Notice } from './ui';
 
 const HEADINGS = ['Name', 'Email', 'Employee code', 'Designation', 'Grade', 'Department', 'Manager', 'Roles'];
 /** With the mark that tells Excel it is UTF-8. */
 const EMPTY_LIST = `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${HEADINGS.join(',')}\r\n`)}`;
-/** Rows shown of each kind. Problems come first, so a long list does not hide them. */
-const SHOWN = 100;
 
 const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
 const roleNames = (row: ImportRow) => row.roles.map((r) => r.charAt(0) + r.slice(1).toLowerCase()).join(', ');
@@ -43,8 +41,11 @@ export function PeopleImport({ onAdded }: { onAdded: () => Promise<void> }) {
       // The answer appears where a screen reader or a long page would not show it by itself.
       setTimeout(() => outcome.current?.focus());
     } catch (e) {
-      // The browser refuses to send a file that was saved again since it was chosen.
-      setError(e instanceof TypeError ? 'The file could not be sent. If you changed it, choose it again.' : errorMessage(e));
+      // Without an answer from the API, people may have been added all the same. The browser also
+      // refuses to send a file that was saved again since it was chosen.
+      if (e instanceof ApiError && e.status < 500) setError(errorMessage(e));
+      else if (kind === 'ADD') setError('There was no answer, so we cannot say whether the people were added. Check the file again: whoever was added is then already here.');
+      else setError(e instanceof TypeError ? 'The file could not be sent. If you changed it, choose it again.' : errorMessage(e));
       setPlan(null);
     } finally {
       setBusy(null);
@@ -65,11 +66,13 @@ export function PeopleImport({ onAdded }: { onAdded: () => Promise<void> }) {
       setPlan(null);
       setFile(null);
       setRound((n) => n + 1);
-      await onAdded();
+      // The people are added, whether or not the list above can be read again.
+      await onAdded().catch(() => undefined);
     });
 
   const of = (state: ImportRow['state']) => plan?.rows.filter((r) => r.state === state) ?? [];
   const [toAdd, here, problems] = [of('ADD'), of('HERE'), of('PROBLEM')];
+  const deactivated = here.filter((r) => r.deactivated);
 
   return (
     <Card className="p-6">
@@ -84,6 +87,7 @@ export function PeopleImport({ onAdded }: { onAdded: () => Promise<void> }) {
         <li>Department: its name or code, as on the Organization page.</li>
         <li>Manager: their email or employee code. They can be in the same file.</li>
         <li>Roles: Employee, Manager, Finance, Admin or Auditor, with a comma between them. Empty means Employee, and whoever is named as a manager becomes one.</li>
+        <li>In an Excel file, only the first sheet that is not hidden is read.</li>
         <li>People who are here already stay as they are, so you can use the same file again.</li>
       </ul>
       <form method="post" onSubmit={check} className="mt-4 flex flex-wrap items-end gap-3">
@@ -96,7 +100,10 @@ export function PeopleImport({ onAdded }: { onAdded: () => Promise<void> }) {
             accept=".csv,.xlsx,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             disabled={busy !== null}
             // Without this, choosing the corrected file under the same name would not count as a change.
-            onClick={(e) => (e.currentTarget.value = '')}
+            onClick={(e) => {
+              e.currentTarget.value = '';
+              choose(null);
+            }}
             onChange={(e) => choose(e.target.files?.[0] ?? null)}
           />
         </Field>
@@ -122,6 +129,8 @@ export function PeopleImport({ onAdded }: { onAdded: () => Promise<void> }) {
               {here.length > 0 && toAdd.length + problems.length > 0 && ` ${people(here.length)} in the file ${here.length === 1 ? 'is' : 'are'} already here and ${here.length === 1 ? 'stays' : 'stay'} as they are.`}
               {plan.ignored.length > 0 && ` These columns are not used: ${plan.ignored.join(', ')}.`}
             </p>
+            <Names title="Deactivated here. The file does not change that, so they still cannot sign in:" items={deactivated} />
+            {problems.length === 0 && <Names title="Already here, and become managers because the file names them as one:" items={plan.newManagers} />}
             <Rows rows={problems} withProblems />
             <Rows rows={toAdd} />
             {problems.length === 0 && toAdd.length > 0 && (
@@ -142,8 +151,8 @@ export function PeopleImport({ onAdded }: { onAdded: () => Promise<void> }) {
               {result.added === 0 ? 'Nobody was added' : `${people(result.added)} added and invited by email`}
             </h3>
             {result.added > 0 && <p className="mt-1">The links work for 7 days. If an email does not arrive, use &quot;New invite link&quot; next to the person above.</p>}
-            <Exceptions title="Not added, because the email already has an account in another company:" items={result.notAdded} />
-            <Exceptions title="Added without a manager, because their manager was not added. Choose one for them, so that someone approves their claims:" items={result.withoutManager} />
+            <Names title="Not added, because the email already has an account in another company:" items={result.notAdded} />
+            <Names title="Added without a manager, because their manager was not added. Choose one for them, so that someone approves their claims:" items={result.withoutManager} />
           </Notice>
         )}
       </div>
@@ -172,7 +181,7 @@ function Rows({ rows, withProblems = false }: { rows: ImportRow[]; withProblems?
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {rows.slice(0, SHOWN).map((r) => (
+          {rows.map((r) => (
             <tr key={r.row} className="align-top">
               <td className="px-3 py-2 tabular-nums text-slate-500">{r.row}</td>
               <td className="px-3 py-2">
@@ -196,20 +205,19 @@ function Rows({ rows, withProblems = false }: { rows: ImportRow[]; withProblems?
           ))}
         </tbody>
       </table>
-      {rows.length > SHOWN && <p className="px-3 py-2 text-xs text-slate-500">And {rows.length - SHOWN} more.</p>}
     </div>
   );
 }
 
-function Exceptions({ title, items }: { title: string; items: ImportResult['notAdded'] }) {
+function Names({ title, items }: { title: string; items: { row?: number; name: string; email: string }[] }) {
   if (items.length === 0) return null;
   return (
-    <div className="mt-2">
+    <div className="mt-2 text-sm">
       <p>{title}</p>
       <ul className="mt-1 list-disc pl-5">
         {items.map((i) => (
           <li key={i.email}>
-            {i.name} ({i.email}), row {i.row}
+            {i.name} ({i.email}){i.row !== undefined && `, row ${i.row}`}
           </li>
         ))}
       </ul>

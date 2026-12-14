@@ -306,7 +306,7 @@ export class UsersService {
   }
 
   /** Someone invited alone: the admin also gets the link back, to share another way if the email does not arrive. */
-  async sendInvites(actor: AuthUser, people: { email: string; name: string; token: string }[]): Promise<void> {
+  async sendInvites(actor: AuthUser, people: { email: string; name: string; token: string }[], { bulk = false } = {}): Promise<void> {
     const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { name: true } });
     for (const { email, name, token } of people) {
       const { text, html } = renderEmail({
@@ -314,7 +314,7 @@ export class UsersService {
         lines: [`Hi ${name},`, `Set a password to start filing expenses. The link works once and expires in ${INVITE_TTL_DAYS} days.`],
         action: { label: 'Set your password', url: this.inviteUrl(token) },
       });
-      await this.mail.send({ to: email, subject: `You're invited to ${tenant.name} on IT Expense Tracker`, text, html });
+      await this.mail.send({ to: email, subject: `You're invited to ${tenant.name} on IT Expense Tracker`, text, html }, { bulk });
     }
   }
 

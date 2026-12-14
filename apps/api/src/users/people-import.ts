@@ -28,6 +28,7 @@ export interface KnownPerson {
   email: string;
   employeeCode: string | null;
   status: UserStatus;
+  roles: Role[];
 }
 export interface KnownDepartment {
   id: string;
@@ -39,6 +40,8 @@ export interface ImportRow {
   row: number;
   /** HERE: someone with this email is in the company already, and stays as they are. */
   state: 'ADD' | 'HERE' | 'PROBLEM';
+  /** Here already, but deactivated. The file does not bring them back. */
+  deactivated: boolean;
   problems: string[];
   name: string;
   email: string;
@@ -48,11 +51,14 @@ export interface ImportRow {
   department: { id: string; name: string } | null;
   /** id is null for someone who is added by the same file. */
   manager: { id: string | null; name: string; email: string } | null;
+  /** With Manager for whoever the file names as one. */
   roles: Role[];
 }
 
 export interface ImportPlan {
   rows: ImportRow[];
+  /** People who are here already and become managers, because the file names them as one. */
+  newManagers: { id: string; name: string; email: string }[];
   /** Headings that mean nothing to us. */
   ignored: string[];
   /** Changes when anything about the people to add does, so nothing is added that was not shown. */
@@ -64,21 +70,36 @@ export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[
   const { columns, ignored } = readHeadings(headings.cells);
   if (lines.length === 0) throw new UnreadableFile('There is nobody in the file below the headings.');
   const entries = lines.map(({ row, cells }) => {
-    const text = Object.fromEntries([...columns].map(([column, at]) => [column, cells[at] ?? ''])) as Partial<Record<Column, string>>;
-    return { row, text, email: (text.email ?? '').toLowerCase() };
+    const text: Partial<Record<Column, string>> = {};
+    const failed: [Column, string][] = [];
+    for (const [column, at] of columns) {
+      const cell = cells[at] ?? '';
+      if (EXCEL_ERROR.test(cell)) failed.push([column, cell]);
+      else text[column] = cell;
+    }
+    return { row, text, failed, email: (text.email ?? '').toLowerCase() };
   });
 
   const byEmail = new Map(people.map((p) => [p.email, p]));
   const byCode = new Map(people.flatMap((p) => (p.employeeCode ? [[p.employeeCode, p] as const] : [])));
   const newcomers = entries.filter((e) => !byEmail.has(e.email));
   const inFile = { email: group(newcomers, (e) => e.email), code: group(newcomers, (e) => e.text.employeeCode ?? '') };
+  const anyoneByCode = group(entries, (e) => e.text.employeeCode ?? '');
 
   const findManager = (text: string, email: string): { manager: ImportRow['manager']; problem?: string } => {
-    const key = text.includes('@') ? text.toLowerCase() : text;
-    const known = text.includes('@') ? byEmail.get(key) : byCode.get(key);
+    let key = text.toLowerCase();
+    if (!text.includes('@')) {
+      // The file may be the only place with the code of someone who is here already.
+      const emails = new Set((anyoneByCode.get(text) ?? []).map((e) => e.email));
+      const owner = byCode.get(text);
+      if (owner) emails.add(owner.email);
+      if (emails.size > 1) return { manager: null, problem: `More than one person has the employee code "${text}", given as the manager. Use the manager's email.` };
+      key = [...emails][0] ?? '';
+    }
+    const known = byEmail.get(key);
     if (known?.status === UserStatus.DEACTIVATED) return { manager: null, problem: `The manager, ${known.name}, is deactivated.` };
     if (known) return { manager: { id: known.id, name: known.name, email: known.email } };
-    const added = (text.includes('@') ? inFile.email : inFile.code).get(key)?.[0];
+    const added = key ? inFile.email.get(key)?.[0] : undefined;
     if (added && added.email === email) return { manager: null, problem: 'A person cannot be their own manager.' };
     if (added) return { manager: { id: null, name: added.text.name ?? '', email: added.email } };
     return {
@@ -87,7 +108,7 @@ export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[
     };
   };
 
-  const rows = entries.map(({ row, text, email }): ImportRow => {
+  const rows = entries.map(({ row, text, failed, email }): ImportRow => {
     const problems: string[] = [];
     const here = byEmail.get(email);
     const department = text.department ? findDepartment(text.department, departments) : null;
@@ -96,6 +117,7 @@ export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[
     const person: ImportRow = {
       row,
       state: 'HERE',
+      deactivated: here?.status === UserStatus.DEACTIVATED,
       problems,
       name: text.name ?? '',
       email,
@@ -108,7 +130,8 @@ export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[
     };
     if (here) return { ...person, name: here.name };
 
-    problems.push(...checkFields(person));
+    problems.push(...failed.map(([column, error]) => `The ${LABEL[column]} is an error from Excel: ${error}.`));
+    problems.push(...checkFields(person, failed.map(([column]) => column)));
     if (typeof department === 'string') problems.push(department);
     if (managerProblem) problems.push(managerProblem);
     if (roles.unknown.length > 0) {
@@ -125,8 +148,12 @@ export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[
     }
     return { ...person, state: problems.length > 0 ? 'PROBLEM' : 'ADD' };
   });
-  const toAdd = rows.filter((r) => r.state !== 'HERE').map((r) => ({ ...r, row: 0 }));
-  return { rows, ignored, checked: createHash('sha256').update(JSON.stringify(toAdd)).digest('hex') };
+  const newRows = rows.filter((r) => r.state !== 'HERE');
+  const managers = new Set(newRows.flatMap((r) => r.manager?.email ?? []));
+  for (const r of newRows) if (managers.has(r.email) && !r.roles.includes(Role.MANAGER)) r.roles.push(Role.MANAGER);
+  const newManagers = people.filter((p) => managers.has(p.email) && !p.roles.includes(Role.MANAGER)).map(({ id, name, email }) => ({ id, name, email }));
+  const shown = [newRows.map((r) => ({ ...r, row: 0 })), newManagers.map((p) => p.id).sort()];
+  return { rows, newManagers, ignored, checked: createHash('sha256').update(JSON.stringify(shown)).digest('hex') };
 }
 
 const someOf = (rows: number[]) => rows.slice(0, 3).join(', ') + (rows.length > 3 ? ` and ${rows.length - 3} more` : '');
@@ -168,13 +195,26 @@ function readRoles(text: string): { known: Role[]; unknown: string[] } {
   return { known: words.length > 0 ? known : [Role.EMPLOYEE], unknown: words.filter((w) => !roleOf(w)) };
 }
 
-const LABEL: Partial<Record<string, string>> = { name: 'name', email: 'email', employeeCode: 'employee code', designation: 'designation', grade: 'grade' };
+const LABEL: Record<Column, string> = {
+  name: 'name',
+  email: 'email',
+  employeeCode: 'employee code',
+  designation: 'designation',
+  grade: 'grade',
+  department: 'department',
+  manager: 'manager',
+  roles: 'role',
+};
+
+/** What a cell holds when its formula failed. */
+const EXCEL_ERROR = /^#(?:N\/A|REF!|VALUE!|NAME\?|DIV\/0!|NULL!|NUM!|SPILL!|CALC!|FIELD!|GETTING_DATA)$/;
 
 /** The same limits as for inviting one person. */
-function checkFields(row: ImportRow): string[] {
+function checkFields(row: ImportRow, except: string[]): string[] {
   const dto = plainToInstance(CreateUserDto, { name: row.name, email: row.email, employeeCode: row.employeeCode, designation: row.designation, grade: row.grade });
-  return validateSync(dto).map(({ property, constraints = {} }) => {
-    const label = LABEL[property] ?? property;
+  const wrong = validateSync(dto).filter(({ property }) => !except.includes(property));
+  return wrong.map(({ property, constraints = {} }) => {
+    const label = LABEL[property as Column];
     if (!dto[property as keyof CreateUserDto]) return `The ${label} is missing.`;
     return constraints.maxLength ? `The ${label} is too long.` : `"${String(dto[property as keyof CreateUserDto])}" is not a valid ${label}.`;
   });

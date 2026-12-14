@@ -34,7 +34,7 @@ export class PeopleImportService {
       },
       IMPORT_TIMEOUT_MS,
     );
-    await this.users.sendInvites(actor, result.invites);
+    await this.users.sendInvites(actor, result.invites, { bulk: true });
     return { added: result.invites.length, notAdded: result.notAdded, withoutManager: result.withoutManager };
   }
 
@@ -48,7 +48,7 @@ export class PeopleImportService {
     return this.readable(async () =>
       planImport(
         table,
-        await db.user.findMany({ where: { tenantId }, select: { id: true, name: true, email: true, employeeCode: true, status: true } }),
+        await db.user.findMany({ where: { tenantId }, select: { id: true, name: true, email: true, employeeCode: true, status: true, roles: true } }),
         await db.department.findMany({ where: { tenantId }, select: { id: true, name: true, code: true } }),
       ),
     );

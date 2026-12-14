@@ -13,8 +13,13 @@ export class UnreadableFile extends Error {}
 
 /** What an Excel file may grow to when unpacked, so a small file cannot fill the memory. */
 const MAX_UNPACKED_BYTES = 20 * 1024 * 1024;
-/** Cells further to the right are left out. */
-const MAX_COLUMNS = 50;
+/** Exports of HR systems can be wide. A heading further to the right is refused rather than left out. */
+const MAX_COLUMNS = 500;
+/**
+ * No column we read may be this long. Longer text is cut before anything else is done with it: thousands
+ * of cells of an Excel file can point to the same long text.
+ */
+const MAX_CELL = 500;
 
 /** Reads the rows that have something in them, from a CSV file or the first sheet of an Excel file. */
 export async function readTable(file: Buffer, maxRows: number): Promise<FileRow[]> {
@@ -34,15 +39,21 @@ const tooLong = (maxRows: number) =>
 /** One line of text: spaces of every kind become one plain space, and characters nobody can see or that reorder text go. */
 const tidy = (cell: string) =>
   cell
+    .slice(0, MAX_CELL)
     .replace(/\s+/g, ' ')
     .replace(/[\p{Cc}\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu, '')
     .trim();
 
 function keep(rows: FileRow[], row: number, cells: string[], maxRows: number): void {
-  const tidied = Array.from(cells, (cell) => tidy(cell ?? ''));
-  if (tidied.every((cell) => cell === '')) return;
+  if (cells.every((cell) => !cell)) return;
   if (rows.length === maxRows) throw tooLong(maxRows);
-  rows.push({ row, cells: tidied });
+  rows.push({ row, cells: Array.from(cells, (cell) => cell ?? '') });
+}
+
+/** Adds a tidied cell. The first row with something in it holds the headings. */
+function put(rows: FileRow[], cells: string[], column: number, cell: string): void {
+  if (column < MAX_COLUMNS) cells[column] = cell;
+  else if (cell && rows.length === 0) throw new UnreadableFile(`The file has more than ${MAX_COLUMNS} columns. Remove the ones that are not needed.`);
 }
 
 // ---- CSV ----
@@ -63,20 +74,27 @@ function decode(file: Buffer): string {
 }
 
 function readCsv(text: string, maxRows: number): FileRow[] {
-  const separator = separatorOf(text);
+  // Some programs name the separator on a line of its own, which Excel does not show as a row.
+  const named = /^"?sep=([^\r\n"])"?(?:\r\n|\r|\n)/i.exec(text);
+  const separator = named?.[1] ?? separatorOf(text);
   const rows: FileRow[] = [];
   let cells: string[] = [];
+  let column = 0;
   let cell = '';
   let quotedSince = 0;
-  let line = 1;
+  let line = named ? 2 : 1;
   let row = 1;
-  const endRow = () => {
-    if (cells.length < MAX_COLUMNS) cells.push(cell);
-    keep(rows, row++, cells, maxRows);
-    cells = [];
+  const endCell = () => {
+    put(rows, cells, column++, tidy(cell));
     cell = '';
   };
-  for (let i = 0; i < text.length; i++) {
+  const endRow = () => {
+    endCell();
+    keep(rows, row++, cells, maxRows);
+    cells = [];
+    column = 0;
+  };
+  for (let i = named?.[0].length ?? 0; i < text.length; i++) {
     const c = text[i];
     // A line ends with \n, \r\n or, from old Macs, \r.
     const newline = c === '\n' || (c === '\r' && text[i + 1] !== '\n');
@@ -85,12 +103,11 @@ function readCsv(text: string, maxRows: number): FileRow[] {
       if (c !== '"') cell += c;
       else if (text[i + 1] === '"') cell += text[++i];
       else quotedSince = 0;
-    } else if (c === '"' && cell.trim() === '') {
+    } else if (c === '"' && cell.length < MAX_CELL && cell.trim() === '') {
       cell = '';
       quotedSince = line;
     } else if (c === separator) {
-      if (cells.length < MAX_COLUMNS) cells.push(cell);
-      cell = '';
+      endCell();
     } else if (newline) {
       endRow();
     } else {
@@ -104,7 +121,8 @@ function readCsv(text: string, maxRows: number): FileRow[] {
 
 /** Excel writes semicolons where the comma is the decimal sign. The first line with text says which it is. */
 function separatorOf(text: string): string {
-  const heading = (/^.*\S.*$/m.exec(text)?.[0] ?? '').replace(/"[^"]*"/g, '');
+  // Without what is in quotes first, because a heading can have line breaks in it.
+  const heading = text.slice(0, 100_000).replace(/"[^"]*"/g, '""').split(/[\r\n]+/).find((l) => l.trim() !== '') ?? '';
   const count = (s: string) => heading.split(s).length;
   return [',', ';', '\t'].reduce((best, s) => (count(s) > count(best) ? s : best));
 }
@@ -123,7 +141,8 @@ async function readExcel(file: Buffer, maxRows: number): Promise<FileRow[]> {
     const path = firstSheet(workbook, (await unpack('xl/_rels/workbook.xml.rels')) ?? '');
     const sheet = path && (await unpack(path));
     if (!sheet) throw new UnreadableFile('The Excel file has no sheet with a list in it.');
-    return sheetRows(sheet, sharedTexts((await unpack('xl/sharedStrings.xml')) ?? ''), maxRows);
+    const shared = sharedTexts((await unpack('xl/sharedStrings.xml')) ?? '');
+    return sheetRows(sheet, shared, paddedFormats((await unpack('xl/styles.xml')) ?? ''), maxRows);
   } catch (e) {
     if (e instanceof UnreadableFile) throw e;
     throw new UnreadableFile('The Excel file is damaged. Open it in Excel and save it again, or save it as CSV.');
@@ -202,18 +221,53 @@ function sharedTexts(xml: string): string[] {
       if (reading) texts[texts.length - 1] += text;
     },
   });
-  return texts.map(unescape);
+  return texts.map((text) => tidy(unescape(text.slice(0, MAX_RAW))));
+}
+
+/** Enough of a text for MAX_CELL characters, even when each is written as _x000D_. */
+const MAX_RAW = MAX_CELL * 7;
+
+interface Padded {
+  prefix: string;
+  digits: number;
+}
+
+/** The cell styles that show 42 as 00042 or E042, by their number. Codes are often kept like that. */
+function paddedFormats(xml: string): Map<number, Padded> {
+  const formats = new Map<string, Padded>();
+  const styles = new Map<number, Padded>();
+  let inCells = false;
+  let style = 0;
+  walk(xml, {
+    open: ({ name, attributes }) => {
+      if (name === 'numFmt') {
+        const format = /^(?:"([^"]{0,20})")?(0{2,30})$/.exec(attributes.formatCode ?? '') ?? /^"([^"]{1,20})"(0)$/.exec(attributes.formatCode ?? '');
+        if (format) formats.set(attributes.numFmtId, { prefix: format[1] ?? '', digits: format[2].length });
+      } else if (name === 'cellXfs') {
+        inCells = true;
+      } else if (name === 'xf' && inCells) {
+        const format = formats.get(attributes.numFmtId);
+        if (format) styles.set(style, format);
+        style++;
+      }
+    },
+    close: (name) => {
+      if (name === 'cellXfs') inCells = false;
+    },
+  });
+  return styles;
 }
 
 /** Excel writes characters that XML cannot hold as _x000D_. */
 const unescape = (text: string) => text.replace(/_x([0-9A-Fa-f]{4})_/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 
-function sheetRows(xml: string, shared: string[], maxRows: number): FileRow[] {
+function sheetRows(xml: string, shared: string[], padded: Map<number, Padded>, maxRows: number): FileRow[] {
   const rows: FileRow[] = [];
   let row = 0;
   let column = -1;
   let cells: string[] = [];
   let type = '';
+  let format: Padded | undefined;
   let value = '';
   let reading = false;
   let phonetic = false;
@@ -226,6 +280,7 @@ function sheetRows(xml: string, shared: string[], maxRows: number): FileRow[] {
       } else if (name === 'c') {
         column = attributes.r ? columnOf(attributes.r) : column + 1;
         type = attributes.t ?? 'n';
+        format = attributes.s ? padded.get(Number(attributes.s)) : undefined;
         value = '';
       } else if (name === 'rPh') {
         phonetic = true;
@@ -239,18 +294,22 @@ function sheetRows(xml: string, shared: string[], maxRows: number): FileRow[] {
     close: (name) => {
       if (name === 'v' || name === 't') reading = false;
       else if (name === 'rPh') phonetic = false;
-      else if (name === 'c' && column >= 0 && column < MAX_COLUMNS) cells[column] = cellText(type, value, shared);
+      else if (name === 'c' && column >= 0) put(rows, cells, column, cellText(type, value, shared, format));
       else if (name === 'row') keep(rows, row, cells, maxRows);
     },
   });
   return rows;
 }
 
-function cellText(type: string, value: string, shared: string[]): string {
+/** Shared texts are tidied already, once for all the cells that point to them. */
+function cellText(type: string, value: string, shared: string[], format: Padded | undefined): string {
   if (type === 's') return shared[Number(value)] ?? '';
   // A long number may be written as 1.2E+7.
-  if (type === 'n') return value === '' ? '' : String(Number(value));
-  return type === 'inlineStr' || type === 'str' ? unescape(value) : value;
+  if (type === 'n') {
+    const plain = value.trim() === '' ? '' : String(Number(value));
+    return format && /^\d+$/.test(plain) ? format.prefix + plain.padStart(format.digits, '0') : plain;
+  }
+  return tidy(type === 'inlineStr' || type === 'str' ? unescape(value.slice(0, MAX_RAW)) : value);
 }
 
 /** "C12" is in column 2, counted from 0. */

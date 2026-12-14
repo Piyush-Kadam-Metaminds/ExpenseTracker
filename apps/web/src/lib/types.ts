@@ -420,6 +420,7 @@ export interface Person {
 export interface ImportRow {
   row: number;
   state: 'ADD' | 'HERE' | 'PROBLEM';
+  deactivated: boolean;
   problems: string[];
   name: string;
   email: string;
@@ -433,6 +434,8 @@ export interface ImportRow {
 
 export interface ImportPlan {
   rows: ImportRow[];
+  /** People who are here already and become managers. */
+  newManagers: { id: string; name: string; email: string }[];
   /** Headings of columns that are not used. */
   ignored: string[];
   /** Sent back to add exactly what was shown. */

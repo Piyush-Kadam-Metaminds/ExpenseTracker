@@ -32,37 +32,41 @@ export class MailService implements OnModuleDestroy {
   private readonly transporter?: Transporter;
   /** For large attachments: a server may check one for viruses for minutes before it answers. */
   private readonly patient?: Transporter;
+  /** For hundreds of messages at once, so that sign-in codes do not wait behind them. */
+  private readonly bulk?: Transporter;
   readonly sent: Mail[] = [];
 
   constructor(@Inject(APP_ENV) private readonly env: AppEnv) {
     if (env.mailTransport === 'smtp') {
       this.transporter = createTransport(withSmtpDefaults(env.smtpUrl!));
       this.patient = createTransport(withSmtpDefaults(env.smtpUrl!, { maxConnections: '1', socketTimeout: '600000' }));
+      this.bulk = createTransport(withSmtpDefaults(env.smtpUrl!, { maxConnections: '2' }));
     }
   }
 
   onModuleDestroy() {
     this.transporter?.close();
     this.patient?.close();
+    this.bulk?.close();
   }
 
-  send(mail: Mail): Promise<void> {
+  send(mail: Mail, { bulk = false } = {}): Promise<void> {
     // Sent in the background: a slow or unreachable mail server never holds up the request.
-    this.deliver(mail).catch((e: unknown) => {
+    this.deliver(mail, { bulk }).catch((e: unknown) => {
       this.logger.error(`Could not send "${mail.subject}" to ${mail.to}: ${String(e)}`);
     });
     return Promise.resolve();
   }
 
   /** Resolves once the mail server has accepted the message, and fails if it does not. */
-  async deliver(mail: Mail, { patient = false } = {}): Promise<void> {
+  async deliver(mail: Mail, { patient = false, bulk = false } = {}): Promise<void> {
     if (this.env.mailTransport === 'memory') {
       this.sent.push(mail);
     } else if (this.env.mailTransport === 'log') {
       const files = mail.attachments?.map((a) => `\nAttached: ${a.filename}`).join('') ?? '';
       this.logger.log(`Mail to ${mail.to}: ${mail.subject}\n${mail.text}${files}`);
     } else {
-      await (patient ? this.patient! : this.transporter!).sendMail({ from: this.env.mailFrom, ...mail });
+      await (patient ? this.patient! : bulk ? this.bulk! : this.transporter!).sendMail({ from: this.env.mailFrom, ...mail });
     }
   }
 }

@@ -353,3 +353,22 @@ One round, one fresh reviewer (correctness and security, plus a harm check, beca
 | 13 | should-fix | The guide did not say to switch all API instances together | Fixed |
 | 14 | nit | The right code sent beside wrong ones could leave the account locked; a role removed between the steps gave a confusing page; an unclear message after an app was removed; sessions that come back after a rollback | Fixed |
 | 15 | nit | A session from the same second as a change survives it; a failed mail still counts for the one-minute wait; two people signing in from two tabs share one step; going back after signing in shows "too much time" | Recorded: rare, and none lets anyone in |
+
+# Review record: audit log (PR #23)
+
+One round, one fresh reviewer (correctness and security, plus a harm check, because of the migration and the change to shared request handling), on commit 4694f53. "Fixed" means fixed in the commit "Fix review findings on the audit log".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Cancelling a handover of approvals showed as a change without details | Fixed, with a test |
+| 2 | must-fix | Times inside an entry were in the browser's time zone, not the company's | Fixed; checked in Chrome set to London time |
+| 3 | must-fix | An older decision still said the app does not record who changes GST settings | Fixed |
+| 4 | must-fix | The page and the guide claimed more than is logged; devices that get notifications were left out although they can approve claims | Fixed: devices are logged now, and the guide lists what is not |
+| 5 | must-fix | The address test failed at random about 8% of the time | Fixed: it counts up |
+| 6 | should-fix | In a big act the payment batch itself could be cut off the page | Fixed: what the act is about comes first; with a test of 60 claims |
+| 7 | should-fix | With the API's database login, someone could make the trigger log things that never happened | Fixed: that role may not use the function; the test fails without the fix |
+| 8 | should-fix | The migration can block requests and be cancelled by them | Fixed in the guide: stop the API while it runs, and how to recover |
+| 9 | should-fix | The guide gave too small a size for an entry | Fixed |
+| 10 | should-fix | The test for secrets checked less than it said | Fixed: it compares every column that sounds like a secret with the triggers, so a new one is caught |
+| 11 | should-fix | "Refused for the owner too" ignored that an owner can switch triggers off | Fixed in the guide |
+| 12 | nit | A removed app showed its recovery codes as changed; clumsy wording when a claim leaves a batch; "the beginning" shown while a filter is on; a data-only restore logs everything again | Fixed; the last one in the guide |

@@ -1,6 +1,9 @@
 import { INestApplication, ValidationError, ValidationPipe } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
+import type { Express, Request } from 'express';
 import helmet from 'helmet';
+import { isIP } from 'node:net';
+import { APP_ENV, AppEnv } from './config/env';
 import { runWithDbContext } from './prisma/tenant-context';
 
 /**
@@ -16,12 +19,19 @@ class AppValidationPipe extends ValidationPipe {
   }
 }
 
+/** The caller's address for the audit log. A proxy may pass on anything, so only a real address is kept. */
+function addressOf(req: Request): string {
+  const ip = (req.ip ?? '').replace(/^::ffff:(?=\d+\.)/, '').replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, '$1');
+  return isIP(ip) ? ip : 'unknown';
+}
+
 /** Shared by main.ts and the e2e tests, so tests run the same pipes and middleware as production. */
 export function setupApp(app: INestApplication): void {
+  (app.getHttpAdapter().getInstance() as Express).set('trust proxy', app.get<AppEnv>(APP_ENV).trustedProxies);
   app.use(helmet());
   app.use(cookieParser());
   // Each request gets its own database context; the auth guard fills in the tenant.
-  app.use((_req: unknown, _res: unknown, next: () => void) => runWithDbContext(next));
+  app.use((req: Request, _res: unknown, next: () => void) => runWithDbContext(next, addressOf(req)));
   app.useGlobalPipes(
     new AppValidationPipe({
       whitelist: true,

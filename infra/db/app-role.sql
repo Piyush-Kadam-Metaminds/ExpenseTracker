@@ -17,6 +17,15 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO expense_app;
 -- Tables created by later migrations (run as the owner) are granted automatically.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO expense_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO expense_app;
+-- The audit log is written by triggers only (also revoked by its migration).
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'AuditLog') THEN
+    REVOKE ALL ON "AuditLog" FROM expense_app;
+    REVOKE ALL ON SEQUENCE "AuditLog_id_seq" FROM expense_app;
+    GRANT SELECT ON "AuditLog" TO expense_app;
+  END IF;
+END $$;
 -- Prisma's bookkeeping table is for migrations only (also revoked by the migration, for fresh databases).
 DO $$
 BEGIN

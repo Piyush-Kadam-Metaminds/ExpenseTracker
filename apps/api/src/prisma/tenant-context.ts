@@ -8,6 +8,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 export interface DbContext {
   tenantId?: string;
   system?: boolean;
+  /** For the audit log: who is signed in, and where the request came from. Jobs have neither. */
+  actorId?: string;
+  ip?: string;
 }
 
 export const dbContext = new AsyncLocalStorage<DbContext>();
@@ -17,15 +20,24 @@ export function currentDbContext(): DbContext {
 }
 
 /** Starts an empty context for one request; the auth guard fills in the tenant. */
-export function runWithDbContext<T>(fn: () => T): T {
-  return dbContext.run({}, fn);
+export function runWithDbContext<T>(fn: () => T, ip?: string): T {
+  return dbContext.run({ ip }, fn);
+}
+
+function requestContext(): DbContext {
+  const store = dbContext.getStore();
+  if (!store) throw new Error('No database context: runWithDbContext must wrap every request');
+  return store;
 }
 
 /** Records the signed-in caller's tenant for the rest of this request. */
 export function setRequestTenant(tenantId: string): void {
-  const store = dbContext.getStore();
-  if (!store) throw new Error('No database context: runWithDbContext must wrap every request');
-  store.tenantId = tenantId;
+  requestContext().tenantId = tenantId;
+}
+
+/** Names the person in the audit log for what the rest of this request changes. Call it once they have proved who they are. */
+export function setRequestActor(userId: string): void {
+  requestContext().actorId = userId;
 }
 
 /**

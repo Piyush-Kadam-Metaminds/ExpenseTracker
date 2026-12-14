@@ -8,6 +8,8 @@ export interface AppEnv {
   bankDetailsKey: Buffer;
   port: number;
   receiptStorageDir: string;
+  /** How many servers stand between this API and the proxy that first sees the browser. 1 is the web app. */
+  trustedProxies: number;
   webAppUrl: string;
   isProduction: boolean;
   /** smtp sends through smtpUrl; log prints mail to the console; memory keeps it for tests. */
@@ -47,6 +49,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     bankDetailsKey: encryptionKey(source.BANK_DETAILS_KEY as string),
     port: Number(source.PORT ?? 3001),
     receiptStorageDir: source.RECEIPT_STORAGE_DIR ?? 'storage/receipts',
+    trustedProxies: proxies(source),
     webAppUrl: (source.WEB_APP_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
     isProduction: source.NODE_ENV === 'production',
     mailTransport: mailTransport(source),
@@ -56,6 +59,12 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     approvalCheckMinutes: minutes(source, 'APPROVAL_CHECK_MINUTES'),
     reportCheckMinutes: minutes(source, 'REPORT_CHECK_MINUTES'),
   };
+}
+
+function proxies(source: NodeJS.ProcessEnv): number {
+  const value = source.TRUSTED_PROXIES || '1';
+  if (!/^\d$/.test(value)) throw new Error('TRUSTED_PROXIES must be a whole number from 0 to 9');
+  return Number(value);
 }
 
 function encryptionKey(value: string): Buffer {

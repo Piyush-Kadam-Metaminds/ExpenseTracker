@@ -19,7 +19,7 @@ import {
 import { StepMethod, stepFor } from '../common/two-step';
 import { delegatorsCoveredBy } from '../delegations/active-delegations';
 import { PrismaService } from '../prisma/prisma.service';
-import { asSystem } from '../prisma/tenant-context';
+import { asSystem, setRequestActor } from '../prisma/tenant-context';
 import {
   AcceptInviteDto,
   ChangePasswordDto,
@@ -358,13 +358,20 @@ export class AuthService {
     return this.jwt.signAsync(payload);
   }
 
+  /** They have proved who they are. Until here the audit log says nobody was signed in. */
+  private async startSession(user: { id: string; tenantId: string }, secondStep: boolean, recovered = false): Promise<SignIn> {
+    setRequestActor(user.id);
+    await this.prisma.user.update({ where: { id: user.id }, data: { lastSignInAt: new Date() } });
+    return { token: await this.sign(user, secondStep, recovered), userId: user.id };
+  }
+
   /** The password, invite or registration was right. Starts a session, or the second step. */
   private async enter(user: { id: string; tenantId: string; passwordHash: string | null }): Promise<SignIn> {
     const person = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, include: { twoStep: true } });
     // Checking a password takes a moment, in which it can be changed to lock out whoever is signing in.
     if (person.passwordHash !== user.passwordHash) throw new UnauthorizedException(STEP_OVER);
     const step = stepFor(person);
-    if (!step) return { token: await this.sign(user, false), userId: user.id };
+    if (!step) return this.startSession(user, false);
     await this.twoStep.begin(person, step);
     return { token: await this.jwt.signAsync({ sub: user.id, tid: user.tenantId }, { secret: this.stepSecret, expiresIn: `${STEP_TTL_MINUTES}m` }), userId: user.id, step };
   }
@@ -381,7 +388,7 @@ export class AuthService {
     return asSystem(async () => {
       const { user, step } = await this.waiting(token);
       const { recovered } = await this.twoStep.check(user, step, code);
-      return { token: await this.sign(user, true, recovered), userId: user.id };
+      return this.startSession(user, true, recovered);
     });
   }
 

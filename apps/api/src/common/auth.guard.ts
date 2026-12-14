@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Role, UserStatus } from '@prisma/client';
 import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
-import { setRequestTenant } from '../prisma/tenant-context';
+import { setRequestActor, setRequestTenant } from '../prisma/tenant-context';
 import { AuthUser, issuedBefore, JwtPayload, SESSION_COOKIE } from './auth-user';
 import { IS_PUBLIC, ROLES } from './decorators';
 import { RECOVERED_MINUTES } from './security';
@@ -58,6 +58,7 @@ export class AuthGuard implements CanActivate {
     if (issuedBefore(payload, user.twoStep?.changedAt) || (stepFor(user) && !payload.mfa)) {
       throw new UnauthorizedException('The way you sign in has changed. Sign in again.');
     }
+    setRequestActor(user.id);
     req.user = { id: user.id, tenantId: user.tenantId, roles: user.roles, name: user.name, email: user.email, secondStep: payload.mfa === true, recovered: payload.rec === true && !issuedBefore(payload, new Date(Date.now() - RECOVERED_MINUTES * 60_000)) };
 
     const required = this.reflector.getAllAndOverride<Role[] | undefined>(ROLES, targets);

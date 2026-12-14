@@ -351,6 +351,7 @@ export class NotificationsService {
     }
     const broken = breachesOf(e);
     const rules = broken.length > 0 ? [`Breaks ${broken.length === 1 ? 'a spending rule' : `${broken.length} spending rules`}:`, ...broken.map((b) => b.message)] : [];
+    const noReceipt = e.missingReceiptReason ? [`No receipt: ${e.missingReceiptReason}`] : [];
     const told = recipients.filter((r) => r.userId !== e.userId && r.userId !== exceptId);
     const approve = told.length > 0 ? await this.approvable(e) : undefined;
     for (const r of told) {
@@ -359,7 +360,7 @@ export class NotificationsService {
         userId: r.userId,
         type: notice.type,
         title: notice.title,
-        body: [describe(e), ...r.lines, ...rules].join('\n'),
+        body: [describe(e), ...noReceipt, ...r.lines, ...rules].join('\n'),
         link: `/expenses/${e.id}`,
         actionLabel: 'Review it',
         approve,

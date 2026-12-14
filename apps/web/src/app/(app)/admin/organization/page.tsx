@@ -7,6 +7,7 @@ import { Button, Card, ErrorBanner, Field, Input, LinkButton, PageHeader, Spinne
 import { api, errorMessage } from '@/lib/api';
 import { money } from '@/lib/format';
 import { CompanyGstCard } from '@/components/company-gst';
+import { MissingReceiptsCard } from '@/components/missing-receipts';
 import { useSession } from '@/components/session';
 import type { Category, Department, Person, Project } from '@/lib/types';
 
@@ -199,6 +200,7 @@ export default function OrganizationPage() {
           </LinkButton>
         </Card>
 
+        <MissingReceiptsCard currency={me.tenant.baseCurrency} />
         {usesGst && <CompanyGstCard />}
 
         <Card className="p-6">

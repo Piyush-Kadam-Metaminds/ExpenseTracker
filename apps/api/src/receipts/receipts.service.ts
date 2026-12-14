@@ -47,6 +47,7 @@ export class ReceiptsService {
           },
           select: { id: true, fileName: true, mimeType: true, sizeBytes: true, sha256: true, createdAt: true },
         });
+        if (expense.missingReceiptReason !== null) await tx.expense.update({ where: { id: expenseId }, data: { missingReceiptReason: null } });
         await this.expenses.log(tx, actor, expenseId, ExpenseAction.RECEIPT_ADDED, expense.status, expense.status, receipt.fileName);
         return receipt;
       });

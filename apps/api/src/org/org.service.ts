@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CategoryField, fieldsOf } from './category-fields';
 import { CategoryFieldDto, CreateCategoryDto, CreateDepartmentDto, CreateProjectDto, MAX_FIELDS, TOO_MANY_FIELDS, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 
-const COMPANY_SELECT = { id: true, name: true, approvalSlaHours: true, emailApprovals: true, gstin: true } satisfies Prisma.TenantSelect;
+const COMPANY_SELECT = { id: true, name: true, approvalSlaHours: true, emailApprovals: true, gstin: true, receiptDeclarationUpTo: true } satisfies Prisma.TenantSelect;
 const CATEGORY_SELECT = {
   id: true,
   code: true,
@@ -35,7 +35,7 @@ export class OrgService {
       if (dto.emailApprovals === false) await tx.approvalLink.deleteMany({ where: { tenantId } });
       return tx.tenant.update({
         where: { id: tenantId },
-        data: { approvalSlaHours: dto.approvalSlaHours, emailApprovals: dto.emailApprovals, gstin: dto.gstin },
+        data: { approvalSlaHours: dto.approvalSlaHours, emailApprovals: dto.emailApprovals, gstin: dto.gstin, receiptDeclarationUpTo: dto.receiptDeclarationUpTo },
         select: COMPANY_SELECT,
       });
     });

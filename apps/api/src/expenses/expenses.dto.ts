@@ -172,6 +172,12 @@ export class CommentDto {
   comment: string;
 }
 
+export class MissingReceiptDto {
+  /** Why there is no receipt. Null takes the declaration back. */
+  @ValidateIf((_o, v) => v !== null) @Transform(trim) @IsString() @IsNotEmpty({ message: 'Say why there is no receipt' }) @MaxLength(300) @Matches(/^[^\p{Cc}\p{Cs}]*$/u, { message: 'Write the reason on one line' })
+  reason: string | null;
+}
+
 export class OptionalCommentDto {
   @IsOptional() @Transform(trim) @IsString() @MaxLength(1000)
   comment?: string;

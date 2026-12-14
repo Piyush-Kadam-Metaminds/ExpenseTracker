@@ -193,7 +193,7 @@ function fieldsFor(scope: Scope['kind']): Field[] {
     ['billable', text('Billable', 9)],
     ['client', text('Client', 18)],
     ['merchant', text('Merchant', 26)],
-    ...(org ? ([['description', text('Description', 36)], ['details', text('Details', 40)], ['rules', text('Spending rules broken', 40)]] as Field[]) : []),
+    ...(org ? ([['description', text('Description', 36)], ['details', text('Details', 40)], ['rules', text('Spending rules broken', 40)], ['noReceipt', text('Why there is no receipt', 36)]] as Field[]) : []),
     ['amount', { heading: 'Amount', kind: 'money', width: 16 }],
     ['currency', text('Currency', 10)],
     ['paidWith', text('Paid with', 16)],

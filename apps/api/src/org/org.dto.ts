@@ -57,6 +57,10 @@ export class UpdateCompanyDto {
   /** The company's own registration, to tell its state from a supplier's. Null clears it. */
   @IsOptional() @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() || null : value)) @IsGstin()
   gstin?: string | null;
+
+  /** Up to this amount, a claim without its receipt can be submitted with a reason. 0 turns it off. */
+  @ValidateIf(given) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(999_999_999)
+  receiptDeclarationUpTo?: number;
 }
 
 const emptyIsNull = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() || null : value);

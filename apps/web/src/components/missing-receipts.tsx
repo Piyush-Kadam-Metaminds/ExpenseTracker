@@ -28,7 +28,7 @@ export function MissingReceiptsCard({ currency }: { currency: string }) {
     try {
       const { receiptDeclarationUpTo: saved } = await api<Company>('/company', { method: 'PATCH', body: { receiptDeclarationUpTo: Number(limit) } });
       setLimit(saved);
-      setDone(Number(saved) > 0 ? `Saved. Claims of up to ${money(saved, currency)} can go without their receipt, with a reason.` : 'Saved. Claims that need a receipt cannot go without it.');
+      setDone(Number(saved) > 0 ? `Saved. Claims that need a receipt can go without it, with a reason, up to ${money(saved, currency)}.` : 'Saved. Claims that need a receipt cannot go without it.');
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -39,7 +39,7 @@ export function MissingReceiptsCard({ currency }: { currency: string }) {
   return (
     <Card className="p-6">
       <h2 className="text-sm font-semibold text-slate-900">Lost receipts</h2>
-      <p className="mt-1 text-sm text-slate-600">When a receipt is needed but lost, people can say why and submit the claim all the same, up to this amount. Whoever approves the claim sees the reason.</p>
+      <p className="mt-1 text-sm text-slate-600">When a claim needs a receipt and it is lost, people can say why and submit it all the same, up to this amount. Whoever approves the claim sees the reason. This matters only above the amount from which a category asks for a receipt.</p>
       <form method="post" onSubmit={(e) => void onSubmit(e)} className="mt-4 space-y-4">
         <ErrorBanner message={error} />
         <div role="status">{done && <Notice>{done}</Notice>}</div>

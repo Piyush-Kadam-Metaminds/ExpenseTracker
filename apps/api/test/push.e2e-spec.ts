@@ -86,6 +86,17 @@ describe('Notifications on devices', () => {
     expect(push.sent.map((p) => !!p.message.approve)).toEqual([false, false, true]);
   });
 
+  it('leaves the button out when the receipt is declared missing, which needs a look', async () => {
+    await add(lead);
+    await admin.agent.patch('/company').send({ receiptDeclarationUpTo: 1000 }).expect(200);
+    const { id } = (await dev.agent.post('/expenses').send({ expenseDate: today(), merchant: 'Cab', amount: 800, categoryId: food, paymentMode: 'CASH' }).expect(201)).body as { id: string };
+    await dev.agent.put(`/expenses/${id}/missing-receipt`).send({ reason: 'Lost' }).expect(200);
+    await dev.agent.post(`/expenses/${id}/submit`).expect(200);
+    expect(push.sent).toHaveLength(1);
+    expect(push.sent[0].message.body).toContain('No receipt: Lost');
+    expect(push.sent[0].message.approve).toBeUndefined();
+  });
+
   it('ends the Approve buttons already sent to a device when it is removed, and only those', async () => {
     const shared = await add(lead);
     const phone = await add(lead);

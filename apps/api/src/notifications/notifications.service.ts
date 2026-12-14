@@ -17,6 +17,8 @@ interface Approvable {
   claim: { id: string; tenantId: string; position: number; submittedAt: Date };
   over: BudgetRow[];
   breaches: Breach[];
+  /** Its receipt is declared missing. */
+  noReceipt: boolean;
   lastStep: boolean;
 }
 
@@ -493,8 +495,8 @@ export class NotificationsService {
   /** The same notice on the devices where this person turned notifications on. */
   private async toDevices(user: { id: string; roles: Role[] }, n: Notice) {
     for (const device of await this.push.devicesOf(n.tenantId, user.id)) {
-      // A notification has no room to explain an overrun or a broken rule, so such a claim is opened first.
-      const approve = n.approve && n.approve.over.length + n.approve.breaches.length === 0 ? await this.approvalToken(user, n.approve, device.id) : undefined;
+      // A notification has no room to explain an overrun, a broken rule or a missing receipt, so such a claim is opened first.
+      const approve = n.approve && n.approve.over.length + n.approve.breaches.length === 0 && !n.approve.noReceipt ? await this.approvalToken(user, n.approve, device.id) : undefined;
       this.push.send(device, {
         title: n.title,
         // Push services refuse messages over 4 KB.
@@ -518,6 +520,7 @@ export class NotificationsService {
         claim: { id: e.id, tenantId: e.tenantId, position: currentStep, submittedAt },
         over: await this.prisma.$transaction((tx) => budgetsOver(tx, e)),
         breaches: breachesOf(e),
+        noReceipt: e.missingReceiptReason !== null,
         lastStep: later === 0,
       };
     } catch (err) {

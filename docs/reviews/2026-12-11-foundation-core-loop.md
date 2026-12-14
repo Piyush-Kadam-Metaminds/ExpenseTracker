@@ -438,3 +438,21 @@ One round, one fresh reviewer, on commit 0bc3428. No migration, so no harm check
 | 12 | should-fix | The test for January compared with nothing | Fixed |
 | 13 | nit | Account IDs in other capitals were two accounts; seats were text in the spreadsheet; the heading did not say that only the default categories count | Fixed |
 | 14 | nit | "Show more" can stay without adding a claim when one leaves the list meanwhile | Recorded: opening the page again puts it right |
+
+# Review record: missing-receipt declaration (PR #27)
+
+One round, one fresh reviewer (correctness and security, plus a harm check, because it has a migration on the claims and company tables and changes submitting), on commit d29a0e1. "Fixed" means fixed in the commit "Fix what the review of missing receipts found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Whoever approves from the list saw that a receipt was declared missing, but not why | Fixed: the list shows the reason |
+| 2 | must-fix | The migration held the company table while it waited for claims, which could stop the app or deadlock with it | Fixed: two migrations, one for each table, and the guide says what to expect |
+| 3 | should-fix | The reason stayed when the claim was changed into another purchase | Fixed: another amount, day, merchant or category removes it, and the history says so, with a test |
+| 4 | should-fix | After going back and coming forward, a claim with its receipt could still show a reason | Fixed: the guide has a statement that clears them |
+| 5 | should-fix | A reason of invisible characters was accepted | Fixed: it needs a letter or number, and characters that reorder text are refused, with a test |
+| 6 | should-fix | Saving an unchanged reason left the form open | Fixed |
+| 7 | should-fix | Saving, cancelling and taking back lost the keyboard's place, and nothing was announced | Fixed |
+| 8 | should-fix | A notification could approve such a claim without room for the reason | Fixed: it opens the claim instead, with a test |
+| 9 | nit | The settings card promised something for amounts that need no receipt anyway | Fixed |
+| 10 | nit | The notice on a draft did not mention the declaration | Fixed |
+| 11 | nit | Tests left out the email link, other companies, sent-back claims and two things at once | Fixed |

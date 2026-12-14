@@ -297,9 +297,17 @@ UPDATE "Expense" SET "policyFlags" = '[]' WHERE "policyFlags" <> '[]' AND "submi
 
 ### Missing receipts
 
-Run `prisma migrate deploy`, then start the new API, then the new web app. The migration adds two columns without rewriting the tables; it waits for running queries on claims, and others wait behind it.
+Run `prisma migrate deploy`, then start the new API, then the new web app. The two migrations add a column each, to companies and to claims, without rewriting the tables. Each waits for running queries on its table while others wait behind it, so a long report can hold the app up for a few seconds.
 
 To go back, switch both to the older version. It asks for a receipt again on drafts and sent-back claims. Claims already submitted with a reason go on, and only their history shows it.
+
+The older version does not remove a reason when the receipt is added or the claim is changed. Before coming forward again, with the API stopped, do that as the owner. People then declare again on their drafts:
+
+```sql
+SET app.system = 'on';
+UPDATE "Expense" e SET "missingReceiptReason" = NULL WHERE e."missingReceiptReason" IS NOT NULL
+  AND (e."status" IN ('DRAFT', 'SENT_BACK') OR EXISTS (SELECT 1 FROM "Receipt" r WHERE r."expenseId" = e."id"));
+```
 
 ### The audit log
 

@@ -290,6 +290,13 @@ export class ExpensesService {
     const recategorized = dto.categoryId !== undefined && dto.categoryId !== expense.categoryId;
     const { details } = await this.detailsFor(actor.tenantId, dto.categoryId ?? expense.categoryId, dto, recategorized ? undefined : expense);
     const subcategoryId = dto.subcategoryId ?? (recategorized ? null : dto.subcategoryId);
+    // The person declared the receipt of one purchase missing. Another amount, day or merchant is another purchase.
+    const undeclared =
+      expense.missingReceiptReason !== null &&
+      (recategorized ||
+        (amount !== undefined && !amount.eq(expense.amount)) ||
+        (dto.merchant !== undefined && dto.merchant !== expense.merchant) ||
+        (dto.expenseDate !== undefined && dto.expenseDate !== toDateString(expense.expenseDate)));
 
     await this.prisma.$transaction(async (tx) => {
       const res = await tx.expense.updateMany({
@@ -317,10 +324,11 @@ export class ExpensesService {
           projectId: dto.projectId,
           billable: dto.billable,
           paymentMode: dto.paymentMode,
+          missingReceiptReason: undeclared ? null : undefined,
         },
       });
       if (res.count !== 1) throw new ConflictException('This expense was changed or submitted a moment ago. Open it again to see how it stands');
-      await this.log(tx, actor, id, ExpenseAction.UPDATED, expense.status, expense.status);
+      await this.log(tx, actor, id, ExpenseAction.UPDATED, expense.status, expense.status, undeclared ? 'The missing-receipt declaration no longer applies' : undefined);
     });
     return this.get(actor, id);
   }

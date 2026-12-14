@@ -72,7 +72,8 @@ export function ExpenseTable({
                   {e.merchant}
                 </Link>
                 {e.project && <span className="ml-2 text-xs text-slate-500">{e.project.code}</span>}
-                {e._count.receipts === 0 && <span className="ml-2 text-xs text-slate-400">{e.missingReceiptReason ? 'receipt declared missing' : 'no receipt'}</span>}
+                {e._count.receipts === 0 && !e.missingReceiptReason && <span className="ml-2 text-xs text-slate-400">no receipt</span>}
+                {e.missingReceiptReason && <span className="mt-1 block max-w-md break-words text-xs text-amber-800">Receipt declared missing: {e.missingReceiptReason}</span>}
                 {showOwner && e.brokenRules > 0 && (
                   <span className="ml-2 whitespace-nowrap rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800 ring-1 ring-inset ring-amber-200">breaks {e.brokenRules === 1 ? 'a rule' : `${e.brokenRules} rules`}</span>
                 )}

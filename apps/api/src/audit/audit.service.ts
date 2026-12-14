@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { isRealDate } from '../common/dates';
+import { CategoryField, Details, fieldsOf } from '../org/category-fields';
 import { PrismaService } from '../prisma/prisma.service';
 import { AUDIT_KINDS } from './audit-kinds';
 import { AuditQuery } from './audit.dto';
@@ -30,6 +31,8 @@ export interface Change {
   field: string;
   from: Prisma.JsonValue;
   to: Prisma.JsonValue;
+  /** The field's own name, for one a category asks about. */
+  label?: string;
   /** A password, a key, bank details or a file layout: that it changed, and no more. */
   hidden?: true;
 }
@@ -45,7 +48,7 @@ export interface Line {
 }
 
 /** Fields that hold the id of another record, and where its name is found. */
-const REFERENCES: Record<string, 'person' | 'department' | 'project' | 'category' | 'claim' | 'batch' | 'payout'> = {
+const REFERENCES: Record<string, 'person' | 'department' | 'project' | 'category' | 'subcategory' | 'claim' | 'batch' | 'payout'> = {
   userId: 'person',
   managerId: 'person',
   headId: 'person',
@@ -59,6 +62,7 @@ const REFERENCES: Record<string, 'person' | 'department' | 'project' | 'category
   departmentId: 'department',
   projectId: 'project',
   categoryId: 'category',
+  subcategoryId: 'subcategory',
   expenseId: 'claim',
   batchId: 'batch',
   payoutId: 'payout',
@@ -177,15 +181,30 @@ export class AuditService {
     };
     const isHidden = (value: Prisma.JsonValue | undefined) => typeof value === 'object' && value !== null && !Array.isArray(value);
     const fields = Object.keys(row.action === 'CHANGED' ? (row.was ?? {}) : row.data).filter((f) => !UNSHOWN.has(f) && !(row.entity === 'PaymentBatch' && f === 'cancelledAt'));
+    const answers = fields.includes('details') ? this.answers(row, names) : [];
+    const asked = (value: Prisma.JsonValue | undefined) => ((value ?? []) as unknown as CategoryField[]).map((f) => `${f.label} (${[f.options ? `one of: ${f.options.join(' / ')}` : f.type.toLowerCase(), f.required && 'required', !f.active && 'not in use'].filter(Boolean).join('; ')})`);
     return fields
+      .filter((f) => f !== 'details')
       .map((field): Change => {
         const from = row.action === 'CHANGED' ? row.was?.[field] : row.action === 'DELETED' ? row.data[field] : null;
         const to = row.action === 'DELETED' ? null : row.data[field];
+        if (field === 'fields') return { field, from: asked(from), to: asked(to) };
         // Whether there was one before and is one now can be said.
         if (isHidden(from) || isHidden(to)) return { field, from: isHidden(from), to: isHidden(to), hidden: true };
         return { field, from: show(field, from), to: show(field, to) };
       })
-      .filter((c) => JSON.stringify(c.from) !== JSON.stringify(c.to) || c.hidden);
+      .filter((c) => JSON.stringify(c.from) !== JSON.stringify(c.to) || c.hidden)
+      .concat(answers);
+  }
+
+  /** A claim's answers to its category's own fields, one change for each. */
+  private answers(row: Row, names: Map<string, string>): Change[] {
+    const before = (row.action === 'CREATED' ? {} : row.action === 'DELETED' ? row.data.details : row.was?.details) as Details;
+    const after = (row.action === 'DELETED' ? {} : row.data.details) as Details;
+    const categories = [row.data.categoryId, row.was?.categoryId].map(text);
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+      .filter((key) => before[key] !== after[key])
+      .map((key) => ({ field: 'details', label: categories.map((c) => names.get(`${c} ${key}`)).find(Boolean) ?? 'Removed field', from: before[key] ?? null, to: after[key] ?? null }));
   }
 
   /** What the record is called, for someone who reads only this line. */
@@ -222,7 +241,7 @@ export class AuditService {
 
   /** Today's names of everything these rows refer to by id. */
   private async names(tenantId: string, rows: Row[]): Promise<Map<string, string>> {
-    const ids: Record<string, Set<string>> = { person: new Set(), department: new Set(), project: new Set(), category: new Set(), claim: new Set(), batch: new Set(), payout: new Set(), rule: new Set() };
+    const ids: Record<string, Set<string>> = { person: new Set(), department: new Set(), project: new Set(), category: new Set(), subcategory: new Set(), claim: new Set(), batch: new Set(), payout: new Set(), rule: new Set() };
     for (const row of rows) {
       if (row.actorId) ids.person.add(row.actorId);
       if (row.entity === 'TwoStep') ids.person.add(row.entityId);
@@ -236,18 +255,20 @@ export class AuditService {
     }
     const where = (kind: string) => ({ tenantId, id: { in: [...ids[kind]] } });
     const named = { id: true, name: true };
-    const [people, departments, projects, categories, rules, claims, batches, payouts] = await Promise.all([
+    const [people, departments, projects, categories, subcategories, rules, claims, batches, payouts] = await Promise.all([
       this.prisma.user.findMany({ where: where('person'), select: named }),
       this.prisma.department.findMany({ where: where('department'), select: named }),
       this.prisma.project.findMany({ where: where('project'), select: named }),
-      this.prisma.expenseCategory.findMany({ where: where('category'), select: named }),
+      this.prisma.expenseCategory.findMany({ where: where('category'), select: { ...named, fields: true } }),
+      this.prisma.expenseSubcategory.findMany({ where: where('subcategory'), select: named }),
       this.prisma.approvalRule.findMany({ where: where('rule'), select: named }),
       this.prisma.expense.findMany({ where: where('claim'), select: { id: true, merchant: true, user: { select: { name: true } } } }),
       this.prisma.paymentBatch.findMany({ where: where('batch'), select: { id: true, number: true } }),
       this.prisma.payout.findMany({ where: where('payout'), select: { id: true, batch: { select: { number: true } } } }),
     ]);
     return new Map([
-      ...[...people, ...departments, ...projects, ...categories, ...rules].map((r): [string, string] => [r.id, r.name]),
+      ...[...people, ...departments, ...projects, ...categories, ...subcategories, ...rules].map((r): [string, string] => [r.id, r.name]),
+      ...categories.flatMap((c) => fieldsOf(c).map((f): [string, string] => [`${c.id} ${f.key}`, f.label])),
       ...claims.map((c): [string, string] => [c.id, `${c.merchant} (${c.user.name})`]),
       ...batches.map((b): [string, string] => [b.id, String(b.number)]),
       ...payouts.map((p): [string, string] => [p.id, String(p.batch.number)]),

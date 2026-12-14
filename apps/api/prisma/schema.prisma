@@ -83,6 +83,7 @@ model Tenant {
   departments   Department[]
   projects      Project[]
   categories    ExpenseCategory[]
+  subcategories ExpenseSubcategory[]
   expenses      Expense[]
   receipts      Receipt[]
   events        ExpenseEvent[]
@@ -245,15 +246,41 @@ model ExpenseCategory {
   receiptRequiredAbove Decimal  @default(500) @db.Decimal(14, 2)
   // Whether the company claims back the GST on these expenses. Its accountant decides.
   gstCredit            Boolean  @default(true)
+  // The account it goes to in the company's books.
+  glCode               String?  @db.VarChar(30)
+  // Whether a new claim starts out billable to the client.
+  billable             Boolean  @default(false)
+  // What claims are asked besides the usual: a list of CategoryField (see org/category-fields.ts).
+  fields               Json     @default("[]")
   active               Boolean  @default(true)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
+  subcategories ExpenseSubcategory[]
   expenses      Expense[]
   approvalRules ApprovalRule[]
   budgets       Budget[]
 
   @@unique([tenantId, code])
+}
+
+model ExpenseSubcategory {
+  id         String          @id @default(uuid()) @db.Uuid
+  tenantId   String          @db.Uuid
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  categoryId String          @db.Uuid
+  category   ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  name       String
+  // Instead of the category's, when set.
+  glCode     String?         @db.VarChar(30)
+  active     Boolean         @default(true)
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  expenses Expense[]
+
+  @@unique([categoryId, name])
+  @@index([tenantId])
 }
 
 model Expense {
@@ -269,6 +296,11 @@ model Expense {
   currency         String          @db.Char(3)
   categoryId       String          @db.Uuid
   category         ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  // Always one of categoryId's.
+  subcategoryId    String?             @db.Uuid
+  subcategory      ExpenseSubcategory? @relation(fields: [subcategoryId], references: [id], onDelete: Restrict)
+  // Answers to the category's own fields, by key.
+  details          Json            @default("{}")
   departmentId     String?         @db.Uuid
   department       Department?     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   projectId        String?         @db.Uuid
@@ -307,6 +339,7 @@ model Expense {
   @@index([tenantId, approverId, status])
   @@index([tenantId, status])
   @@index([tenantId, expenseDate])
+  @@index([subcategoryId])
   @@index([payoutId])
 }
 

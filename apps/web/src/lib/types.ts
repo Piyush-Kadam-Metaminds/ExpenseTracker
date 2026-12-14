@@ -49,7 +49,24 @@ export interface ApprovalLinkView {
 }
 export interface Delegation { id: string; startDate: string; endDate: string; delegator: Ref; delegate: Ref }
 
-export interface Category { id: string; code: string; name: string; receiptRequiredAbove: string; gstCredit: boolean }
+export type FieldType = 'TEXT' | 'NUMBER' | 'DATE' | 'MONTH' | 'CHOICE';
+/** Something a category asks about its claims. One out of use still names earlier answers. */
+export interface CategoryField { key: string; label: string; type: FieldType; required: boolean; options?: string[]; active: boolean }
+export interface Subcategory { id: string; name: string; glCode: string | null; active: boolean }
+export interface Category {
+  id: string;
+  code: string;
+  name: string;
+  receiptRequiredAbove: string;
+  gstCredit: boolean;
+  glCode: string | null;
+  billable: boolean;
+  active: boolean;
+  updatedAt: string;
+  fields: CategoryField[];
+  subcategories: Subcategory[];
+}
+export type Details = Record<string, string | number>;
 export interface Department { id: string; name: string; code: string; head?: Ref | null }
 export interface Project {
   id: string;
@@ -210,7 +227,11 @@ export interface Expense {
   categoryId: string;
   departmentId: string | null;
   projectId: string | null;
-  category: Ref & { receiptRequiredAbove: string };
+  category: Ref & { receiptRequiredAbove: string; fields: CategoryField[] };
+  subcategory: Ref | null;
+  details: Details;
+  /** Names of the fields still needed to submit. */
+  missingDetails: string[];
   department: Ref | null;
   project: { id: string; code: string; name: string } | null;
   user: Ref & { email: string };

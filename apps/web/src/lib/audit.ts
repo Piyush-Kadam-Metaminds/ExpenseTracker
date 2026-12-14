@@ -1,6 +1,6 @@
 import { ACTION_LABEL, BATCH_STATUS_LABEL, BUDGET_CONTROL_LABEL, BUDGET_PERIOD_LABEL, day, money, PAYMENT_MODE_LABEL, PAYOUT_MODE_LABEL, STATUS_LABEL, STEP_KIND_LABEL } from './format';
 
-export interface AuditChange { field: string; from: unknown; to: unknown; hidden?: true }
+export interface AuditChange { field: string; label?: string; from: unknown; to: unknown; hidden?: true }
 export interface AuditLine { entity: string; entityId: string; action: string; label: string; amount?: number; comment?: string; changes: AuditChange[] }
 export interface AuditAct { id: string; at: string; person: { id: string; name: string } | null; ip: string | null; lines: AuditLine[]; unshown: number }
 
@@ -13,6 +13,7 @@ const ENTITY_LABEL: Record<string, string> = {
   Department: 'department',
   Project: 'project',
   ExpenseCategory: 'category',
+  ExpenseSubcategory: 'sub-category',
   Expense: 'claim',
   Receipt: 'receipt',
   Budget: 'budget for',
@@ -51,7 +52,9 @@ const FIELD_LABEL: Record<string, string> = {
   endDate: 'Last day',
   expenseDate: 'Date of expense',
   expenseId: 'Claim',
+  fields: 'Asks for',
   fiscalYearStartMonth: 'First month of the fiscal year',
+  glCode: 'GL code',
   gstCredit: 'GST credit',
   gstin: 'GSTIN',
   endpoint: 'Address for notifications',
@@ -84,6 +87,7 @@ const FIELD_LABEL: Record<string, string> = {
   sgst: 'SGST',
   startDate: 'First day',
   steps: 'Approved by',
+  subcategoryId: 'Sub-category',
   supplierGstin: "Supplier's GSTIN",
   thresholds: 'Alert at',
   timezone: 'Time zone',

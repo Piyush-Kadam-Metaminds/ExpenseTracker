@@ -221,7 +221,7 @@ describe('GST', () => {
     }
     await other.agent.patch(`/categories/${food}`).send({ gstCredit: true }).expect(404);
     await admin.agent.patch(`/categories/${food}`).send({ gstCredit: null }).expect(400);
-    await admin.agent.patch(`/categories/${food}`).send({ name: 'x', gstCredit: true }).expect(400);
+    await admin.agent.patch(`/categories/${food}`).send({ code: 'X', gstCredit: true }).expect(400);
     await admin.agent.patch('/company').send({ gstin: '27AAPFU0939F1ZW' }).expect(400);
     // Other settings leave it alone.
     expect((await admin.agent.patch('/company').send({ approvalSlaHours: 48 }).expect(200)).body.gstin).toBe(OWN);
@@ -263,7 +263,7 @@ describe('GST', () => {
   });
 
   it('follows a claim from the form to the report', async () => {
-    const e = await file({ supplierGstin: LOCAL, invoiceNumber: 'E2E-1', cgst: 9, sgst: 9 });
+    const e = await file({ supplierGstin: LOCAL, invoiceNumber: 'E2E-1', cgst: 9, sgst: 9 }, { details: { provider: 'AWS', accountId: '1', billingMonth: '2026-11' } });
     await dev.agent.post(`/expenses/${e.id}/receipts`).attach('file', PNG, 'a.png').expect(201);
     await dev.agent.post(`/expenses/${e.id}/submit`).expect(200);
     const month = `from=${today()}&to=${today()}`;

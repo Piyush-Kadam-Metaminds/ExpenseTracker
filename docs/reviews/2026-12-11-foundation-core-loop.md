@@ -372,3 +372,24 @@ One round, one fresh reviewer (correctness and security, plus a harm check, beca
 | 10 | should-fix | The test for secrets checked less than it said | Fixed: it compares every column that sounds like a secret with the triggers, so a new one is caught |
 | 11 | should-fix | "Refused for the owner too" ignored that an owner can switch triggers off | Fixed in the guide |
 | 12 | nit | A removed app showed its recovery codes as changed; clumsy wording when a claim leaves a batch; "the beginning" shown while a filter is on; a data-only restore logs everything again | Fixed; the last one in the guide |
+
+# Review record: category fields and settings (PR #24)
+
+One round, one fresh reviewer (correctness and security, plus a harm check, because it has a migration that updates every company's categories and changes submitting), on commit 67c8ff4. "Fixed" means fixed in the commit "Fix what the review of category fields found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | The register loaded a category's fields with every claim: long lists of choices could fill the API's memory | Fixed: fields are read once for each category. 49,000 claims with five lists of 50 choices took 1.3 s and peaked at 428 MB |
+| 2 | must-fix | Changing a list's choices left an audit entry that said nothing | Fixed: the kind and the choices are part of the entry, with a test |
+| 3 | must-fix | The rollback statement missed claims without a sub-category | Fixed: it finds moved claims through the audit log. Tried on a moved claim and one that stayed |
+| 4 | must-fix | Renaming or removing a choice wiped that answer the next time a draft was saved | Fixed: an answer the claim already has stays good, and the form shows it as no longer in the list, with a test |
+| 5 | must-fix | A category page opened earlier undid another admin's changes | Fixed: the page sends back the version it was read at, and a newer one gives a clear refusal, with a test |
+| 6 | should-fix | Auditors could not see the category settings | Fixed: the Organization and category pages are read-only for them |
+| 7 | should-fix | Companies that register during a rollback get no fields or sub-categories | Recorded in the guide: their admins can add them |
+| 8 | nit | A number as the name of a sub-category, or half a character in an answer, gave a 500 | Fixed, with tests |
+| 9 | nit | The limit on fields was 40 in one place and 60 in another | Fixed: 60 everywhere, with one message |
+| 10 | nit | A sub-category could be added beside one with the same name in other capitals | Fixed, with a test |
+| 11 | nit | Swapping the names of two sub-categories in one save is refused | Recorded: rare, nothing is lost, and saving in two steps works |
+| 12 | nit | Two admins at once could retire the last two categories | Fixed: the check and the change are one serializable transaction, with a test |
+| 13 | nit | Repeated key in the audit list, lost keyboard focus after Move up and Remove, and a page description that was hard to read | Fixed |
+| 14 | nit | A field retired while someone had the form open made saving fail | Fixed: that answer is left out and the rest is saved, with a test |

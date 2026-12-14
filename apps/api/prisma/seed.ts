@@ -4,7 +4,7 @@
  */
 import { PrismaClient, Role, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { DEFAULT_CATEGORIES } from '../src/auth/default-categories';
+import { createDefaultCategories } from '../src/org/default-categories';
 
 // The owner connection: the seed creates a tenant, which row-level security only allows the API in system mode.
 const prisma = new PrismaClient({ datasourceUrl: process.env.DIRECT_URL });
@@ -20,7 +20,7 @@ async function main() {
 
   await prisma.$transaction(async (tx) => {
     const tenant = await tx.tenant.create({ data: { name: 'Demo IT Services', baseCurrency: 'INR' } });
-    await tx.expenseCategory.createMany({ data: DEFAULT_CATEGORIES.map((c) => ({ ...c, tenantId: tenant.id })) });
+    await createDefaultCategories(tx, tenant.id);
     const eng = await tx.department.create({ data: { tenantId: tenant.id, name: 'Engineering', code: 'ENG' } });
     await tx.project.create({
       data: { tenantId: tenant.id, code: 'ACME-WEB', name: 'Acme web revamp', client: 'Acme Corp', billable: true },

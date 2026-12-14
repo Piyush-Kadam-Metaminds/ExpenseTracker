@@ -30,9 +30,9 @@ import {
   ResetPasswordDto,
 } from './auth.dto';
 import { APP_ENV, AppEnv } from '../config/env';
+import { createDefaultCategories } from '../org/default-categories';
 import { MailService } from '../notifications/mail.service';
 import { renderEmail } from '../notifications/templates';
-import { DEFAULT_CATEGORIES } from './default-categories';
 import { TwoStepService } from './two-step.service';
 
 // Compared against when the email is unknown, so a miss costs the same time as a wrong password.
@@ -91,9 +91,7 @@ export class AuthService {
             timezone: dto.timezone ?? 'Asia/Kolkata',
           },
         });
-        await tx.expenseCategory.createMany({
-          data: DEFAULT_CATEGORIES.map((c) => ({ ...c, tenantId: tenant.id })),
-        });
+        await createDefaultCategories(tx, tenant.id);
         return tx.user.create({
           data: {
             tenantId: tenant.id,

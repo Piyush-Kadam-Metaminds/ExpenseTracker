@@ -10,6 +10,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Length,
   MaxLength,
   ValidateIf,
 } from 'class-validator';
@@ -65,4 +66,10 @@ export class UpdateUserDto {
 
   @ValidateIf((_o, v) => v !== null && v !== undefined) @IsUUID()
   managerId?: string | null;
+}
+
+export class ImportPeopleDto {
+  /** From the check the admin saw, so that what is added is what they saw. */
+  @IsString() @Length(64, 64)
+  checked: string;
 }

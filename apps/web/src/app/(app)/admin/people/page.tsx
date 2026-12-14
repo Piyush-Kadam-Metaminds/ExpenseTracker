@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { PeopleImport } from '@/components/people-import';
 import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, PageHeader, Select, Spinner } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
@@ -278,6 +279,7 @@ export default function PeoplePage() {
             </form>
           </Card>
         )}
+        {isAdmin && <PeopleImport onAdded={load} />}
       </div>
     </>
   );

@@ -494,3 +494,27 @@ One round, one fresh reviewer (correctness and security, plus a harm check, beca
 | 9 | nit | The 5% was compared after rounding | Fixed, with a test |
 | 10 | nit | The new columns are in the middle of the CSV register, and the rate is text in Excel | Recorded: columns go beside what they explain, as earlier ones did, and have headings to read them by. Rates need more decimals than the amounts format |
 | 11 | nit | The page behind the email link did not stress an odd amount; the rate was not announced to screen readers; without a date the form kept "looking up" | Fixed |
+
+# Review record: people from a file (PR #30)
+
+One round, one fresh reviewer (correctness and security), on commit c06e97e. "Fixed" means fixed in the commit "Fix what the review of adding people from a file found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | An Excel file of a few KB, with many cells that point to one long text, could block or crash the API | Fixed: a cell is cut at 500 characters, and a shared text is cleaned once, with a test |
+| 2 | must-fix | A manager's code was not found when the manager is here already and only the file has their code | Fixed, with a test. A code that the file and the app give to different people is a problem on that row |
+| 3 | must-fix | The check did not show everyone's roles: only 100 rows, and not who becomes a manager | Fixed: it lists all rows, with the Manager role, and the people here who become managers |
+| 4 | must-fix | Columns after the 50th were left out without a word | Fixed: 500 columns, and a file with more is refused, with a test |
+| 5 | should-fix | Codes that Excel shows with zeros in front lost them | Fixed for formats of zeros, also with a text in front, with a test |
+| 6 | should-fix | Failed formulas such as #N/A were saved as text | Fixed: a problem on that row, with a test |
+| 7 | should-fix | Deactivated people counted as already here | Fixed: they are listed by name, with a test |
+| 8 | should-fix | Sign-in codes waited behind a large import's invites | Fixed: those go over connections of their own |
+| 9 | should-fix | The page could say that the file was not sent after people were added | Fixed |
+| 10 | should-fix | A heading with a line break hid the separator of semicolon and tab files | Fixed, with a test |
+| 11 | should-fix | Files that start with `sep=;` were refused | Fixed, with a test |
+| 12 | should-fix | Tests left out someone here who becomes a manager, and the cases above | Fixed |
+| 13 | nit | Cancelling the choice of a file left the old result | Fixed |
+| 14 | nit | The page did not say that only the first visible sheet is read | Fixed |
+| 15 | question | Should invites be limited for each company and day? | Open, for the product owner: listed in the gaps |
+
+The author also found, while trying it out, that the Manager role was missing in the check (part of 3).

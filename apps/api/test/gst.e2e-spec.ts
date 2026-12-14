@@ -25,6 +25,7 @@ describe('GST', () => {
   let tenantId: string;
   let cloud: string;
   let food: string;
+  let invoices = 0;
 
   beforeAll(async () => {
     ({ app, prisma } = await createApp());
@@ -48,7 +49,7 @@ describe('GST', () => {
     const e = await prisma.expense.create({
       data: {
         tenantId: tenant, userId: who.id, expenseDate: new Date('2026-05-10'), merchant: 'AWS', amount: 118, currency: 'INR', categoryId: cloud, paymentMode: 'CASH',
-        status: 'APPROVED', submittedAt: new Date(), decidedAt: new Date(), supplierGstin: LOCAL, invoiceNumber: `A/${Math.random().toString(36).slice(2, 10)}`, cgst: 9, sgst: 9, ...extra,
+        status: 'APPROVED', submittedAt: new Date(), decidedAt: new Date(), supplierGstin: LOCAL, invoiceNumber: `A/${++invoices}`, cgst: 9, sgst: 9, ...extra,
       },
     });
     if (receipt) await prisma.receipt.create({ data: { tenantId: tenant, expenseId: e.id, fileName: 'a.png', mimeType: 'image/png', sizeBytes: 1, sha256: '0'.repeat(64), storageKey: e.id } });

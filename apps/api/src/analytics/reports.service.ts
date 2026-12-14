@@ -5,18 +5,14 @@ import { NONE, RegisterQuery, SliceQuery } from './analytics.dto';
 import { AnalyticsService, Breakdown, RegisterRow } from './analytics.service';
 import { toCsv } from './csv';
 import { Bars, registerPdf, summaryPdf } from './pdf';
-import { About, Column, countText, dayText, moneyText, Table, Value } from './report';
+import { About, Column, countText, madeBy, MAX_PDF, MAX_SHEET, moneyText, periodText as period, STATUS, Table, Value } from './report';
 import { Scope } from './slice';
 import { toXlsx } from './xlsx';
 
-const MAX_SHEET = 50_000;
-/** Often around 300 pages. Longer lists are no use on paper, and take long to lay out. */
-const MAX_PDF = 5_000;
 /** A spreadsheet has room for what the page folds into "the rest". */
 const ALL = { each: 1_000, vendors: 1_000, budgets: 1_000 };
 const AS_SHOWN = { each: 10, vendors: 5, budgets: 10 };
 
-const STATUS: Partial<Record<ExpenseStatus, string>> = { APPROVED: 'Approved', SCHEDULED: 'Scheduled for payment', PAID: 'Paid' };
 const PAID_WITH: Record<PaymentMode, string> = { CASH: 'Cash', PERSONAL_CARD: 'Personal card', CORPORATE_CARD: 'Corporate card', UPI: 'UPI', BANK_TRANSFER: 'Bank transfer', OTHER: 'Other' };
 
 const REGISTER = {
@@ -225,17 +221,14 @@ function registerAbout(actor: AuthUser, q: RegisterQuery, scope: Scope['kind'], 
 }
 
 function aboutOf(actor: AuthUser, q: SliceQuery, scope: Scope['kind'], company: Company, filters: About, counts: string): About {
-  const made = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: company.timezone }).format(new Date());
   return [
     ['Period', period(q)],
     ['Counts', counts],
     ['Covers', COVERS[scope](actor.name)],
     ...filters.map(([label, value]): [string, string] => [`Only ${label.toLowerCase()}`, value]),
-    ['Made', `${made}, by ${actor.name}`],
+    ['Made', madeBy(actor, company.timezone)],
   ];
 }
-
-const period = (r: { from: string; to: string }) => `${dayText(r.from)} to ${dayText(r.to)}`;
 
 /** A person's name is known only when the reader may see a claim of theirs. */
 const named = (filters: About, employees: Breakdown): About => filters.map(([label, value]) => [label, label === 'Employee' ? (employees.top[0]?.name ?? value) : value]);

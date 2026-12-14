@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '@/lib/api';
 import { PAYMENT_MODE_LABEL, todayIn } from '@/lib/format';
 import type { Category, Department, Expense, PaymentMode, Project } from '@/lib/types';
+import { GstFields, gstFrom, hasGst, type GstValues } from './gst-fields';
 import { useSession } from './session';
 import { Button, ErrorBanner, Field, Input, Select, Spinner, Textarea } from './ui';
 
@@ -17,6 +18,7 @@ export interface ExpenseFormValues {
   projectId: string | null;
   billable: boolean;
   paymentMode: PaymentMode;
+  gst?: GstValues;
 }
 
 /** Create and edit form. `withReceipt` adds a file picker for the first receipt on create. */
@@ -39,6 +41,7 @@ export function ExpenseForm({
   const [departments, setDepartments] = useState<Department[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const usesGst = me.tenant.baseCurrency === 'INR';
 
   useEffect(() => {
     Promise.all([api<Category[]>('/categories'), api<Project[]>('/projects?includeInactive=true'), api<Department[]>('/departments')])
@@ -68,6 +71,7 @@ export function ExpenseForm({
           projectId: (f.get('projectId') as string) || null,
           billable: f.get('billable') === 'on',
           paymentMode: f.get('paymentMode') as PaymentMode,
+          gst: usesGst ? gstFrom(f) : undefined,
         },
         file instanceof File && file.size > 0 ? file : null,
       );
@@ -144,6 +148,14 @@ export function ExpenseForm({
       <Field label="Description" hint="What was it for? Approvers read this.">
         <Textarea name="description" rows={3} maxLength={1000} defaultValue={initial?.description ?? ''} />
       </Field>
+      {usesGst && (
+        <details open={initial && hasGst(initial)} className="rounded-md ring-1 ring-inset ring-slate-200">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-slate-700">GST on the bill <span className="font-normal text-slate-500">(optional; lets the company claim it back)</span></summary>
+          <div className="px-4 pb-4 pt-1">
+            <GstFields initial={initial} />
+          </div>
+        </details>
+      )}
       {withReceipt && (
         <Field label="Receipt" hint="JPG, PNG, HEIC or PDF, up to 10 MB. You can add more later.">
           <Input name="receipt" type="file" accept="image/jpeg,image/png,image/heic,application/pdf,.heic" />

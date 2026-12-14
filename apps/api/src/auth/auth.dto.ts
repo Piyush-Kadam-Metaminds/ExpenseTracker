@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import { IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsGstin } from '../common/gst';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const lowerTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() : value);
@@ -11,7 +12,7 @@ export class RegisterCompanyDto {
   @IsOptional() @Transform(trim) @IsString() @MaxLength(200)
   legalName?: string;
 
-  @IsOptional() @Transform(trim) @Matches(/^[0-9A-Z]{15}$/, { message: 'GSTIN must be 15 letters or digits' })
+  @IsOptional() @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() : value)) @IsGstin()
   gstin?: string;
 
   @IsOptional() @Matches(/^[A-Z]{3}$/, { message: 'baseCurrency must be a 3-letter ISO code' })

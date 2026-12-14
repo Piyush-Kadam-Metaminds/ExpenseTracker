@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsGstin } from '../common/gst';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const upperTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() : value);
@@ -51,6 +52,16 @@ export class UpdateCompanyDto {
   /** Whether approval emails carry a link that approves without signing in. Turning it off also stops links already sent. */
   @ValidateIf(given) @IsBoolean()
   emailApprovals?: boolean;
+
+  /** The company's own registration, to tell its state from a supplier's. Null clears it. */
+  @IsOptional() @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() || null : value)) @IsGstin()
+  gstin?: string | null;
+}
+
+export class UpdateCategoryDto {
+  /** Whether the company claims back the GST on these expenses. */
+  @IsBoolean()
+  gstCredit: boolean;
 }
 
 export class UpdateProjectDto {

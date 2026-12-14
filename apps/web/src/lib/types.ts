@@ -24,7 +24,7 @@ export interface Me {
 /** The signed-in person's own; never the full account number. */
 export interface BankDetails { holderName: string; ending: string; ifsc: string; updatedAt: string }
 
-export interface Company { id: string; name: string; approvalSlaHours: number; emailApprovals: boolean }
+export interface Company { id: string; name: string; approvalSlaHours: number; emailApprovals: boolean; gstin: string | null }
 
 /** What an Approve link shows before the claim is approved. */
 export interface ApprovalLinkView {
@@ -49,7 +49,7 @@ export interface ApprovalLinkView {
 }
 export interface Delegation { id: string; startDate: string; endDate: string; delegator: Ref; delegate: Ref }
 
-export interface Category { id: string; code: string; name: string; receiptRequiredAbove: string }
+export interface Category { id: string; code: string; name: string; receiptRequiredAbove: string; gstCredit: boolean }
 export interface Department { id: string; name: string; code: string; head?: Ref | null }
 export interface Project {
   id: string;
@@ -202,6 +202,11 @@ export interface Expense {
   billable: boolean;
   paymentMode: PaymentMode;
   paymentReference: string | null;
+  supplierGstin: string | null;
+  invoiceNumber: string | null;
+  cgst: string;
+  sgst: string;
+  igst: string;
   categoryId: string;
   departmentId: string | null;
   projectId: string | null;
@@ -220,7 +225,7 @@ export interface Expense {
   events: ExpenseEvent[];
   /** The payment batch that is paying or has paid it. */
   batch: { id: string; number: number; mode: PayoutMode; payDate: string } | null;
-  permissions: { canEdit: boolean; canDecide: boolean; canSchedule: boolean; canPay: boolean };
+  permissions: { canEdit: boolean; canDecide: boolean; canSchedule: boolean; canPay: boolean; canEditGst: boolean };
 }
 
 export type PayoutMode = 'NEFT' | 'IMPS' | 'UPI' | 'CHEQUE' | 'PAYROLL';
@@ -330,4 +335,15 @@ export interface EmailReport {
   sentAt: string | null;
   /** The last period, if its report could not be sent. */
   missed: { from: string; to: string } | null;
+}
+
+export type GstCredit = 'READY' | 'CHECK' | 'NO_CREDIT' | 'NO_DETAILS';
+export type GstIssue = 'CATEGORY' | 'GSTIN' | 'INVOICE' | 'TAX' | 'RECEIPT' | 'OTHER_STATE' | 'REPEATED';
+interface GstAmounts { amount: string; cgst: string; sgst: string; igst: string }
+
+export interface GstReport {
+  company: { gstin: string | null; currency: string };
+  /** One for each kind of credit, also when there are none. */
+  totals: (GstAmounts & { credit: GstCredit; count: number })[];
+  items: (GstAmounts & { id: string; date: string; supplier: string; supplierGstin: string | null; invoiceNumber: string | null; employee: string; category: string; issues: GstIssue[]; credit: GstCredit })[];
 }

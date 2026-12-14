@@ -1,10 +1,10 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
 import { FILERS } from '../common/roles';
 import { ReceiptsService } from '../receipts/receipts.service';
-import { BulkApproveDto, CommentDto, CreateExpenseDto, ListExpensesQuery, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
+import { BulkApproveDto, CommentDto, CreateExpenseDto, GstDto, ListExpensesQuery, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
 import { ExpensesService } from './expenses.service';
 
 @Controller('expenses')
@@ -34,6 +34,12 @@ export class ExpensesController {
   @Roles(...FILERS)
   update(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateExpenseDto) {
     return this.expenses.update(u, id, dto);
+  }
+
+  @Put(':id/gst')
+  @Roles(Role.FINANCE, Role.ADMIN)
+  updateGst(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: GstDto) {
+    return this.expenses.updateGst(u, id, dto);
   }
 
   @Delete(':id')

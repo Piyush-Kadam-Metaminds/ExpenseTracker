@@ -216,7 +216,8 @@ export class AnalyticsService {
     return { company, filters };
   }
 
-  private async snapshot<R>(fn: (tx: Tx) => Promise<R>): Promise<R> {
+  /** Reads everything from the same moment, with limits on time and memory. */
+  async snapshot<R>(fn: (tx: Tx) => Promise<R>): Promise<R> {
     try {
       return await this.prisma.$transaction(
         async (tx) => {

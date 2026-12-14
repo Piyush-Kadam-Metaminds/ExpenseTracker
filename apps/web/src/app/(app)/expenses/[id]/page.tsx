@@ -2,8 +2,9 @@
 
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ExpenseForm } from '@/components/expense-form';
+import { GstFields, gstFrom, hasGst } from '@/components/gst-fields';
 import { useSession } from '@/components/session';
 import { Button, Card, ErrorBanner, Field, Input, Notice, Spinner, StatusBadge, Textarea } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
@@ -159,6 +160,7 @@ function ExpenseDetail() {
           )}
 
           <Receipts expense={expense} busy={busy} act={act} />
+          {!editing && <GstCard expense={expense} onSaved={setExpense} />}
 
           {expense.budgets.length > 0 && <BudgetEffect expense={expense} />}
           {p.canDecide && <ApproverActions expense={expense} busy={busy} act={act} />}
@@ -283,6 +285,74 @@ function Receipts({ expense, busy, act }: { expense: Expense; busy: boolean; act
             }}
           />
         </label>
+      )}
+    </Card>
+  );
+}
+
+/** GST from the bill. Finance can complete it once the claim is approved. */
+function GstCard({ expense, onSaved }: { expense: Expense; onSaved: (e: Expense) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const filled = hasGst(expense);
+  const { canEditGst } = expense.permissions;
+  if (!filled && !canEditGst) return null;
+
+  function close() {
+    setEditing(false);
+    setError(null);
+    // The form goes away, so the keyboard continues from the heading.
+    heading.current?.focus();
+  }
+
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await api<Expense>(`/expenses/${expense.id}/gst`, { method: 'PUT', body: { ...gstFrom(new FormData(e.currentTarget)) } }));
+      close();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const tax = (label: string, value: string) => Number(value) > 0 && <Detail label={label}>{money(value, expense.currency)}</Detail>;
+  return (
+    <Card className="p-6">
+      <div className="flex items-center justify-between gap-4">
+        <h2 ref={heading} tabIndex={-1} className="text-sm font-semibold text-slate-900 outline-none">GST</h2>
+        {canEditGst && !editing && (
+          <Button variant="secondary" onClick={() => setEditing(true)}>
+            {filled ? 'Change GST details' : 'Add GST details'}
+          </Button>
+        )}
+      </div>
+      {editing ? (
+        <form method="post" onSubmit={(e) => void onSubmit(e)} className="mt-4 space-y-5">
+          <p className="text-sm text-slate-600">Copy these from the receipt. The amount to pay stays the same, and the change is kept in the history.</p>
+          <ErrorBanner message={error} />
+          <GstFields initial={expense} />
+          <div className="flex gap-3">
+            <Button type="submit" aria-disabled={busy}>{busy ? 'Saving…' : 'Save GST details'}</Button>
+            <Button type="button" variant="secondary" onClick={close}>Cancel</Button>
+          </div>
+        </form>
+      ) : filled ? (
+        <dl className="mt-4 grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
+          <Detail label="Supplier's GSTIN">{expense.supplierGstin ?? '—'}</Detail>
+          <Detail label="Invoice number">{expense.invoiceNumber ?? '—'}</Detail>
+          {tax('CGST', expense.cgst)}
+          {tax('SGST or UTGST', expense.sgst)}
+          {tax('IGST', expense.igst)}
+        </dl>
+      ) : (
+        <p className="mt-2 text-sm text-slate-500">None entered.</p>
       )}
     </Card>
   );

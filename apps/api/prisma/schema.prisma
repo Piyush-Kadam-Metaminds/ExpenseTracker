@@ -210,6 +210,8 @@ model ExpenseCategory {
   name                 String
   // A receipt is required to submit an expense above this amount (base currency).
   receiptRequiredAbove Decimal  @default(500) @db.Decimal(14, 2)
+  // Whether the company claims back the GST on these expenses. Its accountant decides.
+  gstCredit            Boolean  @default(true)
   active               Boolean  @default(true)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
@@ -240,6 +242,12 @@ model Expense {
   project          Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
   billable         Boolean         @default(false)
   paymentMode      PaymentMode
+  // From the supplier's tax invoice. The three amounts are part of `amount`.
+  supplierGstin    String?         @db.VarChar(15)
+  invoiceNumber    String?         @db.VarChar(16)
+  cgst             Decimal         @default(0) @db.Decimal(14, 2)
+  sgst             Decimal         @default(0) @db.Decimal(14, 2)
+  igst             Decimal         @default(0) @db.Decimal(14, 2)
   status           ExpenseStatus   @default(DRAFT)
   // Who must act now: one person, or anyone holding awaitingRole (a finance step).
   approverId       String?         @db.Uuid

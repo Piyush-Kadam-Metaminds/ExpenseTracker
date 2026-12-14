@@ -1,9 +1,10 @@
 import { Controller, Get, Header, Query, StreamableFile, UseInterceptors } from '@nestjs/common';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators';
-import { ClaimsQuery, RegisterQuery, SliceQuery } from './analytics.dto';
+import { ClaimsQuery, GstFileQuery, GstQuery, RegisterQuery, SliceQuery } from './analytics.dto';
 import { AnalyticsService } from './analytics.service';
 import { PDF, XLSX } from './file-types';
+import { GstService } from './gst.service';
 import { ReportsService } from './reports.service';
 import { TurnsInterceptor } from './turns';
 
@@ -14,6 +15,7 @@ export class AnalyticsController {
   constructor(
     private readonly analytics: AnalyticsService,
     private readonly reports: ReportsService,
+    private readonly tax: GstService,
   ) {}
 
   @Get('spend')
@@ -61,6 +63,31 @@ export class AnalyticsController {
   @Header('Cache-Control', 'no-store')
   async summaryPdf(@CurrentUser() u: AuthUser, @Query() q: SliceQuery) {
     return file(await this.reports.summaryPdf(u, q), PDF);
+  }
+
+  @Get('gst')
+  gst(@CurrentUser() u: AuthUser, @Query() q: GstQuery) {
+    return this.tax.report(u, q);
+  }
+
+  @Get('gst.csv')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment')
+  @Header('Cache-Control', 'no-store')
+  gstCsv(@CurrentUser() u: AuthUser, @Query() q: GstFileQuery) {
+    return this.tax.csv(u, q);
+  }
+
+  @Get('gst.xlsx')
+  @Header('Cache-Control', 'no-store')
+  async gstXlsx(@CurrentUser() u: AuthUser, @Query() q: GstFileQuery) {
+    return file(await this.tax.xlsx(u, q), XLSX);
+  }
+
+  @Get('gst.pdf')
+  @Header('Cache-Control', 'no-store')
+  async gstPdf(@CurrentUser() u: AuthUser, @Query() q: GstFileQuery) {
+    return file(await this.tax.pdf(u, q), PDF);
   }
 }
 

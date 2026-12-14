@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Button, Card, ErrorBanner, Field, Input, LinkButton, PageHeader, Spinner } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { money } from '@/lib/format';
+import { CompanyGstCard } from '@/components/company-gst';
 import { useSession } from '@/components/session';
 import type { Category, Department, Person, Project } from '@/lib/types';
 
@@ -15,6 +16,7 @@ export default function OrganizationPage() {
   const [people, setPeople] = useState<Person[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const usesGst = me.tenant.baseCurrency === 'INR';
 
   const load = useCallback(async () => {
     const [d, p, c, u] = await Promise.all([
@@ -178,13 +180,19 @@ export default function OrganizationPage() {
           </LinkButton>
         </Card>
 
+        {usesGst && <CompanyGstCard />}
+
         <Card className="p-6">
           <h2 className="text-sm font-semibold text-slate-900">Expense categories</h2>
-          <p className="mt-1 text-sm text-slate-600">The ten IT categories every company starts with, and when a receipt becomes mandatory.</p>
+          <p className="mt-1 text-sm text-slate-600">
+            The ten IT categories every company starts with, and when a receipt becomes mandatory.
+            {usesGst && ' Tick the ones whose GST your company claims back; the GST report keeps the others apart. GST on meals, cabs and gifts can normally not be claimed. Ask your accountant.'}
+          </p>
           <table className="mt-4 min-w-full text-sm">
             <thead className="text-left text-xs font-medium uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="py-2">Category</th>
+                {usesGst && <th className="py-2 text-center">GST claimed back</th>}
                 <th className="py-2 text-right">Receipt required above</th>
               </tr>
             </thead>
@@ -192,6 +200,21 @@ export default function OrganizationPage() {
               {categories.map((c) => (
                 <tr key={c.id}>
                   <td className="py-2 text-slate-900">{c.name}</td>
+                  {usesGst && (
+                    <td className="py-2 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`GST claimed back on ${c.name}`}
+                        className="h-4 w-4 rounded border-slate-300 text-brand-600"
+                        checked={c.gstCredit}
+                        onChange={(e) => {
+                          // Ignored rather than disabled while saving, so the keyboard keeps its place.
+                          const gstCredit = e.target.checked;
+                          if (!busy) void run(() => api(`/categories/${c.id}`, { method: 'PATCH', body: { gstCredit } }));
+                        }}
+                      />
+                    </td>
+                  )}
                   <td className="py-2 text-right tabular-nums text-slate-600">{money(c.receiptRequiredAbove, me.tenant.baseCurrency)}</td>
                 </tr>
               ))}

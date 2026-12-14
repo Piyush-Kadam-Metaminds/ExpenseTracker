@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { Button, Card, ErrorBanner, Field, Input, Select } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
+import { useRegistrationOpen } from '@/lib/registration';
 import { enter, type SignedIn } from '@/lib/redirect';
 
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'];
@@ -11,6 +12,7 @@ const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'];
 export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const open = useRegistrationOpen();
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -37,6 +39,18 @@ export default function RegisterPage() {
       setError(errorMessage(err));
       setBusy(false);
     }
+  }
+
+  if (open === false) {
+    return (
+      <Card className="p-8">
+        <h1 className="text-xl font-semibold text-slate-900">New companies cannot register here</h1>
+        <p className="mt-2 text-sm text-slate-600">If your company uses this app, ask your admin for an invite. Otherwise ask the person who runs this app.</p>
+        <p className="mt-6 text-center text-sm">
+          <Link href="/login" className="font-medium text-brand-700 hover:underline">Sign in</Link>
+        </p>
+      </Card>
+    );
   }
 
   return (

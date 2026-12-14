@@ -185,6 +185,7 @@ function fieldsFor(scope: Scope['kind']): Field[] {
     ['employee', text('Employee', 22)],
     ['employeeCode', text('Employee ID', 13)],
     ['department', text('Department', 18)],
+    ['costCenter', text('Cost centre', 13)],
     ['category', text('Category', 26)],
     ['subcategory', text('Sub-category', 20)],
     ['glCode', text('GL code', 12)],

@@ -1,9 +1,9 @@
 'use client';
 
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '@/lib/api';
 import { gradesOf } from '@/lib/people';
-import type { Department, Person, Role } from '@/lib/types';
+import type { CostCenter, Department, Person, Project, Role } from '@/lib/types';
 import { Button, Card, ErrorBanner, Field, Input, Notice, Select } from './ui';
 
 const ROLES: Role[] = ['EMPLOYEE', 'MANAGER', 'FINANCE', 'ADMIN', 'AUDITOR'];
@@ -12,6 +12,19 @@ export const roleLabel = (r: Role) => r.charAt(0) + r.slice(1).toLowerCase();
 /** The inputs for someone's details. Read them with personFrom. */
 export function PersonFields({ person: p, people, departments }: { person?: Person; people: Person[]; departments: Department[] }) {
   const grades = useId();
+  const [projects, setProjects] = useState<Person['projects']>([]);
+  const [centers, setCenters] = useState<CostCenter[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    Promise.all([api<Project[]>('/projects?includeInactive=true'), api<CostCenter[]>('/cost-centers')])
+      .then(([all, cc]) => {
+        setProjects(all.filter((x) => x.active || p?.projects.some((m) => m.id === x.id)));
+        setCenters(cc.filter((x) => x.active || x.id === p?.costCenter?.id));
+      })
+      .catch((e: unknown) => setError(errorMessage(e)));
+  }, [p]);
+
   const managers = people.filter((m) => m.status !== 'DEACTIVATED');
   return (
     <div className="grid gap-4 sm:grid-cols-2">
@@ -55,6 +68,33 @@ export function PersonFields({ person: p, people, departments }: { person?: Pers
             ))}
         </Select>
       </Field>
+      <Field label="Phone">
+        <Input name="phone" type="tel" maxLength={20} defaultValue={p?.phone ?? ''} autoComplete="off" />
+      </Field>
+      {centers.length > 0 && (
+        <Field label="Cost centre" hint="Only if it is not the one of their department.">
+          <Select name="costCenterId" defaultValue={p?.costCenter?.id ?? ''}>
+            <option value="">As the department</option>
+            {centers.map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}
+          </Select>
+        </Field>
+      )}
+      {error && <div className="sm:col-span-2"><ErrorBanner message={error} /></div>}
+      {projects.length > 0 && (
+        <fieldset className="sm:col-span-2">
+          <legend className="text-sm font-medium text-slate-700">Projects</legend>
+          <p className="mb-1 text-xs text-slate-500">These come first when they file a claim. They can still choose another.</p>
+          <input type="hidden" name="projects" value="shown" />
+          <div className="flex max-h-48 flex-wrap gap-x-4 gap-y-2 overflow-y-auto p-1">
+            {projects.map((x) => (
+              <label key={x.id} className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" name="projectIds" value={x.id} defaultChecked={p?.projects.some((m) => m.id === x.id)} className="h-4 w-4 rounded border-slate-300 text-brand-600" />
+                {x.code} · {x.name}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <fieldset className="sm:col-span-2">
         <legend className="mb-1 text-sm font-medium text-slate-700">Roles</legend>
         <div className="flex flex-wrap gap-4">
@@ -84,6 +124,10 @@ export function personFrom(f: FormData) {
     departmentId: (f.get('departmentId') as string) || null,
     managerId: (f.get('managerId') as string) || null,
     roles: ROLES.filter((r) => f.get(`role-${r}`) === 'on'),
+    phone: String(f.get('phone') ?? ''),
+    // Left out, and so unchanged, while the form does not show them.
+    ...(f.has('costCenterId') && { costCenterId: String(f.get('costCenterId')) || null }),
+    ...(f.has('projects') && { projectIds: f.getAll('projectIds').map(String) }),
   };
 }
 

@@ -2,20 +2,22 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '@/lib/api';
-import type { Department, Person } from '@/lib/types';
-import { PersonPicker } from './person-picker';
+import type { CostCenter, Department, Person } from '@/lib/types';
+import { PersonPicker, SMALL_SELECT } from './person-picker';
 import { Button, Card, ErrorBanner, Field, Input, Spinner } from './ui';
 
-/** The departments with their heads. Auditors can look. */
+/** The departments with their heads and cost centres. Auditors can look. */
 export function DepartmentsCard({ canEdit, onChanged }: { canEdit: boolean; onChanged?: () => Promise<void> }) {
   const [departments, set] = useState<Department[] | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
+  const [centers, setCenters] = useState<CostCenter[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const [list, everyone] = await Promise.all([api<Department[]>('/departments'), api<Person[]>('/users')]);
+    const [list, everyone, all] = await Promise.all([api<Department[]>('/departments'), api<Person[]>('/users'), api<CostCenter[]>('/cost-centers')]);
     set(list);
+    setCenters(all);
     setPeople(everyone.filter((p) => p.status === 'ACTIVE'));
   }, []);
 
@@ -58,6 +60,19 @@ export function DepartmentsCard({ canEdit, onChanged }: { canEdit: boolean; onCh
             <span className="text-slate-900">
               {d.name} <span className="font-mono text-xs text-slate-500">{d.code}</span>
             </span>
+            <span className="flex flex-wrap items-center gap-3">
+            {centers.length > 0 && (
+              <select
+                aria-label={`Cost centre of ${d.name}`}
+                value={d.costCenter?.id ?? ''}
+                disabled={busy || !canEdit}
+                onChange={(e) => void run(() => api(`/departments/${d.id}`, { method: 'PATCH', body: { costCenterId: e.target.value || null } }))}
+                className={SMALL_SELECT}
+              >
+                <option value="">No cost centre</option>
+                {centers.filter((c) => c.active || c.id === d.costCenter?.id).map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}
+              </select>
+            )}
             <PersonPicker
               label={`Head of ${d.name}`}
               empty="No head"
@@ -67,6 +82,7 @@ export function DepartmentsCard({ canEdit, onChanged }: { canEdit: boolean; onCh
               disabled={busy}
               onChange={(id) => void run(() => api(`/departments/${d.id}`, { method: 'PATCH', body: { headId: id || null } }))}
             />
+            </span>
           </li>
         ))}
       </ul>

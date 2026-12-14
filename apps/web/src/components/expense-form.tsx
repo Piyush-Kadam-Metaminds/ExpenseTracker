@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, errorMessage } from '@/lib/api';
-import { PAYMENT_MODE_LABEL, todayIn } from '@/lib/format';
+import { PAYMENT_MODE_LABEL, todayIn, projectDays } from '@/lib/format';
 import type { Breach, Category, Department, Details, Expense, ExpenseReportSummary, PaymentMode, Project, ReportRef } from '@/lib/types';
 import { AmountFields, amountsFrom, baseAmount, type AmountValues } from './amount-fields';
 import { Breaches } from './breaches';
@@ -26,6 +26,8 @@ export interface ExpenseFormValues extends AmountValues {
   paymentMode: PaymentMode;
   gst?: GstValues;
 }
+
+const projectOption = (p: Project) => <option key={p.id} value={p.id}>{p.code} · {p.name}{p.active ? '' : ' (closed)'}</option>;
 
 /** Create and edit form. `withReceipt` adds a file picker for the first receipt on create. */
 export function ExpenseForm({
@@ -56,6 +58,10 @@ export function ExpenseForm({
   // Starts as the category says, until the person decides.
   const [billable, setBillable] = useState<boolean | null>(initial?.billable ?? null);
   const category = categories?.find((c) => c.id === categoryId);
+  const [projectId, setProjectId] = useState(initial?.projectId ?? '');
+  const project = projects.find((p) => p.id === projectId);
+  const choices = projects.filter((p) => p.active || p.id === initial?.projectId);
+  const [mine, others] = [choices.filter((p) => p.mine), choices.filter((p) => !p.mine)];
   const usesGst = me.tenant.baseCurrency === 'INR';
 
   useEffect(() => {
@@ -175,17 +181,18 @@ export function ExpenseForm({
           </Select>
         </Field>
         <CategoryParts key={categoryId} category={category} initial={initial?.categoryId === categoryId ? initial : undefined} />
-        <Field label="Project" hint="Needed for project and client costs.">
-          <Select name="projectId" defaultValue={initial?.projectId ?? ''}>
-            <option value="">No project</option>
-            {projects.filter((p) => p.active || p.id === initial?.projectId).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.code} · {p.name}
-                {p.active ? '' : ' (closed)'}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        <div>
+          <Field label="Project" hint="Needed for project and client costs.">
+            <Select name="projectId" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+              <option value="">No project</option>
+              {mine.length > 0 && <optgroup label="Your projects">{mine.map(projectOption)}</optgroup>}
+              {mine.length > 0 && others.length > 0 ? <optgroup label="Other projects">{others.map(projectOption)}</optgroup> : others.map(projectOption)}
+            </Select>
+          </Field>
+          <p role="status" className="mt-1 text-xs text-amber-800">
+            {project && ((project.startsOn && date < project.startsOn) || (project.endsOn && date > project.endsOn)) ? `The date is outside this project: ${projectDays(project)}. Check both.` : ''}
+          </p>
+        </div>
         <Field label="Department">
           <Select name="departmentId" defaultValue={initial?.departmentId ?? me.department?.id ?? ''}>
             <option value="">None</option>

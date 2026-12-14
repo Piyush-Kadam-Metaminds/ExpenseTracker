@@ -8,11 +8,11 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 
 | Area | What works | BRD IDs |
 | --- | --- | --- |
-| Login and registration | Company self-registration, email + password login, 12-character minimum, 15-minute lockout after 5 failed attempts, invite emails, password reset by email, change password; a password change or reset signs out every other session | AUTH-01 (for people who register a company, or are invited to finance or as an admin), AUTH-04 (no breach check yet), AUTH-05, AUTH-06 |
+| Login and registration | Company self-registration, which can be closed or kept to the first company, email + password login, 12-character minimum, 15-minute lockout after 5 failed attempts, invite emails, password reset by email, change password; a password change or reset signs out every other session | AUTH-01 (for people who register a company, or are invited to finance or as an admin), AUTH-04 (no breach check yet), AUTH-05, AUTH-06 |
 | Two-step sign-in | Finance and admins always enter a code after their password: one we email, or from an authenticator app they set up on the account page. Everyone else can set up the app too. Ten recovery codes cover a lost phone, and another admin can reset the app on the People page. Registering a company, and accepting an invite to finance or as an admin, ends with the emailed code, so the address is known to work. Five wrong codes block signing in for 15 minutes and warn the person by email | AUTH-03 |
-| Organization | Company profile with registered name, PAN, GSTIN, address, fiscal year and time zone; departments, projects with client and billable flag | ORG-01, ORG-04 (no start and end dates) |
-| Setup guide | After registering, the admin goes through company details, departments, people, projects, categories, approvals and spending rules. Every step saves on its own and can be skipped; a line on every page leads back until the guide is finished, and it stays on the Organization page | ORG-02 (no cost centres) |
-| Employees | Invite, edit, roles, reporting manager, deactivate (pending approvals move to the person's own manager). Admins can add up to 1,000 people at once from a CSV or Excel file: the People page first shows who would be added with their roles, and what to correct on which row, then adds everyone and emails their invites, or nobody while a row has a problem | EMP-01, EMP-02 (no phone number or cost centre), EMP-03 (not one person on several projects), EMP-04, EMP-06 |
+| Organization | Company profile with registered name, PAN, GSTIN, address, fiscal year and time zone; departments, projects with client, billable flag, first and last day; cost centres for departments and people, shown in the registers | ORG-01, ORG-04, ADM-02 |
+| Setup guide | After registering, the admin goes through company details, departments with cost centres, people, projects, categories, approvals and spending rules. Every step saves on its own and can be skipped; a line on every page leads back until the guide is finished, and it stays on the Organization page | ORG-02 |
+| Employees | Invite, edit, phone number, cost centre, the projects each person works on, roles, reporting manager, deactivate (pending approvals move to the person's own manager). Admins can add up to 1,000 people at once from a CSV or Excel file: the People page first shows who would be added with their roles, and what to correct on which row, then adds everyone and emails their invites, or nobody while a row has a problem | EMP-01, EMP-02, EMP-03, EMP-04, EMP-06 |
 | Expenses | Create and delete drafts, edit drafts and sent-back claims, submit, status tracking, full history (a submitted claim can no longer be deleted). A bill in another currency is converted at the day's exchange rate, or the person enters what they paid; approvers see both | EXP-01, EXP-03, EXP-11, EXP-12 |
 | Expense reports | Claims that belong together, such as one trip or one month, under a title of the person's own, with their total and dates. Up to 50 claims, submitted together: all of them, or none with what is missing on which. The first approver of each claim gets one message for all of theirs and can approve them together; later steps are told claim by claim. Every claim keeps its own approval, rules and payment | EXP-04 |
 | Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default 500 in the company's base currency). Up to an amount that admins set on the Organization page, a claim whose receipt is lost can go without it, with a reason that approvers, the history and the register show | RCP-01, RCP-06, RCP-07 (local disk, not write-once yet) |
@@ -371,6 +371,12 @@ UPDATE "Expense" SET "dayRate" = NULL WHERE "dayRate" IS NOT NULL AND "id" IN (
 
 Apply the migration (`company_setup`), start the new API, then the new web app. The migration marks every company that exists as set up, so only new ones are pointed to the guide; admins of the others find it on the Organization page. It changes `Tenant`, which nearly every request reads, in an instant, but it waits for queries that run already, and everyone else waits behind it. So do it at a quiet moment, when no large report is being made. The older API runs on the new table. To go back, switch the web app first, then the API; the new columns can stay. A company that registers while the older API runs sees the guide once the new one is back.
 
+### Project dates, cost centres and the registration switch
+
+Apply the migration (`people_and_project_fields`), start the new API, then the new web app. It adds empty columns and two new tables. Like the one before, it waits for running queries on `User`, `Department` and `Project` and holds up others meanwhile, so do it at a quiet moment. The older API runs on the new tables. To go back, switch the web app first, then the API; what was entered stays in the database.
+
+`COMPANY_REGISTRATION` says who can register a company: `open` (the default), `first` (only the first company on this installation) or `closed`. The server installation uses `first`.
+
 ### Adding people from a file
 
 There is no migration. Start the new API, then the new web app; to go back, switch the web app first, then the API. People who were added stay.
@@ -597,6 +603,12 @@ These were settled by the working session and can be overruled.
 | 2026-12-14 | Everyone in the company can see its PAN, GSTIN and address, on their account page | People need them when a shop makes out a bill to the company. They are on the company's invoices anyway |
 | 2026-12-14 | The PAN must be the one inside the GSTIN when both are there | The GSTIN contains it, so a difference is always a typing mistake |
 | 2026-12-14 | The first month of the fiscal year cannot change once there are budgets for a quarter or a year | Budgets keep the dates they were made with, so new ones would overlap them |
+| 2026-12-14 | A person's own cost centre comes before that of the claim's department, and the registers go by today's setting | The BRD gives both a cost centre and does not say which counts. An own one is only entered for an exception |
+| 2026-12-14 | A cost centre cannot be deleted or get another code, only taken out of use | Files that went to the accountant name it by its code |
+| 2026-12-14 | The projects of a person come first in their claim form. They can still file for any other | People help out elsewhere, and the approver sees the project |
+| 2026-12-14 | A claim dated outside its project's days gets a hint in the form, and can be submitted | Bills for a project often come before it starts or after it ends |
+| 2026-12-14 | Only admins and auditors see phone numbers | Nobody else needs them in the app |
+| 2026-12-14 | An installation on a server takes one company, unless its `.env` says otherwise | Otherwise anyone who finds the address could use it |
 
 ## Known gaps, in planned order
 
@@ -605,7 +617,7 @@ The pilot is planned for Friday 18 December 2026, on the web only. Items 2 to 4 
 1. Spending rules that need a list kept elsewhere: an asset record for each hardware purchase, a check for two tools that do the same, and paying back training when someone leaves early.
 2. AI layer, starting with reading receipts (RCP-04, EXP-02), then questions in plain language (ANL-08) and the rest of the AI section.
 3. Google and Microsoft sign-in (AUTH-02), checking new passwords against known leaks (AUTH-04), changing an email address, and freeing an address that someone registered without ever confirming it.
-4. Cost centres (ADM-02), the admin's overview of open work (ADM-01), a way to close company registration, and the missing fields: project start and end dates (ORG-04), phone number (EMP-02) and several projects for one person (EMP-03).
+4. The admin's overview of open work (ADM-01). Phone numbers, cost centres and projects in the file for adding people.
 5. Object storage with write-once retention for receipts (RCP-07), and the iOS and Android app with camera capture and cropping (RCP-02).
 6. Running it as a service: plans, seats and billing (ORG-06) and our own console (ADM-09). Open question for the product owner: should there be a limit on how many invites a company can send in a day? A new company can now invite 1,000 addresses at once, under a name it chooses.
 7. Changing the key for bank details and authenticator apps without asking everyone to set them up again, a retention rule for people who have left, and one for the audit log: the BRD asks for 8 years, and today it is kept for good. The log cannot be downloaded or searched for one record yet.

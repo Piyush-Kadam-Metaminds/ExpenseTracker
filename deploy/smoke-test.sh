@@ -50,6 +50,7 @@ for _ in $(seq 20); do
 done
 json /auth/step "{\"code\":\"$code\"}" > /dev/null
 same "signing in with a code by email works" "$(call "$web/api/auth/me" | field email)" asha@example.test
+same "nobody else can register a company" "$(call -H 'Content-Type: application/json' -d '{"companyName":"Second","adminName":"Eve","email":"eve@example.test","password":"correct-horse-battery"}' "$web/api/auth/register-company" | field error)" Forbidden
 same "the audit log has addresses" "$(sql "SELECT count(*) > 0 FROM \"AuditLog\" WHERE ip IS NOT NULL AND ip <> 'unknown'")" t
 same "a browser cannot make up its address for the audit log" "$(sql "SELECT count(*) FROM \"AuditLog\" WHERE ip = '6.6.6.6'")" 0
 

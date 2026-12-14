@@ -11,6 +11,8 @@ export interface AppEnv {
   /** How many servers stand between this API and the proxy that first sees the browser. 1 is the web app. */
   trustedProxies: number;
   webAppUrl: string;
+  /** Who can register a company: anyone, only the first company on this installation, or nobody. */
+  registration: 'open' | 'first' | 'closed';
   isProduction: boolean;
   /** smtp sends through smtpUrl; log prints mail to the console; memory keeps it for tests. */
   mailTransport: 'smtp' | 'log' | 'memory';
@@ -53,6 +55,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     receiptStorageDir: source.RECEIPT_STORAGE_DIR ?? 'storage/receipts',
     trustedProxies: proxies(source),
     webAppUrl: (source.WEB_APP_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
+    registration: registration(source),
     isProduction: source.NODE_ENV === 'production',
     mailTransport: mailTransport(source),
     smtpUrl: source.SMTP_URL,
@@ -69,6 +72,12 @@ function ratesUrl(source: NodeJS.ProcessEnv): string | undefined {
   if (!value) return undefined;
   if (!/^https?:\/\/[^\s?#]+$/.test(value)) throw new Error('EXCHANGE_RATES_URL must be an http(s) address without ? or #');
   return value.replace(/\/+$/, '');
+}
+
+function registration(source: NodeJS.ProcessEnv): AppEnv['registration'] {
+  const value = source.COMPANY_REGISTRATION || 'open';
+  if (value !== 'open' && value !== 'first' && value !== 'closed') throw new Error('COMPANY_REGISTRATION must be open, first or closed');
+  return value;
 }
 
 function proxies(source: NodeJS.ProcessEnv): number {

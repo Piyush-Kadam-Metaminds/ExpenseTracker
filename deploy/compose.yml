@@ -60,6 +60,7 @@ services:
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${PUBLIC_URL:?}
       EXCHANGE_RATES_URL: ${EXCHANGE_RATES_URL:-}
+      COMPANY_REGISTRATION: ${COMPANY_REGISTRATION:-first}
       # The proxy alone stands between the browser and the API.
       TRUSTED_PROXIES: "1"
     volumes:

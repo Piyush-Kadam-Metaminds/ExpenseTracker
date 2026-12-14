@@ -96,9 +96,13 @@ export default function PeoplePage() {
                   <tr key={p.id} className={p.status === 'DEACTIVATED' ? 'text-slate-400' : ''}>
                     <td className="px-4 py-3">
                       <p className="font-medium text-slate-900">{p.name}</p>
-                      <p className="text-xs text-slate-500">{p.email}{p.grade && ` · Grade ${p.grade}`}</p>
+                      <p className="text-xs text-slate-500">{p.email}{p.phone && ` · ${p.phone}`}{p.grade && ` · Grade ${p.grade}`}</p>
+                      {p.projects.length > 0 && <p className="text-xs text-slate-500">{p.projects.map((x) => x.code).join(', ')}</p>}
                     </td>
-                    <td className="px-4 py-3">{p.department?.name ?? '—'}</td>
+                    <td className="px-4 py-3">
+                      {p.department?.name ?? '—'}
+                      {p.costCenter && <span className="block text-xs text-slate-500">Cost centre {p.costCenter.code}</span>}
+                    </td>
                     <td className="px-4 py-3">{p.manager?.name ?? '—'}</td>
                     <td className="px-4 py-3 text-xs">{p.roles.map(roleLabel).join(', ')}</td>
                     <td className="px-4 py-3 text-xs">

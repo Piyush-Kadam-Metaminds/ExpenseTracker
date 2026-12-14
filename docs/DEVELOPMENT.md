@@ -87,6 +87,8 @@ cd apps/api && npx dotenv -e .env -- npx prisma migrate deploy
 
 ### Production database setup
 
+To run everything on one server, see [SERVER.md](SERVER.md); its `setup.sh` does all of this. For a database service of your own:
+
 - Create a restricted login role for the API (like `expense_app`, with its own password, `NOSUPERUSER NOBYPASSRLS`) and point `DATABASE_URL` at it. Point `DIRECT_URL` at the role that owns the tables and runs migrations.
 - Run `infra/db/app-role.sql` once with the role name and password changed, before the first `prisma migrate deploy`.
 - Managed Postgres owners are usually not superusers, so forced row-level security applies to migrations too. A data migration that reads or updates rows (a backfill, for example) must start with `SET LOCAL app.system = 'on';`, or the migration owner needs `BYPASSRLS`.

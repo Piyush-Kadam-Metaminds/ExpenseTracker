@@ -195,24 +195,27 @@ async function problemWith(tx: Prisma.TransactionClient, claim: ClaimForPolicy, 
     }
 
     case PolicyKind.ONCE_A_MONTH: {
-      const { month, filed } = monthly(claim, rule, fields, field);
+      const month = monthOf(fields, claim);
+      const { filed, isFor } = monthly(claim, rule, fields, field, month);
       if (field && isBlank(field, String(answer ?? ''))) return `"${field.label}" is empty. Each can be claimed once a month`;
       // The same connection claimed by two people is found too.
-      const [{ taken }] = await tx.$queryRaw<{ taken: boolean }[]>`SELECT EXISTS (SELECT 1 FROM "Expense" e WHERE ${filed(month)}) AS "taken"`;
+      const [{ taken }] = await tx.$queryRaw<{ taken: boolean }[]>`SELECT EXISTS (SELECT 1 FROM "Expense" e WHERE ${filed} AND ${isFor(month)}) AS "taken"`;
       if (!taken) return null;
       // Without the number itself: this is also shown in emails and on locked phones.
       return field ? `There is already a claim for ${monthText(month)} with the same “${field.label}”. The limit is one a month` : `There is already a claim for ${monthText(month)}. The limit is one a month`;
     }
 
     case PolicyKind.MONTH_JUMP: {
-      const { month, filed } = monthly(claim, rule, fields, field);
+      const month = monthOf(fields, claim);
       if (field && isBlank(field, String(answer ?? ''))) return `"${field.label}" is empty. Each is compared with the month before`;
       const before = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 2, 1)).toISOString().slice(0, 7);
-      const sumOf = async (m: string) => (await tx.$queryRaw<{ total: Prisma.Decimal }[]>`SELECT coalesce(sum(e."amount"), 0) AS "total" FROM "Expense" e WHERE ${filed(m)}`)[0].total;
-      const last = new Prisma.Decimal(await sumOf(before));
+      const { filed, isFor } = monthly(claim, rule, fields, field, before);
+      const [{ last, others }] = await tx.$queryRaw<{ last: Prisma.Decimal; others: Prisma.Decimal }[]>`
+        SELECT coalesce(sum(e."amount") FILTER (WHERE ${isFor(before)}), 0) AS "last", coalesce(sum(e."amount") FILTER (WHERE ${isFor(month)}), 0) AS "others"
+        FROM "Expense" e WHERE ${filed}`;
       // The first bill, or the first one claimed here, has nothing to be compared with.
       if (last.lte(0)) return null;
-      const now = claim.amount.add(await sumOf(month));
+      const now = claim.amount.add(others);
       // Without the amounts, because they can be made of colleagues' claims.
       return now.mul(100).gt(last.mul(100 + rule.percent!)) ? `With this claim, ${monthText(month)} is ${rule.percent ? `more than ${rule.percent}% ` : ''}above ${monthText(before)}${field ? ` for the same “${field.label}”` : ''}` : null;
     }
@@ -248,26 +251,33 @@ async function problemWith(tx: Prisma.TransactionClient, claim: ClaimForPolicy, 
 /** For answers written the same way but for spaces and punctuation, such as 98765-43210 and 9876543210. */
 const plain = (text: Prisma.Sql) => Prisma.sql`regexp_replace(lower(${text}), '[[:space:][:punct:]]+', '', 'g')`;
 
-/** The month a claim is for, and the condition for the other filed claims (as e) that a rule compares with it, for any month. */
-function monthly(claim: ClaimForPolicy, rule: PolicyRule, fields: CategoryField[], field: CategoryField | undefined) {
-  // Two bills paid in one month can be for different months, so a category that asks which goes by that.
-  const monthKey = fields.find((f) => f.type === 'MONTH' && f.active)?.key;
-  const month = String((monthKey && claim.details[monthKey]) || claim.expenseDate.toISOString().slice(0, 7));
+const monthKeyOf = (fields: CategoryField[]) => fields.find((f) => f.type === 'MONTH' && f.active)?.key;
+
+/**
+ * The month a claim is for, as YYYY-MM. Two bills paid in one month can be for different months, so a category
+ * that asks which goes by that.
+ */
+export function monthOf(fields: CategoryField[], claim: { details: Details; expenseDate: Date }): string {
+  const key = monthKeyOf(fields);
+  return String((key && claim.details[key]) || toDateString(claim.expenseDate).slice(0, 7));
+}
+
+/** SQL conditions for the other claims (as e) that a rule compares with this one: filed for `first` up to the claim's own month, and for one of those. */
+function monthly(claim: ClaimForPolicy, rule: PolicyRule, fields: CategoryField[], field: CategoryField | undefined, first: string) {
+  const monthKey = monthKeyOf(fields);
   const same = field ? Prisma.sql`${plain(Prisma.sql`e."details" ->> ${field.key}`)} = ${plain(Prisma.sql`${String(claim.details[field.key] ?? '')}::text`)}` : Prisma.sql`e."userId" = ${claim.userId}::uuid`;
-  const filed = (m: string) => {
-    // Only dates that can be for that month, so the search does not grow with every claim ever filed. A bill can
-    // be paid up to a year before the month it is for, and long after it.
-    const from = fromDateString(`${m}-01`);
-    if (monthKey) from.setUTCFullYear(from.getUTCFullYear() - 1);
-    const dates = Prisma.sql`e."expenseDate" >= ${from}::date ${monthKey ? Prisma.empty : Prisma.sql`AND e."expenseDate" <= ${lastDayOf(m)}::date`}`;
-    return Prisma.sql`
-      e."tenantId" = ${claim.tenantId}::uuid AND e."categoryId" = ${rule.categoryId}::uuid AND ${dates}
-      AND e."status"::text = ANY(${FILED}::text[]) AND e."id" IS DISTINCT FROM ${claim.id ?? null}::uuid
-      AND (${rule.subcategoryId}::uuid IS NULL OR e."subcategoryId" = ANY(${subcategoriesOf(rule)}::uuid[]))
-      AND coalesce(${monthKey ? Prisma.sql`e."details" ->> ${monthKey}` : Prisma.sql`NULL`}, to_char(e."expenseDate", 'YYYY-MM')) = ${m}
-      AND ${same}`;
-  };
-  return { month, filed };
+  // Only dates that can be for these months, so the search does not grow with every claim ever filed. A bill can
+  // be paid up to a year before the month it is for, and long after it.
+  const from = fromDateString(`${first}-01`);
+  if (monthKey) from.setUTCFullYear(from.getUTCFullYear() - 1);
+  const dates = Prisma.sql`e."expenseDate" >= ${from}::date ${monthKey ? Prisma.empty : Prisma.sql`AND e."expenseDate" <= ${lastDayOf(monthOf(fields, claim))}::date`}`;
+  const filed = Prisma.sql`
+    e."tenantId" = ${claim.tenantId}::uuid AND e."categoryId" = ${rule.categoryId}::uuid AND ${dates}
+    AND e."status"::text = ANY(${FILED}::text[]) AND e."id" IS DISTINCT FROM ${claim.id ?? null}::uuid
+    AND (${rule.subcategoryId}::uuid IS NULL OR e."subcategoryId" = ANY(${subcategoriesOf(rule)}::uuid[]))
+    AND ${same}`;
+  const isFor = (month: string) => Prisma.sql`coalesce(${monthKey ? Prisma.sql`e."details" ->> ${monthKey}` : Prisma.sql`NULL`}, to_char(e."expenseDate", 'YYYY-MM')) = ${month}`;
+  return { filed, isFor };
 }
 
 /** The other filed claims that a rule counts together with this one. */

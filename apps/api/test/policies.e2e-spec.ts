@@ -398,6 +398,55 @@ describe('Spending rules', () => {
     expect(await check('FOOD_TRANSPORT', { amount: 101, expenseDate: '2026-11-30' }, lead)).toEqual([]);
   });
 
+  it('compare a bill only with those that count', async () => {
+    const cloud = cat('CLOUD');
+    const [compute, storage] = ['Compute', 'Storage'].map((name) => cloud.subcategories.find((s) => s.name === name)!.id);
+    await admin.agent.patch(`/categories/${cloud.id}`).send({ receiptRequiredAbove: 9000 }).expect(200);
+    await add({ kind: 'MONTH_JUMP', percent: 20, effect: 'BLOCK', categoryId: cloud.id, subcategoryId: compute, fieldKey: 'accountId' });
+    const bill = (billingMonth: string, amount: number, subcategoryId = compute) => ({ amount, subcategoryId, details: { provider: 'AWS', accountId: '1234', billingMonth } });
+    const last = await file('CLOUD', bill('2026-12', 1000));
+    expect(await check('CLOUD', bill('2027-01', 5000))).toEqual([]);
+    await submit(last.id);
+    await submit((await file('CLOUD', bill('2026-12', 9000, storage))).id);
+    const jump = 'With this claim, January 2027 is more than 20% above December 2026 for the same “Account or subscription ID” (Compute).';
+    expect(await check('CLOUD', bill('2027-01', 5000))).toEqual([jump]);
+    expect(await check('CLOUD', bill('2027-01', 50000, storage))).toEqual([]);
+    const next = await file('CLOUD', bill('2027-01', 5000));
+    expect(message({ body: await submit(next.id, 400) })).toContain(jump);
+    for (const [status, counts] of [['SENT_BACK', false], ['REJECTED', false], ['PAID', true]] as const) {
+      await prisma.expense.update({ where: { id: last.id }, data: { status } });
+      expect(await check('CLOUD', bill('2027-01', 5000))).toEqual(counts ? [jump] : []);
+    }
+  });
+
+  it('see a jump between two bills in one report, whichever was written down first', async () => {
+    const cloud = cat('CLOUD');
+    await admin.agent.patch(`/categories/${cloud.id}`).send({ receiptRequiredAbove: 9000 }).expect(200);
+    await add({ kind: 'MONTH_JUMP', percent: 20, categoryId: cloud.id, fieldKey: 'accountId' });
+    const bill = (billingMonth: string, amount: number) => file('CLOUD', { amount, details: { provider: 'AWS', accountId: '1234', billingMonth } });
+    const [january, december] = [await bill('2027-01', 5000), await bill('2026-12', 1000)];
+    const { id } = (await dev.agent.post('/expense-reports').send({ title: 'Cloud' }).expect(201)).body as { id: string };
+    await dev.agent.post(`/expense-reports/${id}/expenses`).send({ expenseIds: [january.id, december.id] }).expect(200);
+    await dev.agent.post(`/expense-reports/${id}/submit`).expect(200);
+    expect((await get(january.id, lead)).breaches).toMatchObject([{ kind: 'MONTH_JUMP', message: expect.stringContaining('January 2027 is more than 20% above December 2026') }]);
+    expect((await get(december.id, lead)).breaches).toEqual([]);
+  });
+
+  it('keep what they found about the time, and a time can be required', async () => {
+    const food = cat('FOOD_TRANSPORT');
+    await add({ kind: 'TIME_OF_DAY', categoryId: food.id, fieldKey: 'time', fromTime: '21:00', toTime: '06:00' });
+    const ride = await file('FOOD_TRANSPORT', { details: { time: '12:00' } });
+    await submit(ride.id);
+    expect((await get(ride.id, lead)).breaches).toMatchObject([{ kind: 'TIME_OF_DAY', message: 'Time (cab): 12:00 is not between 21:00 and 06:00 (Office food and transportation).' }]);
+    const required = (on: boolean) => prisma.expenseCategory.update({ where: { id: food.id }, data: { fields: food.fields.map((f) => (f.key === 'time' ? { ...f, required: on } : f)) } });
+    await required(true);
+    const without = await file('FOOD_TRANSPORT');
+    expect(message({ body: await submit(without.id, 400) })).toContain('Time (cab)');
+    await dev.agent.patch(`/expenses/${without.id}`).send({ details: { time: '23:00' } }).expect(200);
+    await submit(without.id);
+    await required(false);
+  });
+
   it('allow cabs only late at night', async () => {
     const food = cat('FOOD_TRANSPORT');
     const cab = food.subcategories.find((s) => s.name === 'Cab')!.id;

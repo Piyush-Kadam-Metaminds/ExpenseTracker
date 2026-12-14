@@ -77,6 +77,15 @@ const toDraft = (r: PolicyRule): Draft => ({
 
 const linesOf = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean);
 
+/** What an admin should know about the chosen field. */
+function fieldHint(kind: PolicyKind, draft: Draft): string | undefined {
+  if (kind === 'TIME_OF_DAY' && draft.subcategoryIds.length === 0) return 'Tick the sub-categories below that this is for, such as Cab, or every claim in this category needs a time.';
+  if (!draft.fieldKey) return undefined;
+  if (kind === 'YEAR_LIMIT') return 'Capitals, spaces and signs do not matter, but “Acme” and “Acme Corp” each get a limit of their own.';
+  if (kind === 'MONTH_JUMP') return 'Capitals, spaces and signs do not matter, but “1234” and “AWS 1234” are two, and the first bill of each is compared with nothing.';
+  return undefined;
+}
+
 export default function SpendingRulesPage() {
   const { me, has } = useSession();
   const canEdit = has('ADMIN');
@@ -276,12 +285,12 @@ function RuleEditor({ draft, setDraft, categories, busy, onSave, onCancel, curre
           )}
           {kind === 'TIME_OF_DAY' && (
             <>
-              <Field label="From" hint="For the night, choose a later time than in “To”."><Input type="time" required value={draft.fromTime} onChange={(e) => set({ fromTime: e.target.value })} /></Field>
-              <Field label="To"><Input type="time" required value={draft.toTime} onChange={(e) => set({ toTime: e.target.value })} /></Field>
+              <Field label="Allowed from" hint="For the night, choose a later time than in “Allowed until”. Both times are allowed too."><Input type="time" required value={draft.fromTime} onChange={(e) => set({ fromTime: e.target.value })} /></Field>
+              <Field label="Allowed until"><Input type="time" required value={draft.toTime} onChange={(e) => set({ toTime: e.target.value })} /></Field>
             </>
           )}
           {uses && category && (
-            <Field label={uses.label} hint={fields.length === 0 && uses.missing ? uses.missing : kind === 'YEAR_LIMIT' && draft.fieldKey ? 'Capitals, spaces and signs do not matter, but “Acme” and “Acme Corp” each get a limit of their own.' : undefined}>
+            <Field label={uses.label} hint={fields.length === 0 && uses.missing ? uses.missing : fieldHint(kind, draft)}>
               <Select value={draft.fieldKey} required={!uses.none} onChange={(e) => set({ fieldKey: e.target.value, answers: '' })}>
                 <option value="">{uses.none ?? 'Choose a field'}</option>
                 {fields.map((f) => <option key={f.key} value={f.key}>{f.label}{f.active ? '' : ' (no longer asked)'}</option>)}

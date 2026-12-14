@@ -10,6 +10,7 @@ export function CostCentersCard({ canEdit, onChanged }: { canEdit: boolean; onCh
   const [centers, setCenters] = useState<CostCenter[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
 
   const load = useCallback(async () => setCenters(await api<CostCenter[]>('/cost-centers')), []);
   useEffect(() => {
@@ -40,29 +41,51 @@ export function CostCentersCard({ canEdit, onChanged }: { canEdit: boolean; onCh
     if (await run(() => api('/cost-centers', { body: { name: f.get('name'), code: f.get('code') } }))) form.reset();
   }
 
+  async function rename(e: FormEvent<HTMLFormElement>, id: string) {
+    e.preventDefault();
+    const name = new FormData(e.currentTarget).get('name');
+    if (!(await run(() => api(`/cost-centers/${id}`, { method: 'PATCH', body: { name } })))) return;
+    setRenaming(null);
+    // The form that had the focus is gone then.
+    document.getElementById(`rename-${id}`)?.focus();
+  }
+
   return (
     <Card className="p-6">
       <h2 className="text-sm font-semibold text-slate-900">Cost centres</h2>
-      <p className="mt-1 text-sm text-slate-600">Only if your books have them. Each department can have one, and a person can have another on the People page. The expense register shows it for every claim.</p>
+      <p className="mt-1 text-sm text-slate-600">Only if your books have them. The Excel and CSV registers show the one of the claim&apos;s department, or the one that the person has on the People page in its place.</p>
       <ErrorBanner message={error} />
       {!centers && !error && <Spinner />}
       <ul className="mt-3 divide-y divide-slate-100 text-sm">
         {centers?.length === 0 && <li className="py-2 text-slate-500">None yet.</li>}
         {centers?.map((c) => (
-          <li key={c.id} className="flex items-center justify-between gap-3 py-2">
-            <span className={c.active ? 'text-slate-900' : 'text-slate-500'}>
-              {c.name} <span className="font-mono text-xs text-slate-500">{c.code}</span>
-              {!c.active && ' (not in use)'}
-            </span>
-            {canEdit && (
-              <button
-                type="button"
-                aria-label={`${c.active ? 'Stop using' : 'Use again'}: ${c.name}`}
-                className="text-xs text-brand-700 hover:underline"
-                onClick={() => void run(() => api(`/cost-centers/${c.id}`, { method: 'PATCH', body: { active: !c.active } }))}
-              >
-                {c.active ? 'Stop using' : 'Use again'}
-              </button>
+          <li key={c.id} className="py-2">
+            <div className="flex items-center justify-between gap-3">
+              <span className={c.active ? 'text-slate-900' : 'text-slate-500'}>
+                {c.name} <span className="font-mono text-xs text-slate-500">{c.code}</span>
+                {!c.active && ' (not in use)'}
+              </span>
+              {canEdit && (
+                <span className="flex shrink-0 gap-3">
+                  <button type="button" id={`rename-${c.id}`} aria-expanded={renaming === c.id} aria-label={`Rename: ${c.name}`} className="text-xs text-brand-700 hover:underline" onClick={() => setRenaming(renaming === c.id ? null : c.id)}>
+                    Rename
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${c.active ? 'Stop using' : 'Use again'}: ${c.name}`}
+                    className="text-xs text-brand-700 hover:underline"
+                    onClick={() => void run(() => api(`/cost-centers/${c.id}`, { method: 'PATCH', body: { active: !c.active } }))}
+                  >
+                    {c.active ? 'Stop using' : 'Use again'}
+                  </button>
+                </span>
+              )}
+            </div>
+            {renaming === c.id && (
+              <form method="post" onSubmit={(e) => void rename(e, c.id)} className="mt-3 flex items-end gap-3">
+                <Field label="New name" className="flex-1"><Input name="name" required maxLength={120} defaultValue={c.name} autoFocus /></Field>
+                <Button type="submit" variant="secondary" disabled={busy}>Save name</Button>
+              </form>
             )}
           </li>
         ))}

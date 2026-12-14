@@ -190,7 +190,7 @@ export function ExpenseForm({
             </Select>
           </Field>
           <p role="status" className="mt-1 text-xs text-amber-800">
-            {project && ((project.startsOn && date < project.startsOn) || (project.endsOn && date > project.endsOn)) ? `The date is outside this project: ${projectDays(project)}. Check both.` : ''}
+            {project && date && ((project.startsOn && date < project.startsOn) || (project.endsOn && date > project.endsOn)) ? `The date is outside this project: ${projectDays(project)}. Check both.` : ''}
           </p>
         </div>
         <Field label="Department">

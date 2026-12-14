@@ -12,7 +12,7 @@ export const roleLabel = (r: Role) => r.charAt(0) + r.slice(1).toLowerCase();
 /** The inputs for someone's details. Read them with personFrom. */
 export function PersonFields({ person: p, people, departments }: { person?: Person; people: Person[]; departments: Department[] }) {
   const grades = useId();
-  const [projects, setProjects] = useState<Person['projects']>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [centers, setCenters] = useState<CostCenter[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,10 +72,10 @@ export function PersonFields({ person: p, people, departments }: { person?: Pers
         <Input name="phone" type="tel" maxLength={20} defaultValue={p?.phone ?? ''} autoComplete="off" />
       </Field>
       {centers.length > 0 && (
-        <Field label="Cost centre" hint="Only if it is not the one of their department.">
+        <Field label="Cost centre" hint="Comes before the one of the claim's department.">
           <Select name="costCenterId" defaultValue={p?.costCenter?.id ?? ''}>
-            <option value="">As the department</option>
-            {centers.map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}
+            <option value="">The one of the claim&apos;s department</option>
+            {centers.map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}{c.active ? '' : ' (not in use)'}</option>)}
           </Select>
         </Field>
       )}
@@ -89,7 +89,7 @@ export function PersonFields({ person: p, people, departments }: { person?: Pers
             {projects.map((x) => (
               <label key={x.id} className="flex items-center gap-2 text-sm text-slate-700">
                 <input type="checkbox" name="projectIds" value={x.id} defaultChecked={p?.projects.some((m) => m.id === x.id)} className="h-4 w-4 rounded border-slate-300 text-brand-600" />
-                {x.code} · {x.name}
+                {x.code} · {x.name}{x.active ? '' : ' (closed)'}
               </label>
             ))}
           </div>

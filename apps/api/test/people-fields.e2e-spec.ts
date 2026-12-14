@@ -60,7 +60,8 @@ describe('Projects, people and cost centres', () => {
 
   it('keeps a phone number', async () => {
     for (const phone of ['+91 98765 43210', '(020) 1234-5678']) expect(await change(`/users/${dev.id}`, { phone })).toMatchObject({ phone });
-    for (const phone of ['12345', 'call me', '+91 98765 43210 98765', '98765\n43210']) await change(`/users/${dev.id}`, { phone }, 400);
+    expect(await change(`/users/${dev.id}`, { phone: '020.1234\u00a0567\u20118' })).toMatchObject({ phone: '020 1234 567-8' });
+    for (const phone of ['12345', 'call me', '+91 98765 43210 98765', '98765\u000043210']) await change(`/users/${dev.id}`, { phone }, 400);
     expect(await change(`/users/${dev.id}`, { phone: '' })).toMatchObject({ phone: null });
   });
 
@@ -70,7 +71,7 @@ describe('Projects, people and cost centres', () => {
     await admin.agent.post('/cost-centers').send({ code: 'CC-100', name: 'Again' }).expect(409);
     await dev.agent.post('/cost-centers').send({ code: 'CC-300', name: 'Mine' }).expect(403);
     const eng = await add('/departments', { code: 'ENG', name: 'Engineering' });
-    await change(`/departments/${eng.id}`, { costCenterId: foreign.id }, 404);
+    await change(`/departments/${eng.id}`, { costCenterId: foreign.id }, 400);
     await change(`/users/${dev.id}`, { costCenterId: foreign.id }, 400);
     await change(`/cost-centers/${foreign.id}`, { active: false }, 404);
 
@@ -90,6 +91,9 @@ describe('Projects, people and cost centres', () => {
     // Out of use, it stays where it is.
     expect(await change(`/cost-centers/${cc2.id}`, { active: false })).toMatchObject({ active: false });
     expect(await inRegister()).toEqual(['CC-200']);
+    await change(`/users/${dev.id}`, { costCenterId: cc2.id });
+    expect((await change(`/users/${admin.id}`, { costCenterId: cc2.id }, 400)).message).toMatch(/no longer in use/);
+    await change(`/departments/${eng.id}`, { costCenterId: cc2.id }, 400);
     await change(`/users/${dev.id}`, { costCenterId: null });
     expect(await inRegister()).toEqual(['CC-100']);
   });

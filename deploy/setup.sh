@@ -86,7 +86,13 @@ url=$(sed -n "s/^PUBLIC_URL='\(.*\)'$/\1/p" "$ENV_FILE")
 echo "The app runs. Looking whether $url can be reached"
 # The certificate can take a minute.
 for _ in $(seq 24); do
-  if curl -fsS --max-time 10 "$url/api/health" > /dev/null 2>&1; then echo "Ready: $url. Register your company there now: after the first one, nobody can"; exit 0; fi
+  if curl -fsS --max-time 10 "$url/api/health" > /dev/null 2>&1; then
+    echo "Ready: $url"
+    if grep -q "^COMPANY_REGISTRATION='first'" "$ENV_FILE"; then
+      echo "Restore a backup now if you have one. Otherwise register your company right away: the first one is the only one"
+    fi
+    exit 0
+  fi
   sleep 5
 done
 echo "$url cannot be reached yet. Check that the name points to this server and that ports 80 and 443 are open, then look at: docker compose logs proxy" >&2

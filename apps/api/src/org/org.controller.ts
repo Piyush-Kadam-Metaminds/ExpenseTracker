@@ -72,7 +72,7 @@ export class OrgController {
   @Patch('projects/:id')
   @Roles(Role.ADMIN)
   updateProject(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateProjectDto) {
-    return this.org.updateProject(u.tenantId, id, dto);
+    return this.org.updateProject(u, id, dto);
   }
 
   @Get('categories')
@@ -92,6 +92,6 @@ export class OrgController {
   @Patch('categories/:id')
   @Roles(Role.ADMIN)
   updateCategory(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCategoryDto) {
-    return this.org.updateCategory(u.tenantId, id, dto);
+    return this.org.updateCategory(u, id, dto);
   }
 }

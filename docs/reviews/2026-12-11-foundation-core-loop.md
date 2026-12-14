@@ -605,3 +605,26 @@ One round, one fresh reviewer (correctness, security, accessibility and true tex
 | 20 | nit | A hint spoke of numbers that other countries do not see | Fixed |
 | 21 | nit | The step and the card have nearly the same heading | Fixed for company details. The cards for departments and projects keep theirs, as the Organization page needs them |
 | 22 | nit | A stray space | Fixed |
+
+# Review record: cost centres, project dates, people's fields and the registration switch (PR #35)
+
+One round, one fresh reviewer (the same scope as above, plus a short harm check of the migration and the server installation), on commit 3b09baa. "Fixed" means fixed in the commit "Fix what the review of the new fields found".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Changing a project did not look again whether the caller is still an admin | Fixed, and for categories too, which had the same gap |
+| 2 | must-fix | The rule about what runs before a tenant is known left out the question whether registration is open | Fixed |
+| 3 | must-fix | `setup.sh` always said that only the first company can register | Fixed: only with `first`, and it speaks of restoring a backup first |
+| 4 | must-fix | "The expense register shows it for every claim" was not true, and the form spoke of the person's department instead of the claim's | Fixed: the texts name the Excel and CSV registers and the claim's department |
+| 5 | must-fix | An update of a server closes registration without saying so | Fixed in both guides |
+| 6 | should-fix | A mistyped email address at the first registration locks the installation | Fixed: the server guide has the way out |
+| 7 | should-fix | The new column moved the later ones in the CSV | Fixed: it is the last one |
+| 8 | should-fix | The migration could end in a deadlock with a register that is being made | It locks the tables in the order of that query, which makes it unlikely. The guide has the command to try again |
+| 9 | should-fix | Adding a cost centre cleared what was typed for a department | Fixed |
+| 10 | should-fix | The registration page took the form away without saying so | Fixed: it waits for the answer, and the message gets the focus |
+| 11 | should-fix | The name of a cost centre could not be corrected | Fixed: "Rename" |
+| 12 | should-fix | The API accepted a cost centre that is out of use | Fixed, with a test |
+| 13 | nit | An empty date counted as outside the project | Fixed |
+| 14 | nit | Closed projects and unused cost centres were not marked in two lists | Fixed |
+| 15 | nit | Pasted phone numbers with special spaces, hyphens or dots were refused | Fixed, with a test |
+| 16 | nit | The description of the Organization page left out cost centres | Fixed |

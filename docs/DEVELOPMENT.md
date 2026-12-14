@@ -10,7 +10,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | --- | --- | --- |
 | Login and registration | Company self-registration, which can be closed or kept to the first company, email + password login, 12-character minimum, 15-minute lockout after 5 failed attempts, invite emails, password reset by email, change password; a password change or reset signs out every other session | AUTH-01 (for people who register a company, or are invited to finance or as an admin), AUTH-04 (no breach check yet), AUTH-05, AUTH-06 |
 | Two-step sign-in | Finance and admins always enter a code after their password: one we email, or from an authenticator app they set up on the account page. Everyone else can set up the app too. Ten recovery codes cover a lost phone, and another admin can reset the app on the People page. Registering a company, and accepting an invite to finance or as an admin, ends with the emailed code, so the address is known to work. Five wrong codes block signing in for 15 minutes and warn the person by email | AUTH-03 |
-| Organization | Company profile with registered name, PAN, GSTIN, address, fiscal year and time zone; departments, projects with client, billable flag, first and last day; cost centres for departments and people, shown in the registers | ORG-01, ORG-04, ADM-02 |
+| Organization | Company profile with registered name, PAN, GSTIN, address, fiscal year and time zone; departments, projects with client, billable flag, first and last day; cost centres for departments and people, shown in the Excel and CSV registers | ORG-01, ORG-04, ADM-02 |
 | Setup guide | After registering, the admin goes through company details, departments with cost centres, people, projects, categories, approvals and spending rules. Every step saves on its own and can be skipped; a line on every page leads back until the guide is finished, and it stays on the Organization page | ORG-02 |
 | Employees | Invite, edit, phone number, cost centre, the projects each person works on, roles, reporting manager, deactivate (pending approvals move to the person's own manager). Admins can add up to 1,000 people at once from a CSV or Excel file: the People page first shows who would be added with their roles, and what to correct on which row, then adds everyone and emails their invites, or nobody while a row has a problem | EMP-01, EMP-02, EMP-03, EMP-04, EMP-06 |
 | Expenses | Create and delete drafts, edit drafts and sent-back claims, submit, status tracking, full history (a submitted claim can no longer be deleted). A bill in another currency is converted at the day's exchange rate, or the person enters what they paid; approvers see both | EXP-01, EXP-03, EXP-11, EXP-12 |
@@ -375,7 +375,11 @@ Apply the migration (`company_setup`), start the new API, then the new web app. 
 
 Apply the migration (`people_and_project_fields`), start the new API, then the new web app. It adds empty columns and two new tables. Like the one before, it waits for running queries on `User`, `Department` and `Project` and holds up others meanwhile, so do it at a quiet moment. The older API runs on the new tables. To go back, switch the web app first, then the API; what was entered stays in the database.
 
-`COMPANY_REGISTRATION` says who can register a company: `open` (the default), `first` (only the first company on this installation) or `closed`. The server installation uses `first`.
+`COMPANY_REGISTRATION` says who can register a company: `open` (the default), `first` (only the first company on this installation) or `closed`. The server installation uses `first`, also after an update if its `.env` does not say, so one that takes more companies needs `COMPANY_REGISTRATION='open'` there before the update.
+
+The registers in Excel and CSV get one more column, "Cost centre", at the end. Tell whoever reads them with another program.
+
+If the migration stops with a deadlock, nothing has changed. Run `npx prisma migrate resolve --rolled-back 20261216120000_people_and_project_fields`, then `migrate deploy` again.
 
 ### Adding people from a file
 
@@ -440,7 +444,7 @@ npm run build
 
 - Every query is scoped by the caller's `tenantId`. A record from another company returns 404, never 403, so IDs do not leak.
 - Postgres row-level security enforces the same rule underneath. The API connects as `expense_app`, a role that is not a superuser and cannot bypass the policies. Before each model query, and at the start of each transaction, it sets the tenant from the verified session. With no tenant set, every table returns no rows. Raw `$queryRaw` calls carry no tenant, so on tenant tables they return nothing.
-- Only five flows run before a tenant is known: register, sign-in (with its second step), invite acceptance, password reset and an approval link from an email or a notification. They use `asSystem()`, the last one only to find the link by its token. The approval check and the emailed reports also use it, only to list companies, and then work inside each one with `asTenant()`. Nothing else should.
+- Only six flows run before a tenant is known: the question whether a company can still register (it answers yes or no), register, sign-in (with its second step), invite acceptance, password reset and an approval link from an email or a notification. They use `asSystem()`, the last one only to find the link by its token. The approval check and the emailed reports also use it, only to list companies, and then work inside each one with `asTenant()`. Nothing else should.
 - Use `$transaction(async (tx) => …)` only. The batched `$transaction([...])` form would skip the tenant settings, and the type system rejects it.
 - A new table with a `tenantId` needs its own policy migration. The tenancy test fails until it has one.
 - A new table needs the `audit` trigger in its migration, with its secret columns named, or a reason in the audit test. The test fails until it has one. Do not call a column `action`: the log reads it as what happened to the row. A new secret column in a logged table must be added to that table's trigger.

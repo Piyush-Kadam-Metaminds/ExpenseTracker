@@ -29,6 +29,8 @@ Then:
 
 To let other companies register on your server too, set `COMPANY_REGISTRATION='open'` in `deploy/.env`, then run `docker compose up -d`. They cannot see each other. With `'closed'` nobody can register, not even the first.
 
+If the code never comes because the email address was mistyped, or someone else was first, set `'open'` the same way, register your company, and set `'first'` again. The other company stays in the database, where only its own admin could use it.
+
 ## Backups
 
 The app backs itself up within 10 minutes of the first company signing up, then every 6 hours and at each update, and keeps 35 days, in `deploy/backups`:
@@ -81,6 +83,8 @@ git pull && ./update.sh
 ```
 
 It builds the new version with the latest security updates of what the app runs on, stops the app, makes a backup, changes the database and starts the app again. The app is away for about a minute. Do this at least once a month, also when the app itself has nothing new. If the new version does not start, the old one is not started by itself, and the script names the backup from just before the change: read the log, and for going back see the part about that version in [DEVELOPMENT.md](DEVELOPMENT.md).
+
+A server set up before there was a registration switch has no `COMPANY_REGISTRATION` in its `.env`, and takes no more companies after the update. If it should, add `COMPANY_REGISTRATION='open'` to `.env` first.
 
 ## Looking after it
 

@@ -1,5 +1,8 @@
 -- Project dates (ORG-04), phone numbers (EMP-02), several projects for one person (EMP-03) and cost centres (ADM-02).
 
+-- In the order in which the registers read them, so that one that is being made cannot end in a deadlock.
+LOCK TABLE "Project", "User", "Department" IN ACCESS EXCLUSIVE MODE;
+
 -- AlterTable
 ALTER TABLE "User" ADD COLUMN     "costCenterId" UUID,
 ADD COLUMN     "phone" VARCHAR(20);

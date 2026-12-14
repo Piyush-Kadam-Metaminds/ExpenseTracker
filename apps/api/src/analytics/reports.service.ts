@@ -185,7 +185,6 @@ function fieldsFor(scope: Scope['kind']): Field[] {
     ['employee', text('Employee', 22)],
     ['employeeCode', text('Employee ID', 13)],
     ['department', text('Department', 18)],
-    ['costCenter', text('Cost centre', 13)],
     ['category', text('Category', 26)],
     ['subcategory', text('Sub-category', 20)],
     ['glCode', text('GL code', 12)],
@@ -207,6 +206,8 @@ function fieldsFor(scope: Scope['kind']): Field[] {
     ['paid', date('Paid on')],
     ...(org ? ([['reference', text('Payment reference', 24)]] as Field[]) : []),
     ['id', text('Claim ID', 38)],
+    // Last, so that the columns of files that other programs read stay where they were.
+    ['costCenter', text('Cost centre', 13)],
   ];
 }
 

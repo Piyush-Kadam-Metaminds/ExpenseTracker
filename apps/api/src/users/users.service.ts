@@ -10,6 +10,7 @@ import { APP_ENV, AppEnv } from '../config/env';
 import { MailService } from '../notifications/mail.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { renderEmail } from '../notifications/templates';
+import { assertCostCenter } from '../org/cost-center';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto, UpdateUserDto } from './users.dto';
 
@@ -53,7 +54,7 @@ export class UsersService {
     const invite = newToken();
     try {
       const user = await this.prisma.$transaction(async (tx) => {
-        if (dto.costCenterId) await this.assertCostCenter(tx, actor.tenantId, dto.costCenterId);
+        if (dto.costCenterId) await assertCostCenter(tx, actor.tenantId, dto.costCenterId, null);
         const created = await tx.user.create({
           data: {
             tenantId: actor.tenantId,
@@ -94,7 +95,7 @@ export class UsersService {
         await assertStillAdmin(tx, actor);
         const existing = await this.findInTenant(actor.tenantId, id, tx);
         await this.assertRefs(actor.tenantId, id, dto.departmentId, dto.managerId, tx);
-        if (dto.costCenterId) await this.assertCostCenter(tx, actor.tenantId, dto.costCenterId);
+        if (dto.costCenterId) await assertCostCenter(tx, actor.tenantId, dto.costCenterId, existing.costCenterId);
         const losesFinance = existing.roles.includes(Role.FINANCE) && dto.roles !== undefined && !dto.roles.includes(Role.FINANCE);
         if (losesFinance) await assertFinanceCoverage(tx, actor.tenantId, existing.id);
         const updated = await tx.user.update({
@@ -292,10 +293,6 @@ export class UsersService {
     if (!manager.roles.includes(Role.MANAGER)) {
       await tx.user.update({ where: { id: managerId }, data: { roles: { push: Role.MANAGER } } });
     }
-  }
-
-  private async assertCostCenter(tx: Prisma.TransactionClient, tenantId: string, id: string) {
-    if (!(await tx.costCenter.findFirst({ where: { id, tenantId } }))) throw new BadRequestException('Cost centre not found');
   }
 
   /** Leaves the ones that stay alone, so the audit log has only what changed. */

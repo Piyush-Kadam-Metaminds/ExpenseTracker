@@ -7,7 +7,12 @@ import { PersonPicker, SMALL_SELECT } from './person-picker';
 import { Button, Card, ErrorBanner, Field, Input, Spinner } from './ui';
 
 /** The departments with their heads and cost centres. Auditors can look. */
-export function DepartmentsCard({ canEdit, onChanged }: { canEdit: boolean; onChanged?: () => Promise<void> }) {
+export function DepartmentsCard({ canEdit, version = 0, onChanged }: {
+  canEdit: boolean;
+  /** Another number has the lists read again, such as after a new cost centre. */
+  version?: number;
+  onChanged?: () => Promise<void>;
+}) {
   const [departments, set] = useState<Department[] | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
   const [centers, setCenters] = useState<CostCenter[]>([]);
@@ -23,7 +28,7 @@ export function DepartmentsCard({ canEdit, onChanged }: { canEdit: boolean; onCh
 
   useEffect(() => {
     load().catch((e: unknown) => setError(errorMessage(e)));
-  }, [load]);
+  }, [load, version]);
 
   async function run(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -70,7 +75,7 @@ export function DepartmentsCard({ canEdit, onChanged }: { canEdit: boolean; onCh
                 className={SMALL_SELECT}
               >
                 <option value="">No cost centre</option>
-                {centers.filter((c) => c.active || c.id === d.costCenter?.id).map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}
+                {centers.filter((c) => c.active || c.id === d.costCenter?.id).map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}{c.active ? '' : ' (not in use)'}</option>)}
               </select>
             )}
             <PersonPicker

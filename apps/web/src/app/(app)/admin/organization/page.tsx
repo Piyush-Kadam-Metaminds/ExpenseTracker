@@ -72,14 +72,14 @@ export default function OrganizationPage() {
     <>
       <PageHeader
         title="Organization"
-        description={`Details, departments, projects and expense categories for ${me.tenant.name}. Department heads and project managers approve claims when an approval rule includes them.`}
+        description={`Details, departments, projects, cost centres and expense categories for ${me.tenant.name}. Department heads and project managers approve claims when an approval rule includes them.`}
         action={canEdit ? <LinkButton href="/admin/setup" variant="secondary">Setup guide</LinkButton> : undefined}
       />
       <fieldset disabled={!canEdit} className="min-w-0 space-y-6">
         <ErrorBanner message={error} />
         <CompanyDetailsCard />
         <div className="grid items-start gap-6 lg:grid-cols-2">
-          <DepartmentsCard key={departmentsVersion} canEdit={canEdit} />
+          <DepartmentsCard version={departmentsVersion} canEdit={canEdit} />
           <ProjectsCard canEdit={canEdit} />
           <CostCentersCard canEdit={canEdit} onChanged={() => { setDepartmentsVersion((v) => v + 1); return Promise.resolve(); }} />
         </div>

@@ -192,7 +192,7 @@ function DepartmentsStep({ onChanged }: { onChanged: () => Promise<void> }) {
   const [version, setVersion] = useState(0);
   return (
     <>
-      <DepartmentsCard key={version} canEdit onChanged={onChanged} />
+      <DepartmentsCard version={version} canEdit onChanged={onChanged} />
       <CostCentersCard canEdit onChanged={() => { setVersion((v) => v + 1); return onChanged(); }} />
     </>
   );

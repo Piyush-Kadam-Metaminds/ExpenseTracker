@@ -24,7 +24,7 @@ const lowerTrim = ({ value }: { value: unknown }) => (typeof value === 'string' 
 const IsPhone = () => (target: object, key: string) => {
   Matches(/^(?=(?:\D*\d){6,15}\D*$)\+?[\d ()-]{6,20}$/, { message: 'That is not a valid phone number. Use digits, with + and the country code in front if you like' })(target, key);
   IsOptional()(target, key);
-  Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() || null : value))(target, key);
+  Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.replace(/[\s.]+/g, ' ').replace(/[\u2010-\u2015\u2212]/g, '-').trim() || null : value))(target, key);
 };
 
 /** More than anyone works on, so that a request stays small. */

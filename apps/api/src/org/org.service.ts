@@ -5,6 +5,7 @@ import { AuthUser } from '../common/auth-user';
 import { fromDateString, toDateString } from '../common/dates';
 import { serializable } from '../common/serializable';
 import { assertStillAdmin } from '../common/still-admin';
+import { assertCostCenter } from './cost-center';
 import { PrismaService } from '../prisma/prisma.service';
 import { CategoryField, fieldsOf } from './category-fields';
 import { CategoryFieldDto, CreateCategoryDto, CreateCostCenterDto, CreateDepartmentDto, CreateProjectDto, MAX_FIELDS, TOO_MANY_FIELDS, UpdateCategoryDto, UpdateCompanyDto, UpdateCostCenterDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
@@ -74,9 +75,9 @@ export class OrgService {
   }
 
   async updateDepartment(tenantId: string, id: string, dto: UpdateDepartmentDto) {
-    await this.exists(this.prisma.department.findFirst({ where: { id, tenantId } }), 'Department');
+    const department = await this.exists(this.prisma.department.findFirst({ where: { id, tenantId } }), 'Department');
     if (dto.headId) await this.assertActivePerson(tenantId, dto.headId);
-    if (dto.costCenterId) await this.exists(this.prisma.costCenter.findFirst({ where: { id: dto.costCenterId, tenantId } }), 'Cost centre');
+    if (dto.costCenterId) await assertCostCenter(this.prisma, tenantId, dto.costCenterId, department.costCenterId);
     return this.unique(() => this.prisma.department.update({ where: { id }, data: dto }));
   }
 
@@ -109,9 +110,11 @@ export class OrgService {
     return { ...project, ...daysOf(project) };
   }
 
-  updateProject(tenantId: string, id: string, { startsOn, endsOn, ...dto }: UpdateProjectDto) {
+  updateProject(actor: AuthUser, id: string, { startsOn, endsOn, ...dto }: UpdateProjectDto) {
+    const { tenantId } = actor;
     return this.unique(() =>
       serializable(this.prisma, async (tx) => {
+        await assertStillAdmin(tx, actor);
         const before = daysOf(await this.exists(tx.project.findFirst({ where: { id, tenantId } }), 'Project'));
         if (dto.managerId) await this.assertActivePerson(tenantId, dto.managerId, tx);
         // One of the two can come alone.
@@ -134,11 +137,13 @@ export class OrgService {
     return this.unique(() => this.prisma.expenseCategory.create({ data: { ...dto, tenantId }, select: CATEGORY_SELECT }));
   }
 
-  updateCategory(tenantId: string, id: string, { fields, subcategories, updatedAt, ...dto }: UpdateCategoryDto) {
+  updateCategory(actor: AuthUser, id: string, { fields, subcategories, updatedAt, ...dto }: UpdateCategoryDto) {
+    const { tenantId } = actor;
     const taken = 'This category already has a sub-category with that name';
     return this.unique(
       () =>
         serializable(this.prisma, async (tx) => {
+          await assertStillAdmin(tx, actor);
           const category = await this.exists(tx.expenseCategory.findFirst({ where: { id, tenantId }, include: { subcategories: true } }), 'Category');
           if (updatedAt && category.updatedAt.getTime() !== new Date(updatedAt).getTime()) {
             throw new ConflictException('Someone else has changed this category since you opened it. Open it again to see how it stands');

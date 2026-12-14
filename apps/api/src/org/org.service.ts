@@ -106,6 +106,7 @@ export class OrgService {
             where: { id },
             data: { ...dto, updatedAt: new Date(), ...(fields && { fields: mergeFields(fieldsOf(category), fields) as unknown as Prisma.InputJsonValue }) },
           });
+          if (fields) await this.assertChoicesFree(tx, tenantId, id, fieldsOf(category), fields);
           const known = new Map(category.subcategories.map((s) => [s.id, s]));
           const sent = new Set(subcategories?.map((s) => s.id));
           const others = new Set(category.subcategories.filter((s) => !sent.has(s.id)).map((s) => s.name.toLowerCase()));
@@ -119,6 +120,18 @@ export class OrgService {
         }),
       taken,
     );
+  }
+
+  /** A rule compares the words of a choice. Were one renamed, the rule would stop applying, or refuse everyone, without a sign. */
+  private async assertChoicesFree(tx: Prisma.TransactionClient, tenantId: string, categoryId: string, current: CategoryField[], sent: CategoryFieldDto[]) {
+    const gone = current.flatMap((f) => {
+      const now = sent.find((s) => s.key === f.key);
+      return now ? (f.options ?? []).filter((o) => !now.options?.includes(o)).map((option) => ({ key: f.key, label: f.label, option })) : [];
+    });
+    if (gone.length === 0) return;
+    const rules = await tx.policyRule.findMany({ where: { tenantId, categoryId, active: true }, select: { fieldKey: true, answers: true, whenKey: true, whenAnswers: true } });
+    const used = gone.find((g) => rules.some((r) => (r.fieldKey === g.key && r.answers.includes(g.option)) || (r.whenKey === g.key && r.whenAnswers.includes(g.option))));
+    if (used) throw new ConflictException(`A spending rule uses the choice “${used.option}” of “${used.label}”. Add the new choice, change the rule on the Spending rules page, and then remove this one`);
   }
 
   private async assertActivePerson(tenantId: string, userId: string) {

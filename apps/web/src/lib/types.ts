@@ -192,6 +192,8 @@ export interface PolicyRule {
   category: (Ref & { active: boolean }) | null;
   subcategoryId: string | null;
   subcategory: (Ref & { active: boolean }) | null;
+  /** More of the same category, which count together with that one. */
+  otherSubcategoryIds: string[];
   grade: string | null;
   limit: string | null;
   days: number | null;

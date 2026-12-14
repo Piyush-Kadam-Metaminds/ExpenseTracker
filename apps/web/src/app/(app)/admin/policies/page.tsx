@@ -29,7 +29,8 @@ interface Draft {
   effect: PolicyEffect;
   active: boolean;
   categoryId: string;
-  subcategoryId: string;
+  /** None means all. */
+  subcategoryIds: string[];
   grade: string;
   limit: string;
   days: string;
@@ -42,7 +43,9 @@ interface Draft {
   advice: string;
 }
 
-const EMPTY: Draft = { kind: 'CLAIM_LIMIT', effect: 'WARN', active: true, categoryId: '', subcategoryId: '', grade: '', limit: '', days: '', fieldKey: '', merchants: '', answers: '', whenKey: '', whenAnswers: '', whenNot: false, advice: '' };
+const EMPTY: Draft = { kind: 'CLAIM_LIMIT', effect: 'WARN', active: true, categoryId: '', subcategoryIds: [], grade: '', limit: '', days: '', fieldKey: '', merchants: '', answers: '', whenKey: '', whenAnswers: '', whenNot: false, advice: '' };
+
+const subcategoriesOf = (r: PolicyRule) => (r.subcategoryId ? [r.subcategoryId, ...r.otherSubcategoryIds] : []);
 
 const toDraft = (r: PolicyRule): Draft => ({
   id: r.id,
@@ -51,7 +54,7 @@ const toDraft = (r: PolicyRule): Draft => ({
   effect: r.effect,
   active: r.active,
   categoryId: r.categoryId ?? '',
-  subcategoryId: r.subcategoryId ?? '',
+  subcategoryIds: subcategoriesOf(r),
   grade: r.grade ?? '',
   limit: r.limit ?? '',
   days: r.days === null ? '' : String(r.days),
@@ -111,14 +114,18 @@ export default function SpendingRulesPage() {
     const body = {
       updatedAt, kind, effect, active,
       categoryId: draft.categoryId || null,
-      subcategoryId: draft.subcategoryId || null,
+      subcategoryId: draft.subcategoryIds[0] ?? null,
+      otherSubcategoryIds: draft.subcategoryIds.slice(1),
       grade: draft.grade.trim() || null,
       limit: LIMITS.includes(kind) && draft.limit !== '' ? Number(draft.limit) : null,
       days: kind === 'TOO_OLD' && draft.days !== '' ? Number(draft.days) : null,
       fieldKey: FIELD[kind] ? draft.fieldKey || null : null,
       merchants: kind === 'APPROVED_MERCHANTS' ? linesOf(draft.merchants) : null,
       answers: kind === 'ALLOWED_ANSWERS' ? linesOf(draft.answers) : null,
-      ...(draft.whenKey && !COMPARES.includes(kind) && { whenKey: draft.whenKey, whenAnswers: linesOf(draft.whenAnswers), whenNot: draft.whenNot }),
+      // Always sent, so that the API can tell a page that does not know them.
+      whenKey: COMPARES.includes(kind) ? null : draft.whenKey || null,
+      whenAnswers: linesOf(draft.whenAnswers),
+      whenNot: draft.whenNot,
       advice: draft.advice.trim() || null,
     };
     void run(() => api(id ? `/policy-rules/${id}` : '/policy-rules', { method: id ? 'PUT' : 'POST', body }));
@@ -156,7 +163,7 @@ export default function SpendingRulesPage() {
                       {!r.active && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">off</span>}
                     </p>
                     <p className="mt-1 text-sm text-slate-600">
-                      {[r.subcategory && `Only ${r.subcategory.name}`, when(r, categories), r.grade && `Only grade ${r.grade}${grades.includes(r.grade) ? '' : ', which nobody has'}`, POLICY_EFFECT_LABEL[r.effect]].filter(Boolean).join(' · ')}
+                      {[r.subcategoryId && `Only ${subcategoryNames(r, categories)}`, when(r, categories), r.grade && `Only grade ${r.grade}${grades.includes(r.grade) ? '' : ', which nobody has'}`, POLICY_EFFECT_LABEL[r.effect]].filter(Boolean).join(' · ')}
                     </p>
                     {r.advice && <p className="mt-1 break-words text-sm text-slate-500">“{r.advice}”</p>}
                   </div>
@@ -178,11 +185,16 @@ export default function SpendingRulesPage() {
 
 const few = (names: string[]) => `${names.slice(0, 8).join(', ')}${names.length > 8 ? ` and ${names.length - 8} more` : ''}`;
 
+const subcategoryNames = (r: PolicyRule, categories: Category[]) =>
+  few(categories.find((c) => c.id === r.categoryId)?.subcategories.filter((s) => subcategoriesOf(r).includes(s.id)).map((s) => s.name) ?? []);
+/** Marks choices that were taken away while the rule was off. */
+const marked = (answers: string[], field: CategoryField | undefined) => few(answers.map((a) => (field?.options && !field.options.includes(a) ? `${a} (no longer a choice)` : a)));
+
 /** The answers the rule depends on, if it does. */
 function when(r: PolicyRule, categories: Category[]): string | null {
   if (!r.whenKey) return null;
   const field = categories.find((c) => c.id === r.categoryId)?.fields.find((f) => f.key === r.whenKey);
-  return `Only when “${field?.label ?? 'a removed field'}” is ${r.whenNot ? 'not ' : ''}${few(r.whenAnswers)}${field?.active ? '' : ' (no longer asked, so this rule does nothing)'}`;
+  return `Only when “${field?.label ?? 'a removed field'}” is ${r.whenNot ? 'not ' : ''}${marked(r.whenAnswers, field)}${field?.active ? '' : ' (no longer asked, so this rule does nothing)'}`;
 }
 
 /** The rule as one line. */
@@ -196,7 +208,7 @@ function sentence(r: PolicyRule, categories: Category[], currency: string): stri
     case 'MONTH_LIMIT': return `At most ${limit} a month for each person`;
     case 'DAY_LIMIT': return `At most ${limit} a day for each person${r.fieldKey ? `, with each bill divided by ${label}` : ''}`;
     case 'YEAR_LIMIT': return r.fieldKey ? `At most ${limit} a fiscal year for the same ${label}` : `At most ${limit} a fiscal year for each person`;
-    case 'ALLOWED_ANSWERS': return `${label} must be ${few(r.answers)}`;
+    case 'ALLOWED_ANSWERS': return `${label} must be one of: ${marked(r.answers, field)}`;
     case 'UNIT_LIMIT': return `At most ${limit} when the amount is divided by ${label}`;
     case 'ONCE_A_MONTH': return r.fieldKey ? `One claim a month for the same ${label}` : 'One claim a month for each person';
     case 'PROJECT_REQUIRED': return 'A project is needed';
@@ -215,6 +227,7 @@ function RuleEditor({ draft, setDraft, categories, busy, onSave, onCancel, curre
   const { kind } = draft;
   const grade = draft.grade.trim();
   const uses = FIELD[kind];
+  const subcategories = category?.subcategories.filter((s) => s.active || draft.subcategoryIds.includes(s.id)) ?? [];
   const fields = category?.fields.filter((f) => uses?.types.includes(f.type) && (f.active || f.key === draft.fieldKey)) ?? [];
   const field = fields.find((f) => f.key === draft.fieldKey);
   const conditions = COMPARES.includes(kind) ? [] : (category?.fields.filter((f) => (f.type === 'TEXT' || f.type === 'CHOICE') && (f.active || f.key === draft.whenKey)) ?? []);
@@ -230,19 +243,11 @@ function RuleEditor({ draft, setDraft, categories, busy, onSave, onCancel, curre
             </Select>
           </Field>
           <Field label="Category">
-            <Select value={draft.categoryId} required={NEEDS_CATEGORY.includes(kind)} onChange={(e) => set({ categoryId: e.target.value, subcategoryId: '', fieldKey: '', answers: '', whenKey: '', whenAnswers: '' })}>
+            <Select value={draft.categoryId} required={NEEDS_CATEGORY.includes(kind)} onChange={(e) => set({ categoryId: e.target.value, subcategoryIds: [], fieldKey: '', answers: '', whenKey: '', whenAnswers: '' })}>
               <option value="">{NEEDS_CATEGORY.includes(kind) ? 'Choose a category' : 'All categories'}</option>
               {categories.map((c) => <option key={c.id} value={c.id}>{c.name}{c.active ? '' : ' (not in use)'}</option>)}
             </Select>
           </Field>
-          {category && category.subcategories.length > 0 && (
-            <Field label="Sub-category">
-              <Select value={draft.subcategoryId} onChange={(e) => set({ subcategoryId: e.target.value })}>
-                <option value="">All of them</option>
-                {category.subcategories.filter((s) => s.active || s.id === draft.subcategoryId).map((s) => <option key={s.id} value={s.id}>{s.name}{s.active ? '' : ' (not in use)'}</option>)}
-              </Select>
-            </Field>
-          )}
           {LIMITS.includes(kind) && (
             <Field label={`Limit (${currency})`}>
               <Input type="number" required min="0" max="999999999" step="0.01" inputMode="decimal" value={draft.limit} onChange={(e) => set({ limit: e.target.value })} />
@@ -252,7 +257,7 @@ function RuleEditor({ draft, setDraft, categories, busy, onSave, onCancel, curre
             <Field label="Days"><Input type="number" required min="1" max="3650" value={draft.days} onChange={(e) => set({ days: e.target.value })} /></Field>
           )}
           {uses && category && (
-            <Field label={uses.label} hint={fields.length === 0 && uses.missing ? uses.missing : undefined}>
+            <Field label={uses.label} hint={fields.length === 0 && uses.missing ? uses.missing : kind === 'YEAR_LIMIT' && draft.fieldKey ? 'Capitals, spaces and signs do not matter, but “Acme” and “Acme Corp” each get a limit of their own.' : undefined}>
               <Select value={draft.fieldKey} required={!uses.none} onChange={(e) => set({ fieldKey: e.target.value, answers: '' })}>
                 <option value="">{uses.none ?? 'Choose a field'}</option>
                 {fields.map((f) => <option key={f.key} value={f.key}>{f.label}{f.active ? '' : ' (no longer asked)'}</option>)}
@@ -269,6 +274,15 @@ function RuleEditor({ draft, setDraft, categories, busy, onSave, onCancel, curre
             </Select>
           </Field>
         </div>
+        {subcategories.length > 0 && (
+          <Ticks
+            legend="Only for these sub-categories"
+            hint="None means all of them. A limit for a day, month or year counts the ticked ones together."
+            options={subcategories.map((s) => ({ value: s.id, label: `${s.name}${s.active ? '' : ' (not in use)'}` }))}
+            chosen={draft.subcategoryIds}
+            onChange={(subcategoryIds) => set({ subcategoryIds })}
+          />
+        )}
         {kind === 'ALLOWED_ANSWERS' && field && <Answers label="Allowed answers" field={field} value={draft.answers} onChange={(answers) => set({ answers })} />}
         {conditions.length > 0 && (
           <fieldset className="space-y-4 rounded-md p-4 ring-1 ring-slate-200">
@@ -323,13 +337,30 @@ function Answers({ label, field, value, onChange }: { label: string; field: Cate
   }
   const options = [...(field.options ?? []), ...chosen.filter((c) => !field.options?.includes(c))];
   return (
+    <Ticks
+      legend={label}
+      options={options.map((o) => ({ value: o, label: `${o}${field.options?.includes(o) ? '' : ' (no longer a choice)'}` }))}
+      chosen={chosen}
+      onChange={(answers) => onChange(answers.join('\n'))}
+    />
+  );
+}
+
+function Ticks({ legend, hint, options, chosen, onChange }: { legend: string; hint?: string; options: { value: string; label: string }[]; chosen: string[]; onChange: (chosen: string[]) => void }) {
+  return (
     <fieldset>
-      <legend className="text-sm font-medium text-slate-700">{label}</legend>
+      <legend className="text-sm font-medium text-slate-700">{legend}</legend>
+      {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
       <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
         {options.map((o) => (
-          <label key={o} className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={chosen.includes(o)} onChange={(e) => onChange(options.filter((other) => (other === o ? e.target.checked : chosen.includes(other))).join('\n'))} className="h-4 w-4 rounded border-slate-300 text-brand-600" />
-            {o}{field.options?.includes(o) ? '' : ' (no longer a choice)'}
+          <label key={o.value} className="flex items-center gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              checked={chosen.includes(o.value)}
+              onChange={(e) => onChange(options.map((other) => other.value).filter((v) => (v === o.value ? e.target.checked : chosen.includes(v))))}
+              className="h-4 w-4 rounded border-slate-300 text-brand-600"
+            />
+            {o.label}
           </label>
         ))}
       </div>

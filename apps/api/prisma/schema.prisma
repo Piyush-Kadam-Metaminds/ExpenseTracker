@@ -651,6 +651,8 @@ model PolicyRule {
   category      ExpenseCategory?    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   subcategoryId String?             @db.Uuid
   subcategory   ExpenseSubcategory? @relation(fields: [subcategoryId], references: [id], onDelete: Cascade)
+  // More of the category's own, which count together with subcategoryId, such as team and overtime meals.
+  otherSubcategoryIds String[]      @default([]) @db.Uuid
   grade         String?
   // Only for claims with, or with whenNot without, one of these answers to one of the category's own
   // fields, such as the city of a hotel. For rules that look at one claim alone.

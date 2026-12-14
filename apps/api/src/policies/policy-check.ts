@@ -44,6 +44,17 @@ const isBlank = (field: CategoryField, answer: string) => (field.type === 'CHOIC
 /** The one of `answers` that was given. Typed text may say more, such as "Navi Mumbai, Vashi"; a choice is exact. */
 const given = (field: CategoryField, answer: string, answers: string[]) => answers.find((a) => (field.type === 'CHOICE' ? a === answer : inWords(answer).includes(inWords(a))));
 
+const RULE_INCLUDE = { category: { select: { name: true, fields: true, subcategories: { select: { id: true, name: true, active: true }, orderBy: { name: 'asc' } } } } } satisfies Prisma.PolicyRuleInclude;
+type FoundRule = Prisma.PolicyRuleGetPayload<{ include: typeof RULE_INCLUDE }>;
+
+/** The sub-categories a rule is about, counted together; none means all. */
+const subcategoriesOf = (rule: PolicyRule) => (rule.subcategoryId ? [rule.subcategoryId, ...rule.otherSubcategoryIds] : []);
+/** Such as "Team meals, Overtime meals", or the category. */
+const scopeName = (rule: FoundRule) => few(rule.category?.subcategories.filter((s) => subcategoriesOf(rule).includes(s.id)).map((s) => s.name) ?? []) || rule.category?.name;
+/** A field that went out of use is no longer asked, so a rule about it does nothing until it is back. */
+const isResting = (rule: FoundRule) => [rule.fieldKey, rule.whenKey].some((key) => key !== null && !(rule.category && fieldsOf(rule.category).some((f) => f.key === key && f.active)));
+const few = (names: string[]) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');
+
 /** Every active rule that the claim breaks, the strictest first. */
 export async function brokenRules(tx: Prisma.TransactionClient, claim: ClaimForPolicy): Promise<Breach[]> {
   const { tenantId } = claim;
@@ -51,10 +62,10 @@ export async function brokenRules(tx: Prisma.TransactionClient, claim: ClaimForP
     where: {
       tenantId,
       active: true,
-      AND: [{ OR: [{ categoryId: null }, { categoryId: claim.categoryId }] }, ...(claim.subcategoryId ? [{ OR: [{ subcategoryId: null }, { subcategoryId: claim.subcategoryId }] }] : [])],
+      AND: [{ OR: [{ categoryId: null }, { categoryId: claim.categoryId }] }, ...(claim.subcategoryId ? [{ OR: [{ subcategoryId: null }, { subcategoryId: claim.subcategoryId }, { otherSubcategoryIds: { has: claim.subcategoryId } }] }] : [])],
     },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    include: { category: { select: { name: true, fields: true } }, subcategory: { select: { name: true, active: true } } },
+    include: RULE_INCLUDE,
   });
   if (found.length === 0) return [];
   const { grade } = await tx.user.findFirstOrThrow({ where: { id: claim.userId, tenantId }, select: { grade: true } });
@@ -63,44 +74,41 @@ export async function brokenRules(tx: Prisma.TransactionClient, claim: ClaimForP
   const breaches: Breach[] = [];
   const forThisGrade = found.filter((rule) => rule.grade === null || rule.grade === grade);
   // Without a sub-category nobody can tell whether its rules are kept, so leaving it out is no way around them.
-  const unplaced = claim.subcategoryId ? [] : forThisGrade.filter((rule) => rule.subcategory?.active);
+  const unplaced = claim.subcategoryId ? [] : forThisGrade.filter((rule) => !isResting(rule) && rule.category?.subcategories.some((s) => s.active && subcategoriesOf(rule).includes(s.id)));
   const strictest = unplaced.sort((a, b) => WORST_FIRST.indexOf(a.effect) - WORST_FIRST.indexOf(b.effect))[0];
   if (strictest) {
     const message = `Choose a sub-category, because some have their own rules (${strictest.category!.name}).`;
     breaches.push({ ruleId: strictest.id, kind: strictest.kind, effect: strictest.effect, message });
   }
-  /** The strictest rule that depends on an answer which is still empty, by field. */
+  /** The strictest rule that this claim may break, depending on an answer which is still empty, by field. */
   const waiting = new Map<string, { rule: (typeof found)[number]; label: string }>();
   for (const rule of forThisGrade) {
-    if (rule.subcategoryId !== null && rule.subcategoryId !== claim.subcategoryId) continue;
+    const only = subcategoriesOf(rule);
+    if (only.length > 0 && (claim.subcategoryId === null || !only.includes(claim.subcategoryId))) continue;
+    if (isResting(rule)) continue;
+    const fields = rule.category ? fieldsOf(rule.category) : [];
+    const field = fields.find((f) => f.key === rule.whenKey);
+    const answer = field && String(claim.details[field.key] ?? '');
+    const unanswered = field !== undefined && isBlank(field, answer!);
     let when: string | undefined;
-    if (rule.whenKey) {
-      const field = (rule.category ? fieldsOf(rule.category) : []).find((f) => f.key === rule.whenKey && f.active);
-      // Like a rule about a field that is no longer asked: it rests.
-      if (!field) continue;
-      const answer = String(claim.details[field.key] ?? '');
-      if (isBlank(field, answer)) {
-        const other = waiting.get(field.key);
-        if (!other || WORST_FIRST.indexOf(rule.effect) < WORST_FIRST.indexOf(other.rule.effect)) waiting.set(field.key, { rule, label: field.label });
-        continue;
-      }
-      const match = given(field, answer, rule.whenAnswers);
+    if (field && !unanswered) {
+      const match = given(field, answer!, rule.whenAnswers);
       if ((match === undefined) !== rule.whenNot) continue;
       when = `${field.label}: ${match ?? answer}`;
     }
-    const problem = await problemWith(tx, claim, rule, {
-      money: (amount) => moneyText(amount, baseCurrency),
-      today: todayIn(timezone),
-      fiscalYearStartMonth,
-      fields: rule.category ? fieldsOf(rule.category) : [],
-    });
+    const problem = await problemWith(tx, claim, rule, { money: (amount) => moneyText(amount, baseCurrency), today: todayIn(timezone), fiscalYearStartMonth, fields });
     if (!problem) continue;
-    const about = [rule.subcategory?.name ?? rule.category?.name, when].filter(Boolean).join('; ');
+    if (unanswered) {
+      const other = waiting.get(field.key);
+      if (!other || WORST_FIRST.indexOf(rule.effect) < WORST_FIRST.indexOf(other.rule.effect)) waiting.set(field.key, { rule, label: field.label });
+      continue;
+    }
+    const about = [scopeName(rule), when].filter(Boolean).join('; ');
     const message = [`${problem}${about ? ` (${about})` : ''}.`, rule.advice].filter(Boolean).join(' ');
     breaches.push({ ruleId: rule.id, kind: rule.kind, effect: rule.effect, message });
   }
   for (const { rule, label } of waiting.values()) {
-    const message = `"${label}" is empty, and what is allowed depends on it (${rule.subcategory?.name ?? rule.category!.name}).`;
+    const message = `"${label}" is empty, and what is allowed depends on it (${scopeName(rule)}).`;
     breaches.push({ ruleId: rule.id, kind: rule.kind, effect: rule.effect, message });
   }
   return breaches.sort((a, b) => WORST_FIRST.indexOf(a.effect) - WORST_FIRST.indexOf(b.effect));
@@ -116,9 +124,7 @@ interface Around {
 /** What is wrong, for the person filing and for whoever approves. It never names another person. */
 async function problemWith(tx: Prisma.TransactionClient, claim: ClaimForPolicy, rule: PolicyRule, { money, today, fiscalYearStartMonth, fields }: Around): Promise<string | null> {
   const limit = rule.limit ?? new Prisma.Decimal(0);
-  // A field that went out of use is no longer asked, so the rule rests until it is back.
-  const field = fields.find((f) => f.key === rule.fieldKey && f.active);
-  if (rule.fieldKey && !field) return null;
+  const field = fields.find((f) => f.key === rule.fieldKey);
   const answer = field && claim.details[field.key];
 
   switch (rule.kind) {
@@ -147,7 +153,8 @@ async function problemWith(tx: Prisma.TransactionClient, claim: ClaimForPolicy, 
         const people = field ? Number(details[field.key] ?? 0) : 1;
         return people > 1 ? amount.div(people) : amount;
       };
-      const total = others.reduce((sum, e) => sum.add(part({ amount: e.amount, details: detailsOf(e) })), part(claim));
+      // Thirds do not add up exactly: three of 166.666… must not be more than 500.
+      const total = others.reduce((sum, e) => sum.add(part({ amount: e.amount, details: detailsOf(e) })), part(claim)).toDecimalPlaces(8);
       if (total.lte(limit)) return null;
       return `With this claim, ${dayText(claim.expenseDate)} comes to ${money(total.toDecimalPlaces(2, Prisma.Decimal.ROUND_UP))}${field ? ' for each person' : ''}. The limit is ${money(limit)} a day`;
     }
@@ -167,14 +174,14 @@ async function problemWith(tx: Prisma.TransactionClient, claim: ClaimForPolicy, 
         WHERE e."tenantId" = ${claim.tenantId}::uuid AND e."categoryId" = ${rule.categoryId}::uuid
           AND e."expenseDate" BETWEEN ${startDate}::date AND ${endDate}::date
           AND e."status"::text = ANY(${FILED}::text[]) AND e."id" IS DISTINCT FROM ${claim.id ?? null}::uuid
-          AND (${rule.subcategoryId}::uuid IS NULL OR e."subcategoryId" = ${rule.subcategoryId}::uuid)
+          AND (${rule.subcategoryId}::uuid IS NULL OR e."subcategoryId" = ANY(${subcategoriesOf(rule)}::uuid[]))
           AND ${plain(Prisma.sql`e."details" ->> ${field.key}`)} = ${plain(Prisma.sql`${String(answer)}::text`)}`;
       // Without the total, because it can be made of colleagues' claims.
       return claim.amount.add(others).gt(limit) ? `With the claims already filed for ${year}, this goes over the limit of ${money(limit)} a year for the same “${field.label}”` : null;
     }
 
     case PolicyKind.ALLOWED_ANSWERS: {
-      const allowed = rule.answers.join(', ');
+      const allowed = few(rule.answers);
       if (isBlank(field!, String(answer ?? ''))) return `"${field!.label}" is empty. Allowed: ${allowed}`;
       return given(field!, String(answer), rule.answers) === undefined ? `${field!.label}: ${answer} is not allowed. Allowed: ${allowed}` : null;
     }
@@ -202,7 +209,7 @@ async function problemWith(tx: Prisma.TransactionClient, claim: ClaimForPolicy, 
           SELECT 1 FROM "Expense" e
           WHERE e."tenantId" = ${claim.tenantId}::uuid AND e."categoryId" = ${rule.categoryId}::uuid AND ${dates}
             AND e."status"::text = ANY(${FILED}::text[]) AND e."id" IS DISTINCT FROM ${claim.id ?? null}::uuid
-            AND (${rule.subcategoryId}::uuid IS NULL OR e."subcategoryId" = ${rule.subcategoryId}::uuid)
+            AND (${rule.subcategoryId}::uuid IS NULL OR e."subcategoryId" = ANY(${subcategoriesOf(rule)}::uuid[]))
             AND coalesce(${monthKey ? Prisma.sql`e."details" ->> ${monthKey}` : Prisma.sql`NULL`}, to_char(e."expenseDate", 'YYYY-MM')) = ${month}
             -- The same connection claimed by two people is found too.
             AND ${field ? Prisma.sql`${plain(Prisma.sql`e."details" ->> ${field.key}`)} = ${plain(Prisma.sql`${String(answer)}::text`)}` : Prisma.sql`e."userId" = ${claim.userId}::uuid`}
@@ -241,5 +248,5 @@ const sameKind = (claim: ClaimForPolicy, rule: PolicyRule): Prisma.ExpenseWhereI
   status: { in: FILED },
   ...(claim.id && { id: { not: claim.id } }),
   ...(rule.categoryId && { categoryId: rule.categoryId }),
-  ...(rule.subcategoryId && { subcategoryId: rule.subcategoryId }),
+  ...(rule.subcategoryId && { subcategoryId: { in: subcategoriesOf(rule) } }),
 });

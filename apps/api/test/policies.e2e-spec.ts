@@ -4,7 +4,7 @@ import request from 'supertest';
 import { createApp, finishSignIn, invite, PASSWORD, registerCompany, Session, today, uniqueEmail } from './helpers';
 
 interface Rule { id: string; kind: string; effect: string; active: boolean; limit: string | null; fieldKey: string | null; merchants: string[]; updatedAt: string; category: { name: string } | null }
-interface Category { id: string; code: string; name: string; fields: { key: string; label: string }[]; subcategories: { id: string; name: string }[] }
+interface Category { id: string; code: string; name: string; fields: { key: string; label: string; options?: string[] }[]; subcategories: { id: string; name: string }[] }
 interface Claim { status: string; submittedAt: string; awaitingRole: string | null; breaches: Breach[]; events: { comment: string }[]; approvalSteps: { label: string; note: string; status: string }[] }
 interface Breach { ruleId: string; kind: string; effect: string; message: string }
 
@@ -190,16 +190,21 @@ describe('Spending rules', () => {
     expect(await stay('navi MUMBAI, Vashi', 14_100)).toEqual(['Number of nights (hotel): 2, so ₹7,050.00 each. The limit is ₹7,000.00 (Hotel; City (hotel): Mumbai).']);
     expect(await stay('Pune', 14_000)).toEqual(['Number of nights (hotel): 2, so ₹7,000.00 each. The limit is ₹4,000.00 (Hotel; City (hotel): Pune).']);
     expect(await stay('Pune', 8000)).toEqual([]);
-    // Leaving it out, or signs only, is no way around them. It is said once, by the strictest.
+    // Leaving it out, or signs only, is no way around them. It is said once, by the strictest that may be broken.
     const empty = '"City (hotel)" is empty, and what is allowed depends on it (Hotel).';
-    for (const city of [undefined, '--']) expect(await stay(city, 1)).toEqual([empty]);
-    const { id } = await file('TRAVEL', { subcategoryId: hotel, details: { nights: 2 } });
+    for (const city of [undefined, '--']) expect(await stay(city, 14_001)).toEqual([empty]);
+    expect(await stay(undefined, 8000)).toEqual([]);
+    await admin.agent.patch(`/categories/${travel.id}`).send({ receiptRequiredAbove: 9000 }).expect(200);
+    const { id } = await file('TRAVEL', { subcategoryId: hotel, amount: 8001, details: { nights: 2 } });
     expect(message({ body: await submit(id, 400) })).toContain(empty);
     expect(await check('TRAVEL', { subcategoryId: flights, amount: 90_000 })).toEqual([]);
     // A field that is no longer asked cannot decide anything.
     const { fields } = await prisma.expenseCategory.findUniqueOrThrow({ where: { id: travel.id } });
-    await prisma.expenseCategory.update({ where: { id: travel.id }, data: { fields: (fields as { key: string }[]).map((f) => ({ ...f, active: f.key !== 'city' })) } });
-    expect(await stay(undefined, 90_000)).toEqual([]);
+    for (const key of ['city', 'nights']) {
+      await prisma.expenseCategory.update({ where: { id: travel.id }, data: { fields: (fields as { key: string }[]).map((f) => ({ ...f, active: f.key !== key })) } });
+      expect(await stay(undefined, 90_000)).toEqual([]);
+      expect(await check('TRAVEL', { amount: 90_000 })).toEqual([]);
+    }
     await prisma.expenseCategory.update({ where: { id: travel.id }, data: { fields: fields as object[] } });
   });
 
@@ -217,6 +222,37 @@ describe('Spending rules', () => {
     await admin.agent.patch(`/users/${dev.id}`).send({ grade: '' }).expect(200);
   });
 
+  it('keep the choices they use', async () => {
+    const travel = cat('TRAVEL');
+    const read = async () => ((await admin.agent.get('/categories').expect(200)).body as (Category & { updatedAt: string })[]).find((c) => c.id === travel.id)!;
+    const rename = async (status: number) => {
+      const { fields, updatedAt } = await read();
+      const changed = fields.map((f) => (f.key === 'travelClass' ? { ...f, options: f.options!.map((o) => (o === 'Economy' ? 'Coach' : o === 'Coach' ? 'Economy' : o)) } : f));
+      return admin.agent.patch(`/categories/${travel.id}`).send({ fields: changed, updatedAt }).expect(status);
+    };
+    const rule = await add({ kind: 'ALLOWED_ANSWERS', categoryId: travel.id, fieldKey: 'travelClass', answers: ['Economy'] });
+    expect(message(await rename(409))).toMatch(/A spending rule uses the choice “Economy” of “Class \(flights and trains\)”/);
+    await prisma.policyRule.update({ where: { id: rule.id }, data: { kind: 'CLAIM_LIMIT', limit: 1, fieldKey: null, answers: [], whenKey: 'travelClass', whenAnswers: ['Economy'] } });
+    await rename(409);
+    await prisma.policyRule.deleteMany({});
+    await rename(200);
+    await rename(200);
+  });
+
+  it('are not cut short by a page that does not know all of them', async () => {
+    const travel = cat('TRAVEL');
+    const [a, b] = travel.subcategories.map((s) => s.id);
+    const body = { kind: 'CLAIM_LIMIT', effect: 'WARN', active: true, limit: 5, categoryId: travel.id, subcategoryId: a };
+    const put = (id: string, sent: object, status: number) => admin.agent.put(`/policy-rules/${id}`).send(sent).expect(status);
+    const conditional = await add({ ...body, whenKey: 'city', whenAnswers: ['Pune'] });
+    expect(message(await put(conditional.id, body, 409))).toMatch(/Reload it/);
+    expect((await put(conditional.id, { ...body, whenKey: null }, 200)).body).toMatchObject({ whenKey: null, whenAnswers: [] });
+    const several = await add({ ...body, otherSubcategoryIds: [a, b] });
+    expect(several).toMatchObject({ subcategoryId: a, otherSubcategoryIds: [b] });
+    await put(several.id, body, 409);
+    await put(several.id, { ...body, otherSubcategoryIds: [] }, 200);
+  });
+
   it('add up a day for each person at the table', async () => {
     const food = cat('FOOD_TRANSPORT');
     await add({ kind: 'DAY_LIMIT', limit: 600, categoryId: food.id, fieldKey: 'people' });
@@ -232,6 +268,30 @@ describe('Spending rules', () => {
     expect(await check('FOOD_TRANSPORT', { amount: 600, expenseDate: '2026-11-12' })).toEqual([]);
     expect(await check('FOOD_TRANSPORT', { amount: 600 }, lead)).toEqual([]);
     expect(await check('TRAVEL', { amount: 3400.01 })).toEqual(['With this claim, 11 November 2026 comes to ₹5,000.01. The limit is ₹5,000.00 a day.']);
+  });
+
+  it('cap the meals of a day, with team and overtime meals together and cabs apart', async () => {
+    const food = cat('FOOD_TRANSPORT');
+    const [team, overtime, cab] = ['Team meals', 'Overtime meals', 'Cab'].map((name) => food.subcategories.find((s) => s.name === name)!.id);
+    await add({ kind: 'DAY_LIMIT', limit: 500, effect: 'BLOCK', categoryId: food.id, subcategoryId: team, otherSubcategoryIds: [overtime], fieldKey: 'people' });
+    const bill = (subcategoryId: string, amount = 500, people = 3) => ({ subcategoryId, amount, details: { people } });
+    await submit((await file('FOOD_TRANSPORT', bill(cab, 400, 1))).id);
+    for (const sub of [team, overtime]) await submit((await file('FOOD_TRANSPORT', bill(sub))).id);
+    // Three thirds of 500 are 500, not a little more.
+    expect(await check('FOOD_TRANSPORT', bill(team))).toEqual([]);
+    const { id } = await file('FOOD_TRANSPORT', bill(overtime, 500.04));
+    expect(message({ body: await submit(id, 400) })).toContain('comes to ₹500.02 for each person. The limit is ₹500.00 a day (Overtime meals, Team meals).');
+    expect(await check('FOOD_TRANSPORT', bill(cab, 5000, 1))).toEqual([]);
+    expect(await check('FOOD_TRANSPORT', { amount: 400 })).toEqual(['Choose a sub-category, because some have their own rules (Office food and transportation).']);
+  });
+
+  it('keep two colleagues from passing the limit for a client together', async () => {
+    const clients = cat('CLIENT_MEETING');
+    await add({ kind: 'YEAR_LIMIT', limit: 150, effect: 'BLOCK', categoryId: clients.id, fieldKey: 'clientName' });
+    const gift = { details: { clientName: 'Acme', purpose: 'Diwali' } };
+    const [mine, theirs] = [(await file('CLIENT_MEETING', gift)).id, (await file('CLIENT_MEETING', gift, lead)).id];
+    const answers = await Promise.all([dev.agent.post(`/expenses/${mine}/submit`), lead.agent.post(`/expenses/${theirs}/submit`)]);
+    expect(answers.map((r) => r.status).sort()).toEqual([200, 400]);
   });
 
   it('add up a fiscal year for each client, across colleagues, and for each person', async () => {
@@ -433,5 +493,12 @@ describe('Spending rules', () => {
     expect(items[0].lines[0]).toMatchObject({ entity: 'PolicyRule', label: 'UNIT_LIMIT Office food and transportation' });
     expect(items[0].lines[0].changes).toEqual(expect.arrayContaining([{ field: 'effect', from: 'WARN', to: 'BLOCK' }, { field: 'limit', from: 300, to: 200 }]));
     expect(items[1].lines[0].changes).toEqual(expect.arrayContaining([{ field: 'fieldKey', from: null, to: 'Number of people' }]));
+
+    const travel = cat('TRAVEL');
+    const [a, b] = travel.subcategories;
+    await add({ kind: 'ALLOWED_ANSWERS', categoryId: travel.id, subcategoryId: a.id, otherSubcategoryIds: [b.id], fieldKey: 'travelClass', answers: ['Economy'], whenKey: 'city', whenAnswers: ['Pune'], whenNot: true });
+    const after = (await admin.agent.get('/audit?kind=settings').expect(200)).body as typeof items extends infer I ? { items: I } : never;
+    const to = Object.fromEntries(after.items[0].lines[0].changes.map((c) => [c.field, c.to]));
+    expect(to).toMatchObject({ otherSubcategoryIds: [b.name], answers: ['Economy'], whenKey: 'City (hotel)', whenAnswers: ['Pune'], whenNot: true });
   });
 });

@@ -84,6 +84,7 @@ const FIELD_LABEL: Record<string, string> = {
   minAmount: 'From amount',
   missingReceiptReason: 'Why there is no receipt',
   mode: 'Paid by',
+  otherSubcategoryIds: 'And sub-categories',
   ownerId: 'Owner',
   p256dh: 'First key',
   passwordHash: 'Password',

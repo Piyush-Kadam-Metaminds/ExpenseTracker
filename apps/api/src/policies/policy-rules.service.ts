@@ -67,15 +67,21 @@ export class PolicyRulesService {
   }
 
   /** The rule as it will be stored, with only what its kind uses. `current` may keep what has gone out of use since. */
-  private async checked(tenantId: string, dto: PolicyRuleDto, current?: Pick<PolicyRule, 'subcategoryId' | 'fieldKey' | 'answers' | 'whenKey' | 'whenAnswers'>) {
+  private async checked(tenantId: string, dto: PolicyRuleDto, current?: Pick<PolicyRule, 'subcategoryId' | 'otherSubcategoryIds' | 'fieldKey' | 'answers' | 'whenKey' | 'whenAnswers'>) {
     const { kind, effect, active } = dto;
+    // A page from before these existed leaves them out, and would take them away without anybody seeing it.
+    if ((current?.whenKey && dto.whenKey === undefined) || (current?.otherSubcategoryIds.length && dto.otherSubcategoryIds === undefined)) {
+      throw new ConflictException('This page is out of date and does not show all of this rule. Reload it and try again');
+    }
+    const [subcategoryId = null, ...otherSubcategoryIds] = [...new Set([dto.subcategoryId ?? [], dto.otherSubcategoryIds ?? []].flat())];
     const whenKey = COMPARES.includes(kind) ? null : (dto.whenKey ?? null);
     const data = {
       kind,
       effect,
       active,
       categoryId: dto.categoryId ?? null,
-      subcategoryId: dto.subcategoryId ?? null,
+      subcategoryId,
+      otherSubcategoryIds,
       grade: dto.grade ?? null,
       advice: dto.advice || null,
       limit: LIMITS.includes(kind) ? (dto.limit ?? null) : null,
@@ -98,7 +104,8 @@ export class PolicyRulesService {
     const category = data.categoryId ? await this.prisma.expenseCategory.findFirst({ where: { id: data.categoryId, tenantId }, include: { subcategories: true } }) : null;
     if (data.categoryId && !category) throw new BadRequestException('Category not found');
     if (!category && (data.subcategoryId || data.fieldKey || whenKey || kind === PolicyKind.ONCE_A_MONTH)) throw new BadRequestException('Choose a category for this rule');
-    if (data.subcategoryId && !category!.subcategories.some((s) => s.id === data.subcategoryId && (s.active || s.id === current?.subcategoryId))) {
+    const before = [current?.subcategoryId, ...(current?.otherSubcategoryIds ?? [])];
+    if (subcategoryId && ![subcategoryId, ...otherSubcategoryIds].every((id) => category!.subcategories.some((s) => s.id === id && (s.active || before.includes(s.id))))) {
       throw new BadRequestException('Choose a sub-category of this category');
     }
     if (data.fieldKey) {
@@ -111,6 +118,7 @@ export class PolicyRulesService {
   private checkField(fields: CategoryField[], key: string, types: FieldType[], answers: string[], before: { key?: string | null; answers?: string[] }) {
     const field = fields.find((f) => f.key === key && types.includes(f.type) && (f.active || f.key === before.key));
     if (!field) throw new BadRequestException(`Choose a ${typeNames(types)} field of this category`);
+    if (field.type === 'TEXT' && answers.some((a) => inWords(a).trim() === '')) throw new BadRequestException('Each answer needs a letter or number');
     if (field.type !== 'CHOICE') return;
     const known = [...(field.options ?? []), ...(key === before.key ? (before.answers ?? []) : [])];
     const unknown = answers.find((a) => !known.includes(a));

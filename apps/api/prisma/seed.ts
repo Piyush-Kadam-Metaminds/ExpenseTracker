@@ -20,7 +20,7 @@ async function main() {
 
   await prisma.$transaction(async (tx) => {
     const tenant = await tx.tenant.create({ data: { name: 'Demo IT Services', baseCurrency: 'INR' } });
-    await createDefaultCategories(tx, tenant.id);
+    await createDefaultCategories(tx, tenant);
     const eng = await tx.department.create({ data: { tenantId: tenant.id, name: 'Engineering', code: 'ENG' } });
     await tx.project.create({
       data: { tenantId: tenant.id, code: 'ACME-WEB', name: 'Acme web revamp', client: 'Acme Corp', billable: true },

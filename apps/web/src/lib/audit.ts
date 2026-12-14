@@ -1,4 +1,5 @@
-import { ACTION_LABEL, BATCH_STATUS_LABEL, BUDGET_CONTROL_LABEL, BUDGET_PERIOD_LABEL, day, money, PAYMENT_MODE_LABEL, PAYOUT_MODE_LABEL, STATUS_LABEL, STEP_KIND_LABEL } from './format';
+import { ACTION_LABEL, BATCH_STATUS_LABEL, BUDGET_CONTROL_LABEL, BUDGET_PERIOD_LABEL, day, money, PAYMENT_MODE_LABEL, PAYOUT_MODE_LABEL, POLICY_EFFECT_LABEL, POLICY_KIND_LABEL, STATUS_LABEL, STEP_KIND_LABEL } from './format';
+import type { PolicyKind } from './types';
 
 export interface AuditChange { field: string; label?: string; from: unknown; to: unknown; hidden?: true }
 export interface AuditLine { entity: string; entityId: string; action: string; label: string; amount?: number; comment?: string; changes: AuditChange[] }
@@ -21,6 +22,7 @@ const ENTITY_LABEL: Record<string, string> = {
   Payout: 'payout to',
   Delegation: 'handover of approvals from',
   ApprovalRule: 'approval rule',
+  PolicyRule: 'spending rule',
   ReportSchedule: 'emailed report of',
   BankAccount: 'bank details of',
   PushDevice: 'device that gets the notifications of',
@@ -48,10 +50,13 @@ const FIELD_LABEL: Record<string, string> = {
   delegatorId: 'Given by',
   departmentId: 'Department',
   emailApprovals: 'Approving from email',
+  days: 'Days',
+  effect: 'When a claim breaks it',
   employeeCode: 'Employee code',
   endDate: 'Last day',
   expenseDate: 'Date of expense',
   expenseId: 'Claim',
+  fieldKey: 'Field',
   fields: 'Asks for',
   fiscalYearStartMonth: 'First month of the fiscal year',
   glCode: 'GL code',
@@ -62,11 +67,14 @@ const FIELD_LABEL: Record<string, string> = {
   igst: 'IGST',
   inviteTokenHash: 'Invite link',
   invoiceNumber: 'Invoice number',
+  kind: 'Kind',
   lastSignInAt: 'Last signed in',
   layout: 'File layout',
   legalName: 'Legal name',
   lockedUntil: 'Sign-in blocked until',
   managerId: 'Manager',
+  limit: 'Limit',
+  merchants: 'Approved merchants',
   mimeType: 'File type',
   minAmount: 'From amount',
   mode: 'Paid by',
@@ -78,6 +86,7 @@ const FIELD_LABEL: Record<string, string> = {
   paymentReference: 'Payment reference',
   payoutId: 'Payment batch',
   people: 'Number of people',
+  policyFlags: 'Spending rules broken',
   projectId: 'Project',
   receiptRequiredAbove: 'Receipt needed above',
   recoveryCodes: 'Recovery codes',
@@ -95,7 +104,7 @@ const FIELD_LABEL: Record<string, string> = {
 };
 /** Where the claim's own history says it in a way that does not fit before "claim". */
 const CLAIM_VERB: Record<string, string> = { CREATED: 'Added', CHANGED: 'Changed', DELETED: 'Removed', SCHEDULED: 'Scheduled payment of' };
-const AMOUNTS = new Set(['amount', 'allocated', 'cgst', 'igst', 'minAmount', 'receiptRequiredAbove', 'sgst', 'total']);
+const AMOUNTS = new Set(['amount', 'allocated', 'cgst', 'igst', 'limit', 'minAmount', 'receiptRequiredAbove', 'sgst', 'total']);
 const words = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/([A-Z])/g, (c) => ` ${c.toLowerCase()}`);
 const sentence = (code: string) => code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ');
 export const fieldLabel = (field: string) => FIELD_LABEL[field] ?? words(field);
@@ -104,7 +113,9 @@ export const isSignIn = ({ entity, action, changes }: AuditLine) => entity === '
 
 /** "Approved claim Uber (Dev Kumar)", such as it is said of the person who did it. */
 export function auditTitle(line: AuditLine): string {
-  const { entity, action, label } = line;
+  const { entity, action } = line;
+  // Its kind comes as a code, before the category.
+  const label = entity === 'PolicyRule' ? line.label.replace(/^[A-Z_]+/, (kind) => `“${POLICY_KIND_LABEL[kind as PolicyKind] ?? kind}”`) : line.label;
   if (isSignIn(line)) return `${label} signed in`;
   if (entity === 'Expense' && action === 'UNSCHEDULED') return `Took claim ${label} out of payment`;
   if (entity === 'Delegation' && line.changes.some((c) => c.field === 'cancelledAt' && c.from === null && action === 'CHANGED')) return `Cancelled handover of approvals from ${label}`;
@@ -114,6 +125,8 @@ export function auditTitle(line: AuditLine): string {
 
 const CODES: Record<string, Record<string, string>> = {
   control: BUDGET_CONTROL_LABEL,
+  effect: POLICY_EFFECT_LABEL,
+  kind: POLICY_KIND_LABEL,
   period: BUDGET_PERIOD_LABEL,
   mode: PAYOUT_MODE_LABEL,
   paymentMode: PAYMENT_MODE_LABEL,

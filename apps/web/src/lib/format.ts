@@ -1,4 +1,4 @@
-import type { BudgetControl, BudgetPeriod, ExpenseStatus, PaymentBatchStatus, PaymentMode, PayoutMode } from './types';
+import type { BudgetControl, BudgetPeriod, ExpenseStatus, PaymentBatchStatus, PaymentMode, PayoutMode, PolicyEffect, PolicyKind } from './types';
 
 export function money(amount: string | number, currency: string): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(Number(amount));
@@ -69,6 +69,23 @@ export const BUDGET_CONTROL_LABEL: Record<BudgetControl, string> = {
   WARN: 'Warn only',
   EXTRA_APPROVAL: 'Finance must also approve',
   BLOCK: 'Block the claim',
+};
+
+export const POLICY_KIND_LABEL: Record<PolicyKind, string> = {
+  CLAIM_LIMIT: 'Limit for one claim',
+  MONTH_LIMIT: 'Limit a month for each person',
+  UNIT_LIMIT: 'Limit for each person, night or seat',
+  ONCE_A_MONTH: 'One claim a month',
+  PROJECT_REQUIRED: 'Project needed',
+  APPROVED_MERCHANTS: 'Approved merchants only',
+  WEEKEND: 'Not on weekends',
+  TOO_OLD: 'Claim in time',
+};
+
+export const POLICY_EFFECT_LABEL: Record<PolicyEffect, string> = {
+  WARN: 'Warn only',
+  EXTRA_APPROVAL: 'Finance must also approve',
+  BLOCK: 'Cannot be submitted',
 };
 
 export const BUDGET_PERIOD_LABEL: Record<BudgetPeriod, string> = {

@@ -58,6 +58,34 @@ export class GstDto {
   igst?: number;
 }
 
+/** A claim as far as it is filled in, to see which spending rules it breaks. Nothing is stored. */
+export class CheckExpenseDto {
+  /** The claim being edited. */
+  @IsOptional() @IsUUID()
+  id?: string;
+
+  @Matches(DATE, { message: 'expenseDate must be YYYY-MM-DD' })
+  expenseDate: string;
+
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(120)
+  merchant?: string;
+
+  @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false }) @Min(0.01) @Max(MAX_AMOUNT)
+  amount: number;
+
+  @IsUUID()
+  categoryId: string;
+
+  @IsOptional() @IsUUID()
+  subcategoryId?: string | null;
+
+  @IsOptional() @IsUUID()
+  projectId?: string | null;
+
+  @IsOptional() @IsObject()
+  details?: Record<string, unknown>;
+}
+
 export class CreateExpenseDto {
   @Matches(DATE, { message: 'expenseDate must be YYYY-MM-DD' })
   expenseDate: string;

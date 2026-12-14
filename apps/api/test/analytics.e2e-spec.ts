@@ -292,8 +292,8 @@ describe('Analytics', () => {
       expect(res.headers['content-type']).toMatch(/text\/csv/);
       expect(res.headers['cache-control']).toBe('no-store');
       expect(res.text).toBe(
-        '﻿Date,Employee,Employee ID,Department,Category,Sub-category,GL code,Project code,Project,Billable,Client,Merchant,Description,Details,Amount,Currency,Paid with,Status,Submitted,Approved,Paid on,Payment reference,Claim ID\r\n' +
-          `2026-05-10,Dev,,Engineering,Office food and transportation,,,ACME,Acme web,Yes,Acme Corp,"'=HYPERLINK(""http://x"",""y"")","Lunch, with ""Acme""",,1234.50,INR,CASH,APPROVED,2026-05-11,2026-05-11,,,${id}\r\n`,
+        '﻿Date,Employee,Employee ID,Department,Category,Sub-category,GL code,Project code,Project,Billable,Client,Merchant,Description,Details,Spending rules broken,Amount,Currency,Paid with,Status,Submitted,Approved,Paid on,Payment reference,Claim ID\r\n' +
+          `2026-05-10,Dev,,Engineering,Office food and transportation,,,ACME,Acme web,Yes,Acme Corp,"'=HYPERLINK(""http://x"",""y"")","Lunch, with ""Acme""",,,1234.50,INR,CASH,APPROVED,2026-05-11,2026-05-11,,,${id}\r\n`,
       );
       // Others do not get descriptions and payment references of their team's claims.
       const [head] = await csv(lead);

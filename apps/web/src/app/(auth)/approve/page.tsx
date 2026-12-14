@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { Breaches } from '@/components/breaches';
 import { Button, Card, ErrorBanner, LinkButton, Notice, Spinner } from '@/components/ui';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { day, money, OVER_EFFECT } from '@/lib/format';
@@ -94,6 +95,10 @@ export default function ApproveFromEmailPage() {
               {claim.description && <Detail label="Description">{claim.description}</Detail>}
               <Detail label="Receipts">{claim.receipts === 0 ? 'None attached' : `${claim.receipts} attached. Sign in to open them`}</Detail>
             </dl>
+            {!done && <Breaches items={view.brokenRules} />}
+            {!done && view.mustOpen === 'SIGN_OFF' && view.brokenRules.some((b) => b.effect === 'EXTRA_APPROVAL') && (
+              <p className="text-sm text-slate-600">You are in finance, so approving it signs off the broken rule. Sign in to do that.</p>
+            )}
             {!done &&
               view.overBudget.map((b) => (
                 <p key={b.name} className="rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">

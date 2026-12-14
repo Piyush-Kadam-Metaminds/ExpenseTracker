@@ -4,7 +4,7 @@ import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
 import { FILERS } from '../common/roles';
 import { ReceiptsService } from '../receipts/receipts.service';
-import { BulkApproveDto, CommentDto, CreateExpenseDto, GstDto, ListExpensesQuery, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
+import { BulkApproveDto, CheckExpenseDto, CommentDto, CreateExpenseDto, GstDto, ListExpensesQuery, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
 import { ExpensesService } from './expenses.service';
 
 @Controller('expenses')
@@ -28,6 +28,14 @@ export class ExpensesController {
   @Roles(...FILERS)
   create(@CurrentUser() u: AuthUser, @Body() dto: CreateExpenseDto) {
     return this.expenses.create(u, dto);
+  }
+
+  /** Which spending rules a claim would break, while it is being filled in. */
+  @Post('check')
+  @HttpCode(200)
+  @Roles(...FILERS)
+  check(@CurrentUser() u: AuthUser, @Body() dto: CheckExpenseDto) {
+    return this.expenses.check(u, dto);
   }
 
   @Patch(':id')

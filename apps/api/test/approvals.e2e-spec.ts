@@ -67,7 +67,7 @@ describe('Multi-level approval routing', () => {
     }).expect(201);
     const id = await claim(dev, 60000, hardware);
     const submitted = await dev.agent.post(`/expenses/${id}/submit`).expect(200);
-    expect(submitted.body.events.at(-1).comment).toBe('Routed by the "Big hardware" rule: Reporting manager → Department head → IT Head → Finance');
+    expect(submitted.body.events.at(-1).comment).toBe('Routed by the "Big hardware" rule: Reporting manager → Department head → IT Head → Finance\nBreaks a spending rule: ₹60,000.00 is over the limit of ₹25,000.00 for one claim (Laptop and hardware purchases). Ask for approval before you buy.');
     expect((await steps(dev, id)).map((s) => s.status)).toEqual(['PENDING', 'WAITING', 'WAITING', 'WAITING']);
 
     // Only the current step's approver can act; to anyone else the claim is not visible (404).

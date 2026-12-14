@@ -51,6 +51,16 @@ export function checkDetails(fields: CategoryField[], sent: Record<string, unkno
   return details;
 }
 
+/** Only the answers that are fine so far, for a form that is still being filled in. */
+export function usableDetails(fields: CategoryField[], sent: Record<string, unknown>): Details {
+  const usable = fields.flatMap((f) => {
+    const raw = sent[f.key];
+    const value = typeof raw === 'string' ? raw.trim() : raw;
+    return f.active && value !== undefined && value !== null && value !== '' && problemWith(f, value) === null ? [[f.key, value as string | number]] : [];
+  });
+  return Object.fromEntries(usable) as Details;
+}
+
 function problemWith({ type, options }: CategoryField, value: unknown): string | null {
   if (type === 'NUMBER') {
     const ok = typeof value === 'number' && value >= 0 && value <= 1_000_000_000 && Number(value.toFixed(2)) === value;

@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '@/lib/api';
 import { PAYMENT_MODE_LABEL, todayIn } from '@/lib/format';
-import type { Category, Department, Details, Expense, PaymentMode, Project } from '@/lib/types';
+import type { Breach, Category, Department, Details, Expense, PaymentMode, Project } from '@/lib/types';
+import { Breaches } from './breaches';
 import { DetailFields, detailsFrom } from './detail-fields';
 import { GstFields, gstFrom, hasGst, type GstValues } from './gst-fields';
 import { useSession } from './session';
@@ -60,6 +61,44 @@ export function ExpenseForm({
       .catch((e: unknown) => setError(errorMessage(e)));
   }, []);
 
+  const form = useRef<HTMLFormElement>(null);
+  const [breaches, setBreaches] = useState<Breach[]>([]);
+  const checks = useRef<{ timer?: ReturnType<typeof setTimeout>; last: number }>({ last: 0 });
+  const claimId = initial?.id;
+  /** Asks which spending rules the claim breaks so far, shortly after the last change. */
+  const recheck = useCallback(() => {
+    const own = checks.current;
+    clearTimeout(own.timer);
+    own.timer = setTimeout(() => {
+      // An answer to an earlier question is of no use any more.
+      const asked = ++own.last;
+      const show = (found: Breach[]) => asked === own.last && setBreaches(found);
+      if (!form.current) return;
+      const f = new FormData(form.current);
+      const text = (name: string) => ((f.get(name) as string | null) ?? '').trim();
+      const amount = Number(text('amount'));
+      if (!text('categoryId') || !text('expenseDate') || !(amount > 0)) return show([]);
+      api<{ breaches: Breach[] }>('/expenses/check', {
+        body: {
+          id: claimId,
+          expenseDate: text('expenseDate'),
+          merchant: text('merchant'),
+          amount,
+          categoryId: text('categoryId'),
+          subcategoryId: text('subcategoryId') || null,
+          projectId: text('projectId') || null,
+          details: detailsFrom(category?.fields ?? [], f),
+        },
+      })
+        .then((r) => show(r.breaches))
+        // Only a help: submitting checks again, and what is wrong with a value is said on saving.
+        .catch(() => show([]));
+    }, 500);
+  }, [claimId, category]);
+  // When the form opens and when the category brings other fields.
+  useEffect(recheck, [recheck]);
+  useEffect(() => () => clearTimeout(checks.current.timer), []);
+
   async function handle(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -95,7 +134,7 @@ export function ExpenseForm({
   const today = todayIn(me.tenant.timezone);
 
   return (
-    <form method="post" onSubmit={(e) => void handle(e)} className="space-y-5">
+    <form ref={form} method="post" onChange={recheck} onSubmit={(e) => void handle(e)} className="space-y-5">
       <ErrorBanner message={error} />
       <div className="grid gap-5 sm:grid-cols-2">
         <Field label="Date">
@@ -176,6 +215,7 @@ export function ExpenseForm({
           <Input name="receipt" type="file" accept="image/jpeg,image/png,image/heic,application/pdf,.heic" />
         </Field>
       )}
+      <div aria-live="polite"><Breaches items={breaches} draft /></div>
       <div className="flex gap-3">
         <Button type="submit" disabled={busy}>
           {busy ? 'Saving…' : submitLabel}

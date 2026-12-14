@@ -18,6 +18,7 @@ const NAV: { href: string; label: string; roles?: Role[]; only?: 'approves' | 's
   { href: '/admin/people', label: 'People', roles: ['ADMIN', 'AUDITOR'] },
   { href: '/admin/organization', label: 'Organization', roles: ['ADMIN', 'AUDITOR'] },
   { href: '/admin/approvals', label: 'Approval rules', roles: ['ADMIN', 'AUDITOR'] },
+  { href: '/admin/policies', label: 'Spending rules', roles: ['ADMIN', 'AUDITOR'] },
   { href: '/admin/audit', label: 'Audit log', roles: ['ADMIN', 'AUDITOR'] },
 ];
 

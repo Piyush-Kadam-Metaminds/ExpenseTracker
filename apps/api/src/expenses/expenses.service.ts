@@ -1,20 +1,21 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
+import { ApprovalStepStatus, ExpenseAction, ExpenseStatus, PolicyEffect, Prisma, Role, UserStatus } from '@prisma/client';
 import { buildChain } from '../approvals/approval-routing';
 import { activeFinanceIds, chainCanFinish, CoverageStep } from '../approvals/finance-coverage';
-import { addBudgetStep, assertNotBlocked, budgetStep, needsFinance, nobodyInFinance } from '../budgets/budget-control';
-import { BudgetRow, budgetNames, budgetsOver } from '../budgets/budget-usage';
+import { addFinanceReview, assertNotBlocked, financeStep, needsFinance, nobodyInFinance, Reasons } from '../budgets/budget-control';
+import { budgetNames, budgetsOver } from '../budgets/budget-usage';
 import { BudgetsService } from '../budgets/budgets.service';
 import { AuthUser } from '../common/auth-user';
-import { isRealDate, toDateString, todayIn } from '../common/dates';
+import { fromDateString, isRealDate, toDateString, todayIn } from '../common/dates';
 import { assertGst, GstDetails } from '../common/gst';
 import { FILERS } from '../common/roles';
 import { QueueTimeout, serializable } from '../common/serializable';
 import { cannotCover, delegatorsCoveredBy, hasOtherStep, inForceToday, StepParty } from '../delegations/active-delegations';
 import { NotificationsService } from '../notifications/notifications.service';
-import { checkDetails, Details, detailsOf, fieldsOf, missingDetails } from '../org/category-fields';
+import { checkDetails, Details, detailsOf, fieldsOf, missingDetails, usableDetails } from '../org/category-fields';
+import { breachesOf, brokenRules, needsSignOff } from '../policies/policy-check';
 import { PrismaService } from '../prisma/prisma.service';
-import { BulkApproveDto, CreateExpenseDto, ExpenseView, GstDto, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
+import { BulkApproveDto, CheckExpenseDto, CreateExpenseDto, ExpenseView, GstDto, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
 import { liveLink } from './live-link';
 
 /** Statuses in which the owner may still edit, attach receipts, delete or (re)submit. */
@@ -34,6 +35,7 @@ const LIST_SELECT = {
   billable: true,
   submittedAt: true,
   updatedAt: true,
+  policyFlags: true,
   category: { select: { id: true, name: true } },
   project: { select: { id: true, code: true, name: true } },
   user: { select: { id: true, name: true } },
@@ -149,8 +151,10 @@ export class ExpensesService {
       ]),
     );
     return {
-      items: items.map(({ payout, ...e }) => ({
+      items: items.map(({ payout, policyFlags, ...e }) => ({
         ...e,
+        // How many spending rules it broke when it was submitted. A draft is checked when it is opened.
+        brokenRules: EDITABLE.includes(e.status) ? 0 : breachesOf({ policyFlags }).length,
         expenseDate: toDateString(e.expenseDate),
         expectedPayDate: e.status === ExpenseStatus.SCHEDULED && payout ? toDateString(payout.batch.payDate) : null,
       })),
@@ -178,25 +182,50 @@ export class ExpensesService {
       (this.isCurrentApprover(actor, expense)
         ? !hasOtherStep(actor.id, steps)
         : covered.some((d) => d.id === expense.approverId) && !cannotCover(actor.id, steps));
-    const { payout, ...claim } = expense;
+    const { payout, policyFlags, ...claim } = expense;
+    const canEdit = expense.userId === actor.id && EDITABLE.includes(expense.status) && actor.roles.some((r) => FILERS.includes(r));
     const payable = this.canPay(actor, expense) && !payout;
     return {
       ...claim,
       expenseDate: toDateString(expense.expenseDate),
       missingDetails: missingDetails(fieldsOf(expense.category), detailsOf(expense)),
+      // As things stand now while the owner can still change it, and else as it was submitted.
+      breaches: canEdit ? await this.prisma.$transaction((tx) => brokenRules(tx, { ...expense, details: detailsOf(expense) })) : breachesOf({ policyFlags }),
       batch: payout && { ...payout.batch, payDate: toDateString(payout.batch.payDate) },
       coveredBy: await this.coveredBy(expense, steps),
       // Only for a waiting claim, and only to people deciding it or who see every budget anyway.
       budgets: expense.status === ExpenseStatus.SUBMITTED && (canDecide || this.isOrgWide(actor)) ? await this.budgets.impact(expense) : [],
       permissions: {
-        canEdit:
-          expense.userId === actor.id && EDITABLE.includes(expense.status) && actor.roles.some((r) => FILERS.includes(r)),
+        canEdit,
         canDecide,
         canSchedule: payable && expense.status === ExpenseStatus.APPROVED,
         canEditGst: this.canPay(actor, expense) && SETTLED.includes(expense.status) && expense.currency === 'INR',
         canPay: payable && (expense.status === ExpenseStatus.APPROVED || expense.status === ExpenseStatus.SCHEDULED),
       },
     };
+  }
+
+  /** For the form: the spending rules a claim would break as it is filled in so far. */
+  async check(actor: AuthUser, dto: CheckExpenseDto) {
+    if (!isRealDate(dto.expenseDate)) throw new BadRequestException('expenseDate is not a real date');
+    const { tenantId } = actor;
+    const category = await this.prisma.expenseCategory.findFirst({ where: { id: dto.categoryId, tenantId }, select: { fields: true } });
+    if (!category) throw new BadRequestException('Category not found');
+    const breaches = await this.prisma.$transaction((tx) =>
+      brokenRules(tx, {
+        id: dto.id,
+        tenantId,
+        userId: actor.id,
+        expenseDate: fromDateString(dto.expenseDate),
+        merchant: dto.merchant ?? '',
+        amount: new Prisma.Decimal(dto.amount.toFixed(2)),
+        categoryId: dto.categoryId,
+        subcategoryId: dto.subcategoryId ?? null,
+        projectId: dto.projectId ?? null,
+        details: usableDetails(fieldsOf(category), dto.details ?? {}),
+      }),
+    );
+    return { breaches };
   }
 
   async create(actor: AuthUser, dto: CreateExpenseDto) {
@@ -353,12 +382,15 @@ export class ExpensesService {
       }
       const missing = missingDetails(fieldsOf(category), detailsOf(expense));
       if (missing.length > 0) throw new BadRequestException(`Fill in before submitting: ${missing.join(', ')}`);
+      const breaches = await brokenRules(tx, { ...expense, details: detailsOf(expense) });
+      const blocking = breaches.filter((b) => b.effect === PolicyEffect.BLOCK);
+      if (blocking.length > 0) throw new BadRequestException(`This claim breaks a spending rule, so it cannot be submitted. ${blocking.map((b) => b.message).join(' ')}`);
       // Fixed here, so a claim cannot leave its department's budget by clearing the department.
       const departmentId = expense.departmentId ?? expense.user.departmentId;
       const over = await budgetsOver(tx, { ...expense, departmentId });
       assertNotBlocked(over);
       const chain = await buildChain(tx, { ...expense, departmentId });
-      await addBudgetStep(tx, expense, chain, over);
+      await addFinanceReview(tx, expense, chain, { over: needsFinance(over), breaches: needsSignOff(breaches) });
       const now = new Date();
       // A resubmitted claim gets a fresh chain; earlier rounds stay in the history.
       await tx.expenseApproval.deleteMany({ where: { expenseId: id, tenantId: actor.tenantId } });
@@ -380,6 +412,7 @@ export class ExpensesService {
           currentStep: chain.first.position,
           submittedAt: now,
           decidedAt: null,
+          policyFlags: breaches as unknown as Prisma.InputJsonValue,
         },
       });
       const routed = chain.ruleName
@@ -389,7 +422,8 @@ export class ExpensesService {
             .join(' → ')}`
         : undefined;
       const overBudget = over.length > 0 ? `Over the ${budgetNames(over)} budget` : undefined;
-      const notes = [routed, overBudget].filter(Boolean).join('\n') || undefined;
+      const broken = breaches.length > 0 ? `Breaks ${breaches.length === 1 ? 'a spending rule' : `${breaches.length} spending rules`}: ${breaches.map((b) => b.message).join(' ')}` : undefined;
+      const notes = [routed, overBudget, broken].filter(Boolean).join('\n') || undefined;
       await this.log(tx, actor, id, ExpenseAction.SUBMITTED, expense.status, ExpenseStatus.SUBMITTED, notes);
     });
     await this.notifications.expenseChanged(actor, id, ExpenseAction.SUBMITTED);
@@ -578,6 +612,10 @@ export class ExpensesService {
       // Finance approving a claim that is over budget is the extra approval such a budget asks for.
       const signedOff = inFinance ? extra.map((b) => b.id) : [];
       let sentToFinance = false;
+      const toSignOff = to === ExpenseStatus.APPROVED ? needsSignOff(breachesOf(expense)) : [];
+      if (toSignOff.length > 0 && inFinance && seen) {
+        throw new ConflictException('This claim breaks a spending rule that finance signs off. Open it to approve it.');
+      }
       if (signedOff.length > 0 && seen) {
         throw new ConflictException(`This claim goes over the ${budgetNames(extra)} budget. Open it to approve it.`);
       }
@@ -586,8 +624,12 @@ export class ExpensesService {
         // Approving one budget's overrun says nothing about another that filled up since.
         const cleared = new Set([...signedOff, ...steps.filter((step) => step.status === ApprovalStepStatus.APPROVED).flatMap((step) => step.overBudgetIds)]);
         const open = extra.filter((b) => !cleared.has(b.id));
-        if (open.length > 0) {
-          next = await this.addFinanceStep(tx, actor, expense, steps, current.id, open);
+        // The step for a spending rule can have left finance since: handed on when it waited too long, or decided by a stand-in.
+        const finance = toSignOff.length > 0 && !inFinance ? await activeFinanceIds(tx, actor.tenantId) : [];
+        const byFinance = inFinance || steps.some((step) => step.status === ApprovalStepStatus.APPROVED && (step.awaitingRole === Role.FINANCE || finance.includes(step.decidedById!)));
+        const reasons: Reasons = { over: open, breaches: byFinance ? [] : toSignOff };
+        if (reasons.over.length + reasons.breaches.length > 0) {
+          next = await this.addFinanceStep(tx, actor, expense, steps, current.id, reasons);
           sentToFinance = true;
         }
       }
@@ -630,7 +672,7 @@ export class ExpensesService {
       ]
         .filter(Boolean)
         .join(', ');
-      const budgetNote = over.length > 0 && `Over the ${budgetNames(over)} budget${sentToFinance ? ', so finance must approve it too' : ''}`;
+      const budgetNote = over.length > 0 && `Over the ${budgetNames(over)} budget${sentToFinance && needsFinance(over).length > 0 ? ', so finance must approve it too' : ''}`;
       const text = [[where, comment].filter(Boolean).join(': '), seen?.via && `Approved from ${seen.via}`, budgetNote].filter(Boolean).join('\n') || undefined;
       await this.log(tx, actor, id, action, ExpenseStatus.SUBMITTED, finalStatus, text);
       finished = finalStatus === ExpenseStatus.APPROVED;
@@ -641,7 +683,7 @@ export class ExpensesService {
 
   /**
    * Adds a finance step to a claim whose last approver is not in finance, when the budget filled
-   * up after it was submitted. Refused if nobody in finance could take it.
+   * up after it was submitted or a spending rule still needs finance. Refused if nobody in finance could take it.
    */
   private async addFinanceStep(
     tx: Tx,
@@ -649,12 +691,12 @@ export class ExpensesService {
     expense: { id: string; userId: string },
     steps: (CoverageStep & { id: string; position: number })[],
     currentId: string,
-    over: BudgetRow[],
+    reasons: Reasons,
   ) {
-    const step = { ...budgetStep(steps, over), status: ApprovalStepStatus.WAITING };
+    const step = { ...financeStep(steps, reasons), status: ApprovalStepStatus.WAITING };
     const after = steps.map((s) => (s.id === currentId ? { ...s, status: ApprovalStepStatus.APPROVED, decidedById: actor.id } : s));
     const claim = { userId: expense.userId, steps: [...after, { ...step, decidedById: null }] };
-    if (!chainCanFinish(claim, await activeFinanceIds(tx, actor.tenantId))) throw nobodyInFinance(over);
+    if (!chainCanFinish(claim, await activeFinanceIds(tx, actor.tenantId))) throw nobodyInFinance(reasons);
     return tx.expenseApproval.create({ data: { ...step, tenantId: actor.tenantId, expenseId: expense.id } });
   }
 

@@ -45,6 +45,7 @@ export interface ApprovalLinkView {
   };
   /** Why approving here would be refused: finance signs off an overrun in the app, or a budget has no room. */
   mustOpen: 'SIGN_OFF' | 'BLOCKED' | null;
+  brokenRules: { message: string; effect: PolicyEffect }[];
   overBudget: { name: string; control: BudgetControl; by: string }[];
 }
 export interface Delegation { id: string; startDate: string; endDate: string; delegator: Ref; delegate: Ref }
@@ -147,6 +148,8 @@ export interface Spend {
   previous: { from: string; to: string; total: string; count: number };
   awaiting: { total: string; count: number };
   times: { approvalHours: number | null; approvals: number; paymentHours: number | null; payments: number };
+  /** Claims of the total that broke a spending rule when they were submitted. */
+  outsideRules: number;
   overTime: { unit: 'day' | 'month'; points: SpendPoint[] };
   by: Record<SpendDimension, SpendBreakdown>;
   it: { id: string; code: string; name: string; vendors: SpendBreakdown }[];
@@ -177,6 +180,28 @@ export interface BudgetImpact {
   remainingAfter: string;
 }
 
+export type PolicyKind = 'CLAIM_LIMIT' | 'MONTH_LIMIT' | 'UNIT_LIMIT' | 'ONCE_A_MONTH' | 'PROJECT_REQUIRED' | 'APPROVED_MERCHANTS' | 'WEEKEND' | 'TOO_OLD';
+export type PolicyEffect = 'WARN' | 'EXTRA_APPROVAL' | 'BLOCK';
+export interface PolicyRule {
+  id: string;
+  kind: PolicyKind;
+  effect: PolicyEffect;
+  active: boolean;
+  categoryId: string | null;
+  category: (Ref & { active: boolean }) | null;
+  subcategoryId: string | null;
+  subcategory: (Ref & { active: boolean }) | null;
+  grade: string | null;
+  limit: string | null;
+  days: number | null;
+  fieldKey: string | null;
+  merchants: string[];
+  advice: string | null;
+  updatedAt: string;
+}
+/** A spending rule that a claim breaks. */
+export interface Breach { ruleId: string; kind: PolicyKind; effect: PolicyEffect; message: string }
+
 export interface ExpenseListItem {
   id: string;
   expenseDate: string;
@@ -192,6 +217,8 @@ export interface ExpenseListItem {
   approver: Ref | null;
   /** While it is in a payment batch that has not been paid yet. */
   expectedPayDate: string | null;
+  /** Spending rules it broke when it was submitted. */
+  brokenRules: number;
   _count: { receipts: number };
 }
 
@@ -232,6 +259,8 @@ export interface Expense {
   details: Details;
   /** Names of the fields still needed to submit. */
   missingDetails: string[];
+  /** Spending rules it breaks: as it stands while its owner can change it, else as it was submitted. */
+  breaches: Breach[];
   department: Ref | null;
   project: { id: string; code: string; name: string } | null;
   user: Ref & { email: string };

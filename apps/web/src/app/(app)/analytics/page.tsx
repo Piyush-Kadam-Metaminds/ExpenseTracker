@@ -2,15 +2,17 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BudgetLegend, BudgetMeter } from '@/components/budget-meter';
 import { Ranked, SpendOverTime } from '@/components/charts';
 import { LoadMore } from '@/components/load-more';
+import { PeriodPicker } from '@/components/period-picker';
 import { useSession } from '@/components/session';
-import { Button, Card, EmptyState, ErrorBanner, Input, PageHeader, Select, Spinner, StatusBadge } from '@/components/ui';
+import { Button, Card, EmptyState, ErrorBanner, PageHeader, Select, Spinner, StatusBadge } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
+import { download } from '@/lib/download';
 import { day, money } from '@/lib/format';
-import { isPeriod, PERIOD_LABEL, rangeOf, type Period, type Range } from '@/lib/period';
+import { isPeriod, rangeOf, type Period, type Range } from '@/lib/period';
 import type { AnalyticsClaim, Budget, Category, Department, Project, Spend, SpendDimension } from '@/lib/types';
 
 const PAGE = 25;
@@ -35,7 +37,7 @@ export default function AnalyticsPage() {
 }
 
 function Analytics() {
-  const { me } = useSession();
+  const { me, has } = useSession();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -138,20 +140,7 @@ function Analytics() {
       />
 
       <div ref={filters} tabIndex={-1} role="group" aria-label="Period and filters" className="mb-6 flex flex-wrap items-center gap-2 outline-none">
-        <Select
-          aria-label="Period"
-          className="!w-auto"
-          value={period}
-          onChange={(e) => {
-            const next = e.target.value as Period;
-            go({ period: next, from: next === 'custom' ? range.from : null, to: next === 'custom' ? range.to : null });
-          }}
-        >
-          {Object.entries(PERIOD_LABEL).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-        </Select>
-        {period === 'custom' && (
-          <Dates key={`${range.from} ${range.to}`} range={range} onChange={(r) => go({ from: r.from, to: r.to })} />
-        )}
+        <PeriodPicker period={period} range={range} onChange={go} />
         {(['category', 'department', 'project'] as const).map((d) => {
           const all = { category: 'All categories', department: 'All departments', project: 'All projects' }[d];
           const options = refs[d].map((r) => ({ id: r.id, name: d === 'project' ? `${(r as Project).code} ${r.name}` : r.name }));
@@ -183,6 +172,7 @@ function Analytics() {
             Clear filters
           </Button>
         )}
+        {me.tenant.baseCurrency === 'INR' && has('FINANCE', 'ADMIN', 'AUDITOR') && <Link href="/analytics/gst" className="ml-2 text-sm text-brand-700 hover:underline">GST input report</Link>}
         <label className="ml-auto flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={asTable} onChange={(e) => setAsTable(e.target.checked)} />
           Show as tables
@@ -238,27 +228,6 @@ function Analytics() {
         {complete && <Claims query={query} showEmployee={spend?.scope !== 'own'} />}
       </div>
     </>
-  );
-}
-
-/** Changes nothing until Show is pressed: typing a year passes through years like 0002. */
-function Dates({ range, onChange }: { range: Range; onChange: (range: Range) => void }) {
-  const [error, setError] = useState<string | null>(null);
-  function onSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = new FormData(e.currentTarget);
-    const [from, to] = [String(form.get('from')), String(form.get('to'))];
-    if (from > to) return setError('The first date must be on or before the second.');
-    setError(null);
-    onChange({ from, to });
-  }
-  return (
-    <form method="post" onSubmit={onSubmit} className="flex flex-wrap items-center gap-2">
-      <Input type="date" name="from" aria-label="From" className="!w-auto" defaultValue={range.from} min="2000-01-01" max="2099-12-31" required />
-      <Input type="date" name="to" aria-label="To" className="!w-auto" defaultValue={range.to} min="2000-01-01" max="2099-12-31" required />
-      <Button type="submit" variant="secondary">Show</Button>
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    </form>
   );
 }
 
@@ -439,24 +408,14 @@ function Downloads({ query }: { query: string }) {
   const { label, path, formats } = REPORT[report];
   useEffect(() => setError(null), [query]);
 
-  async function download(format: keyof typeof FORMAT) {
+  async function start(format: keyof typeof FORMAT) {
     if (busy) return;
     setBusy(`Preparing the ${label.toLowerCase()} as ${FORMAT[format]}…`);
     setError(null);
     try {
       const q = new URLSearchParams(query);
       if (report !== 'summary') q.set('report', report);
-      const res = await fetch(`/api/analytics/${path}.${format}?${q}`, { credentials: 'same-origin', cache: 'no-store' });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { message?: string | string[] } | null;
-        throw new Error(body?.message ? [body.message].flat().join('. ') : `The download failed (${res.status})`);
-      }
-      const url = URL.createObjectURL(await res.blob());
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${label.toLowerCase().replace(/ /g, '-')}-${q.get('from')}-to-${q.get('to')}.${format}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      await download(`/analytics/${path}.${format}?${q}`, `${label.toLowerCase().replace(/ /g, '-')}-${q.get('from')}-to-${q.get('to')}.${format}`);
     } catch (e) {
       setError(`${label}: ${errorMessage(e)}`);
     } finally {
@@ -479,7 +438,7 @@ function Downloads({ query }: { query: string }) {
           {Object.entries(REPORT).map(([key, r]) => <option key={key} value={key}>{r.label}</option>)}
         </Select>
         {formats.map((f) => (
-          <Button key={f} type="button" variant="secondary" className={busy ? 'opacity-50' : undefined} aria-disabled={busy !== null} aria-label={`Download ${label.toLowerCase()} as ${FORMAT[f]}`} onClick={() => void download(f)}>
+          <Button key={f} type="button" variant="secondary" className={busy ? 'opacity-50' : undefined} aria-disabled={busy !== null} aria-label={`Download ${label.toLowerCase()} as ${FORMAT[f]}`} onClick={() => void start(f)}>
             {FORMAT[f]}
           </Button>
         ))}

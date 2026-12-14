@@ -7,16 +7,19 @@ import { BudgetRow, budgetNames, budgetsOver } from '../budgets/budget-usage';
 import { BudgetsService } from '../budgets/budgets.service';
 import { AuthUser } from '../common/auth-user';
 import { isRealDate, toDateString, todayIn } from '../common/dates';
+import { assertGst, GstDetails } from '../common/gst';
 import { FILERS } from '../common/roles';
 import { QueueTimeout, serializable } from '../common/serializable';
 import { cannotCover, delegatorsCoveredBy, hasOtherStep, inForceToday, StepParty } from '../delegations/active-delegations';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { BulkApproveDto, CreateExpenseDto, ExpenseView, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
+import { BulkApproveDto, CreateExpenseDto, ExpenseView, GstDto, ListExpensesQuery, PayDto, UpdateExpenseDto } from './expenses.dto';
 import { liveLink } from './live-link';
 
 /** Statuses in which the owner may still edit, attach receipts, delete or (re)submit. */
 const EDITABLE: ExpenseStatus[] = [ExpenseStatus.DRAFT, ExpenseStatus.SENT_BACK];
+/** From here on the claim is settled, so finance may complete its GST details. */
+const SETTLED: ExpenseStatus[] = [ExpenseStatus.APPROVED, ExpenseStatus.SCHEDULED, ExpenseStatus.PAID];
 /** Roles that see every expense in their company. */
 const ORG_WIDE: Role[] = [Role.FINANCE, Role.ADMIN, Role.AUDITOR];
 
@@ -187,6 +190,7 @@ export class ExpensesService {
           expense.userId === actor.id && EDITABLE.includes(expense.status) && actor.roles.some((r) => FILERS.includes(r)),
         canDecide,
         canSchedule: payable && expense.status === ExpenseStatus.APPROVED,
+        canEditGst: this.canPay(actor, expense) && SETTLED.includes(expense.status) && expense.currency === 'INR',
         canPay: payable && (expense.status === ExpenseStatus.APPROVED || expense.status === ExpenseStatus.SCHEDULED),
       },
     };
@@ -195,6 +199,9 @@ export class ExpensesService {
   async create(actor: AuthUser, dto: CreateExpenseDto) {
     const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
     assertExpenseDate(dto.expenseDate, tenant.timezone);
+    const amount = new Prisma.Decimal(dto.amount.toFixed(2));
+    const gst = gstFrom(dto.gst);
+    assertGst(gst, amount, tenant);
     await this.assertRefs(actor.tenantId, dto.categoryId, dto.departmentId, dto.projectId);
 
     const owner = await this.prisma.user.findUniqueOrThrow({ where: { id: actor.id } });
@@ -206,7 +213,8 @@ export class ExpensesService {
           expenseDate: new Date(`${dto.expenseDate}T00:00:00Z`),
           merchant: dto.merchant,
           description: dto.description || null,
-          amount: new Prisma.Decimal(dto.amount.toFixed(2)),
+          amount,
+          ...gst,
           currency: tenant.baseCurrency,
           categoryId: dto.categoryId,
           departmentId: dto.departmentId ?? owner.departmentId,
@@ -223,10 +231,12 @@ export class ExpensesService {
 
   async update(actor: AuthUser, id: string, dto: UpdateExpenseDto) {
     const expense = await this.ownedEditable(actor, id);
-    if (dto.expenseDate) {
-      const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
-      assertExpenseDate(dto.expenseDate, tenant.timezone);
-    }
+    const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
+    if (dto.expenseDate) assertExpenseDate(dto.expenseDate, tenant.timezone);
+    const amount = typeof dto.amount === 'number' ? new Prisma.Decimal(dto.amount.toFixed(2)) : undefined;
+    const gst = dto.gst === undefined ? undefined : gstFrom(dto.gst);
+    // Also when only the amount changes, because the GST is part of it.
+    if (gst || amount) assertGst(gst ?? expense, amount ?? expense.amount, tenant);
     // A project closed after the expense was filed stays valid on that expense.
     await this.assertRefs(
       actor.tenantId,
@@ -237,12 +247,21 @@ export class ExpensesService {
 
     await this.prisma.$transaction(async (tx) => {
       const res = await tx.expense.updateMany({
-        where: { id, tenantId: actor.tenantId, userId: actor.id, status: { in: EDITABLE } },
+        where: {
+          id,
+          tenantId: actor.tenantId,
+          userId: actor.id,
+          status: { in: EDITABLE },
+          // The half of the GST check that was read before this must still be what is stored.
+          ...(amount && !gst && { cgst: expense.cgst, sgst: expense.sgst, igst: expense.igst }),
+          ...(gst && !amount && { amount: expense.amount }),
+        },
         data: {
           expenseDate: dto.expenseDate ? new Date(`${dto.expenseDate}T00:00:00Z`) : undefined,
           merchant: dto.merchant,
           description: dto.description === undefined ? undefined : dto.description || null,
-          amount: dto.amount === undefined ? undefined : new Prisma.Decimal(dto.amount.toFixed(2)),
+          amount,
+          ...gst,
           categoryId: dto.categoryId,
           departmentId: dto.departmentId,
           projectId: dto.projectId,
@@ -250,8 +269,29 @@ export class ExpensesService {
           paymentMode: dto.paymentMode,
         },
       });
-      if (res.count !== 1) throw new ConflictException('This expense can no longer be edited');
+      if (res.count !== 1) throw new ConflictException('This expense was changed or submitted a moment ago. Open it again to see how it stands');
       await this.log(tx, actor, id, ExpenseAction.UPDATED, expense.status, expense.status);
+    });
+    return this.get(actor, id);
+  }
+
+  /**
+   * Finance completes or corrects the GST details of a settled claim, from its receipt. What is paid
+   * and which budget it counts towards stay the same, and the history keeps what it was before.
+   */
+  async updateGst(actor: AuthUser, id: string, dto: GstDto) {
+    const gst = gstFrom(dto);
+    await this.prisma.$transaction(async (tx) => {
+      const expense = await tx.expense.findFirst({ where: { id, tenantId: actor.tenantId }, include: { tenant: { select: { baseCurrency: true, gstin: true } } } });
+      if (!expense || !this.isOrgWide(actor)) throw new NotFoundException('Expense not found');
+      if (!this.canPay(actor, expense)) throw new ForbiddenException('Someone else in finance must change the GST details of your own claim');
+      if (!SETTLED.includes(expense.status)) throw new ConflictException('GST details can be changed here once the claim is approved');
+      assertGst(gst, expense.amount, expense.tenant);
+      const [before, after] = [gstText(expense), gstText(gst)];
+      if (before === after) return;
+      const res = await tx.expense.updateMany({ where: { id, tenantId: actor.tenantId, status: expense.status, updatedAt: expense.updatedAt }, data: gst });
+      if (res.count !== 1) throw new ConflictException('This expense was changed a moment ago. Open it again and retry');
+      await this.log(tx, actor, id, ExpenseAction.UPDATED, expense.status, expense.status, `GST details: ${after}. Before: ${before}.`);
     });
     return this.get(actor, id);
   }
@@ -736,4 +776,18 @@ function assertExpenseDate(date: string, timezone: string) {
 
 function humanStatus(s: ExpenseStatus): string {
   return s.toLowerCase().replace('_', ' ');
+}
+
+function gstFrom(dto: GstDto | null | undefined): GstDetails {
+  const tax = (value?: number | null) => new Prisma.Decimal((value ?? 0).toFixed(2));
+  return { supplierGstin: dto?.supplierGstin ?? null, invoiceNumber: dto?.invoiceNumber ?? null, cgst: tax(dto?.cgst), sgst: tax(dto?.sgst), igst: tax(dto?.igst) };
+}
+
+function gstText(g: GstDetails): string {
+  const parts = [
+    g.supplierGstin && `supplier ${g.supplierGstin}`,
+    g.invoiceNumber && `invoice ${g.invoiceNumber}`,
+    ...(['cgst', 'sgst', 'igst'] as const).map((tax) => g[tax].gt(0) && `${tax.toUpperCase()} ${g[tax].toFixed(2)}`),
+  ].filter(Boolean);
+  return parts.join(', ') || 'none';
 }

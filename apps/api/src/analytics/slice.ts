@@ -7,8 +7,8 @@ import { NONE, SliceQuery } from './analytics.dto';
 type Tx = Prisma.TransactionClient;
 
 /** Spend is what was approved, whether or not it has been paid yet. The same rule as budgets. */
-const SPENT: ExpenseStatus[] = [ExpenseStatus.APPROVED, ExpenseStatus.SCHEDULED, ExpenseStatus.PAID];
-const ORG_WIDE: Role[] = [Role.FINANCE, Role.ADMIN, Role.AUDITOR];
+export const SPENT: ExpenseStatus[] = [ExpenseStatus.APPROVED, ExpenseStatus.SCHEDULED, ExpenseStatus.PAID];
+export const ORG_WIDE: Role[] = [Role.FINANCE, Role.ADMIN, Role.AUDITOR];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_DAYS = 5 * 366;
 const FIRST_DAY = '2000-01-01';

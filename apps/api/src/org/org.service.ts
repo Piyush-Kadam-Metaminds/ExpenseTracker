@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, UserStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateDepartmentDto, CreateProjectDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
+import { CreateDepartmentDto, CreateProjectDto, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 
-const COMPANY_SELECT = { id: true, name: true, approvalSlaHours: true, emailApprovals: true } satisfies Prisma.TenantSelect;
+const COMPANY_SELECT = { id: true, name: true, approvalSlaHours: true, emailApprovals: true, gstin: true } satisfies Prisma.TenantSelect;
+const CATEGORY_SELECT = { id: true, code: true, name: true, receiptRequiredAbove: true, gstCredit: true } satisfies Prisma.ExpenseCategorySelect;
 
 @Injectable()
 export class OrgService {
@@ -19,7 +20,7 @@ export class OrgService {
       if (dto.emailApprovals === false) await tx.approvalLink.deleteMany({ where: { tenantId } });
       return tx.tenant.update({
         where: { id: tenantId },
-        data: { approvalSlaHours: dto.approvalSlaHours, emailApprovals: dto.emailApprovals },
+        data: { approvalSlaHours: dto.approvalSlaHours, emailApprovals: dto.emailApprovals, gstin: dto.gstin },
         select: COMPANY_SELECT,
       });
     });
@@ -65,8 +66,13 @@ export class OrgService {
     return this.prisma.expenseCategory.findMany({
       where: { tenantId, active: true },
       orderBy: { name: 'asc' },
-      select: { id: true, code: true, name: true, receiptRequiredAbove: true },
+      select: CATEGORY_SELECT,
     });
+  }
+
+  async updateCategory(tenantId: string, id: string, dto: UpdateCategoryDto) {
+    await this.exists(this.prisma.expenseCategory.findFirst({ where: { id, tenantId } }), 'Category');
+    return this.prisma.expenseCategory.update({ where: { id }, data: { gstCredit: dto.gstCredit }, select: CATEGORY_SELECT });
   }
 
   private async assertActivePerson(tenantId: string, userId: string) {

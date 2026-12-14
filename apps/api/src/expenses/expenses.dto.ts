@@ -12,6 +12,7 @@ import {
   IsISO8601,
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -22,10 +23,40 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import { IsGstin } from '../common/gst';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const MAX_AMOUNT = 10_000_000;
+
+/** Empty text means the same as leaving it out. */
+const upperOrNull = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() || null : value);
+const IsTax = () => (target: object, key: string) => {
+  IsOptional()(target, key);
+  IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false })(target, key);
+  Min(0)(target, key);
+  Max(MAX_AMOUNT)(target, key);
+};
+
+/** What the supplier's tax invoice says. Sent as a whole: whatever is left out is cleared. */
+export class GstDto {
+  @IsOptional() @Transform(upperOrNull) @IsGstin()
+  supplierGstin?: string | null;
+
+  /** The law allows 16 characters. */
+  @IsOptional() @Transform(upperOrNull) @Matches(/^[^\s\p{C}][^\p{C}]*$/u, { message: 'The invoice number has characters that cannot be used' }) @MaxLength(16, { message: 'An invoice number has at most 16 characters' })
+  invoiceNumber?: string | null;
+
+  @IsTax()
+  cgst?: number;
+
+  /** Or UTGST, in a union territory. */
+  @IsTax()
+  sgst?: number;
+
+  @IsTax()
+  igst?: number;
+}
 
 export class CreateExpenseDto {
   @Matches(DATE, { message: 'expenseDate must be YYYY-MM-DD' })
@@ -54,6 +85,9 @@ export class CreateExpenseDto {
 
   @IsEnum(PaymentMode)
   paymentMode: PaymentMode;
+
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => GstDto)
+  gst?: GstDto | null;
 }
 
 /** Every field optional; send null for departmentId or projectId to clear it. */
@@ -84,6 +118,10 @@ export class UpdateExpenseDto {
 
   @IsOptional() @IsEnum(PaymentMode)
   paymentMode?: PaymentMode;
+
+  /** Null clears the GST details. */
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => GstDto)
+  gst?: GstDto | null;
 }
 
 export class CommentDto {

@@ -52,3 +52,27 @@ export class ClaimsQuery extends SliceQuery {
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(1_000_000)
   offset?: number;
 }
+
+export const CREDITS = ['READY', 'CHECK', 'NO_CREDIT'] as const;
+export type Credit = (typeof CREDITS)[number];
+
+export class GstFileQuery {
+  /** Expense dates, both included. */
+  @Matches(DATE, { message: 'from must be YYYY-MM-DD' })
+  from: string;
+
+  @Matches(DATE, { message: 'to must be YYYY-MM-DD' })
+  to: string;
+}
+
+export class GstQuery extends GstFileQuery {
+  /** Which claims to list. The totals always cover all of them. */
+  @IsOptional() @IsIn([...CREDITS, 'NO_DETAILS'])
+  credit?: Credit | 'NO_DETAILS';
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100)
+  limit?: number;
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(1_000_000)
+  offset?: number;
+}

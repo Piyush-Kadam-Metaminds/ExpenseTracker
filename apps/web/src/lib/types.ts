@@ -42,7 +42,7 @@ export interface ApprovalLinkView {
     department: string | null;
     project: string | null;
     receipts: number;
-    missingReceiptReason: string | null;
+    missingReceiptReason: string | null; billedNote: BilledNote | null;
   };
   /** Why approving here would be refused: finance signs off an overrun in the app, or a budget has no room. */
   mustOpen: 'SIGN_OFF' | 'BLOCKED' | null;
@@ -203,12 +203,19 @@ export interface PolicyRule {
 /** A spending rule that a claim breaks. */
 export interface Breach { ruleId: string; kind: PolicyKind; effect: PolicyEffect; message: string }
 
+/** Where a converted amount comes from. `look`: it should be compared with the bill. */
+export interface BilledNote { text: string; byRate: boolean; look: boolean }
+
 export interface ExpenseListItem {
   id: string;
   expenseDate: string;
   merchant: string;
   amount: string;
   currency: string;
+  /** Set when the bill is in another currency; `amount` is always in the company's. */
+  billedAmount: string | null;
+  billedCurrency: string | null;
+  billedNote: BilledNote | null;
   status: ExpenseStatus;
   billable: boolean;
   submittedAt: string | null;
@@ -266,6 +273,10 @@ export interface Expense {
   description: string | null;
   amount: string;
   currency: string;
+  /** Set when the bill is in another currency; `amount` is always in the company's. */
+  billedAmount: string | null;
+  billedCurrency: string | null;
+  billedNote: BilledNote | null;
   status: ExpenseStatus;
   billable: boolean;
   paymentMode: PaymentMode;

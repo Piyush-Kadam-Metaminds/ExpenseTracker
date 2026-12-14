@@ -1,0 +1,101 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { api } from '@/lib/api';
+import { money } from '@/lib/format';
+import type { Expense } from '@/lib/types';
+import { Field, Input, Select } from './ui';
+
+/** Bills that people in an Indian IT company see most, before all the others. */
+const COMMON = ['USD', 'EUR', 'GBP', 'AED', 'SGD', 'INR'];
+
+export interface AmountValues {
+  /** In the company's currency. Null when the day's rate decides. */
+  amount: number | null;
+  billed: { currency: string; amount: number } | null;
+}
+
+const numberFrom = (f: FormData, name: string) => Number((f.get(name) as string | null) ?? '') || 0;
+
+/** What the fields say now. */
+export function amountsFrom(f: FormData): AmountValues {
+  const currency = f.get('currency') as string;
+  if (!currency) return { amount: numberFrom(f, 'amount'), billed: null };
+  return { amount: numberFrom(f, 'amount') || null, billed: { currency, amount: numberFrom(f, 'billedAmount') } };
+}
+
+/** The amount in the company's currency, as far as it is known: typed, or the bill's at the day's rate. */
+export const baseAmount = (f: FormData) => numberFrom(f, 'amount') || numberFrom(f, 'converted');
+
+/**
+ * The bill's currency and amount. For another currency than the company's it shows what the bill comes to at
+ * the rate of `date`, and lets the person enter what they paid instead.
+ */
+export function AmountFields({ base, date, initial, onRate }: { base: string; date: string; initial?: Expense; onRate: () => void }) {
+  const [currency, setCurrency] = useState(initial?.billedCurrency ?? '');
+  const [billed, setBilled] = useState(initial?.billedAmount ?? '');
+  const [paid, setPaid] = useState(initial && (!initial.billedCurrency || !initial.billedNote?.byRate) ? initial.amount : '');
+  // Undefined while it is being asked for.
+  const [rate, setRate] = useState<string | null | undefined>(undefined);
+  const names = useMemo(() => new Intl.DisplayNames('en', { type: 'currency' }), []);
+  const currencies = useMemo(() => Intl.supportedValuesOf('currency').filter((c) => c !== base && !COMMON.includes(c)), [base]);
+
+  useEffect(() => {
+    setRate(undefined);
+    if (!currency || !date) return;
+    let stale = false;
+    api<{ rate: string | null }>(`/expenses/rate?currency=${currency}&date=${date}`)
+      .then((r) => !stale && setRate(r.rate))
+      .catch(() => !stale && setRate(null));
+    return () => {
+      stale = true;
+    };
+  }, [currency, date]);
+
+  const converted = currency && rate && Number(billed) > 0 ? (Math.round(Number(billed) * Number(rate) * 100) / 100).toFixed(2) : '';
+  // The spending rules look at the converted amount, which comes after the last key was pressed.
+  useEffect(onRate, [converted, onRate]);
+
+  const option = (c: string) => <option key={c} value={c}>{c} · {names.of(c)}</option>;
+  return (
+    <>
+      <Field label="Currency on the bill">
+        <Select
+          name="currency"
+          value={currency}
+          onChange={(e) => {
+            setCurrency(e.target.value);
+            // What was typed was in another currency.
+            if (!currency) setBilled(paid);
+            else if (!e.target.value) setBilled('');
+            setPaid('');
+          }}
+        >
+          <option value="">{base} · {names.of(base)}</option>
+          {COMMON.filter((c) => c !== base).map(option)}
+          <optgroup label="All others">{currencies.map(option)}</optgroup>
+        </Select>
+      </Field>
+      {currency && (
+        <Field label={`Amount on the bill (${currency})`}>
+          <Input name="billedAmount" type="number" inputMode="decimal" required min="0.001" max="10000000000" step="0.001" value={billed} onChange={(e) => setBilled(e.target.value)} />
+        </Field>
+      )}
+      <Field
+        label={currency ? `What you paid in ${base}${rate === null ? '' : ' (if you know it)'}` : `Amount (${base})`}
+        hint={
+          !currency
+            ? undefined
+            : rate === undefined
+              ? 'Looking up the exchange rate…'
+              : rate === null
+                ? `There is no exchange rate for this day, so enter what your card or bank statement says.`
+                : `From your card or bank statement. Leave it empty to use the day's rate${converted ? `: ${money(converted, base)}` : ''} (1 ${currency} = ${rate} ${base}, from central banks).`
+        }
+      >
+        <Input name="amount" type="number" inputMode="decimal" required={!currency || rate === null} min="0.01" max="10000000" step="0.01" value={paid} onChange={(e) => setPaid(e.target.value)} />
+      </Field>
+      <input type="hidden" name="converted" value={converted} />
+    </>
+  );
+}

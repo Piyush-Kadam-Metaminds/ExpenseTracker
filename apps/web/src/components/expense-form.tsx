@@ -4,17 +4,17 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { PAYMENT_MODE_LABEL, todayIn } from '@/lib/format';
 import type { Breach, Category, Department, Details, Expense, ExpenseReportSummary, PaymentMode, Project, ReportRef } from '@/lib/types';
+import { AmountFields, amountsFrom, baseAmount, type AmountValues } from './amount-fields';
 import { Breaches } from './breaches';
 import { DetailFields, detailsFrom } from './detail-fields';
 import { GstFields, gstFrom, hasGst, type GstValues } from './gst-fields';
 import { useSession } from './session';
 import { Button, ErrorBanner, Field, Input, Select, Spinner, Textarea } from './ui';
 
-export interface ExpenseFormValues {
+export interface ExpenseFormValues extends AmountValues {
   expenseDate: string;
   merchant: string;
   description: string;
-  amount: number;
   categoryId: string;
   subcategoryId: string | null;
   details: Details;
@@ -52,6 +52,7 @@ export function ExpenseForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [categoryId, setCategoryId] = useState(initial?.categoryId ?? '');
+  const [date, setDate] = useState(initial?.expenseDate ?? todayIn(me.tenant.timezone));
   // Starts as the category says, until the person decides.
   const [billable, setBillable] = useState<boolean | null>(initial?.billable ?? null);
   const category = categories?.find((c) => c.id === categoryId);
@@ -88,7 +89,7 @@ export function ExpenseForm({
       if (!form.current) return;
       const f = new FormData(form.current);
       const text = (name: string) => ((f.get(name) as string | null) ?? '').trim();
-      const amount = Number(text('amount'));
+      const amount = baseAmount(f);
       if (!text('categoryId') || !text('expenseDate') || !(amount > 0)) return show([]);
       api<{ breaches: Breach[] }>('/expenses/check', {
         body: {
@@ -126,7 +127,7 @@ export function ExpenseForm({
           expenseDate: String(f.get('expenseDate')),
           merchant: String(f.get('merchant')),
           description: String(f.get('description') ?? ''),
-          amount: Number(f.get('amount')),
+          ...amountsFrom(f),
           categoryId,
           subcategoryId: (f.get('subcategoryId') as string) || null,
           details: detailsFrom(category?.fields ?? [], f),
@@ -154,11 +155,9 @@ export function ExpenseForm({
       <ErrorBanner message={error} />
       <div className="grid gap-5 sm:grid-cols-2">
         <Field label="Date">
-          <Input name="expenseDate" type="date" required max={today} defaultValue={initial?.expenseDate ?? today} />
+          <Input name="expenseDate" type="date" required max={today} value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
-        <Field label={`Amount (${me.tenant.baseCurrency})`}>
-          <Input name="amount" type="number" inputMode="decimal" required min="0.01" max="10000000" step="0.01" defaultValue={initial?.amount} />
-        </Field>
+        <AmountFields base={me.tenant.baseCurrency} date={date} initial={initial} onRate={recheck} />
         <Field label="Merchant">
           <Input name="merchant" required maxLength={120} placeholder="e.g. Uber, AWS, Croma" defaultValue={initial?.merchant} />
         </Field>

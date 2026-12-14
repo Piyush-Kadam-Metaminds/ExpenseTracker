@@ -1,7 +1,8 @@
 import type { BudgetControl, BudgetPeriod, ExpenseStatus, PaymentBatchStatus, PaymentMode, PayoutMode, PolicyEffect, PolicyKind } from './types';
 
-export function money(amount: string | number, currency: string): string {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(Number(amount));
+/** A bill in another currency can have three decimals, as in Kuwait. */
+export function money(amount: string | number, currency: string, decimals = 2): string {
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: decimals }).format(Number(amount));
 }
 
 /** Short amounts for axes: ₹50K, ₹12L, ₹3Cr. The browser's own Indian short form writes thousands as T. */

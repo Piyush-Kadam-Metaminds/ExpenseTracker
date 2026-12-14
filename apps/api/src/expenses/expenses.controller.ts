@@ -4,7 +4,7 @@ import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
 import { FILERS } from '../common/roles';
 import { ReceiptsService } from '../receipts/receipts.service';
-import { BulkApproveDto, CheckExpenseDto, CommentDto, CreateExpenseDto, GstDto, ListExpensesQuery, MissingReceiptDto, OptionalCommentDto, PayDto, UpdateExpenseDto } from './expenses.dto';
+import { BulkApproveDto, CheckExpenseDto, CommentDto, CreateExpenseDto, GstDto, ListExpensesQuery, MissingReceiptDto, OptionalCommentDto, PayDto, RateQuery, UpdateExpenseDto } from './expenses.dto';
 import { ExpensesService } from './expenses.service';
 
 @Controller('expenses')
@@ -17,6 +17,13 @@ export class ExpensesController {
   @Get()
   list(@CurrentUser() u: AuthUser, @Query() q: ListExpensesQuery) {
     return this.expenses.list(u, q);
+  }
+
+  /** What one unit of a currency was worth in the company's own on a day. */
+  @Get('rate')
+  @Roles(...FILERS)
+  rate(@CurrentUser() u: AuthUser, @Query() q: RateQuery) {
+    return this.expenses.rate(u, q);
   }
 
   @Get(':id')

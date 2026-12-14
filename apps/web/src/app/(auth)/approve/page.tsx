@@ -89,6 +89,7 @@ export default function ApproveFromEmailPage() {
             </div>
             <dl className="divide-y divide-slate-100 text-sm">
               <Detail label="Date">{day(claim.expenseDate)}</Detail>
+              {claim.billedNote && <Detail label="Bill">{claim.billedNote.text}</Detail>}
               <Detail label="Category">{claim.category}</Detail>
               {claim.department && <Detail label="Department">{claim.department}</Detail>}
               {claim.project && <Detail label="Project">{claim.project}</Detail>}

@@ -86,6 +86,23 @@ export class CheckExpenseDto {
   details?: Record<string, unknown>;
 }
 
+/** The bill, when it is in another currency than the company's. */
+export class BilledDto {
+  @IsString() @Matches(/^[A-Z]{3}$/, { message: 'currency must be a 3-letter ISO code' })
+  currency: string;
+
+  @IsNumber({ maxDecimalPlaces: 3, allowNaN: false, allowInfinity: false }) @Min(0.001) @Max(10_000_000_000)
+  amount: number;
+}
+
+export class RateQuery {
+  @Matches(/^[A-Z]{3}$/, { message: 'currency must be a 3-letter ISO code' })
+  currency: string;
+
+  @Matches(DATE, { message: 'date must be YYYY-MM-DD' })
+  date: string;
+}
+
 export class CreateExpenseDto {
   @Matches(DATE, { message: 'expenseDate must be YYYY-MM-DD' })
   expenseDate: string;
@@ -96,8 +113,12 @@ export class CreateExpenseDto {
   @IsOptional() @Transform(trim) @IsString() @MaxLength(1000)
   description?: string;
 
-  @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false }) @Min(0.01) @Max(MAX_AMOUNT)
-  amount: number;
+  /** In the company's currency. May be left out with `billed`: then it follows from the day's exchange rate. */
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false }) @Min(0.01) @Max(MAX_AMOUNT)
+  amount?: number | null;
+
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => BilledDto)
+  billed?: BilledDto | null;
 
   @IsUUID()
   categoryId: string;
@@ -141,7 +162,11 @@ export class UpdateExpenseDto {
   description?: string;
 
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false }) @Min(0.01) @Max(MAX_AMOUNT)
-  amount?: number;
+  amount?: number | null;
+
+  /** Null when the bill is in the company's currency. With a bill and without an amount, the day's rate decides. */
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => BilledDto)
+  billed?: BilledDto | null;
 
   /** A new category starts without sub-category and details, unless they are sent too. */
   @IsOptional() @IsUUID()

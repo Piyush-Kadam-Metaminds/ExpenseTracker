@@ -101,7 +101,10 @@ function ExpenseDetail() {
               <>
                 <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
                   <Detail label="Category">{expense.category.name}{expense.subcategory && ` · ${expense.subcategory.name}`}</Detail>
-                  <Detail label="Amount">{money(expense.amount, expense.currency)}</Detail>
+                  <Detail label="Amount">
+                    {money(expense.amount, expense.currency)}
+                    {expense.billedNote && <span className={`block text-xs ${expense.billedNote.look ? 'text-amber-800' : 'text-slate-500'}`}>{expense.billedNote.text}</span>}
+                  </Detail>
                   <Detail label="Project">{expense.project ? `${expense.project.code} · ${expense.project.name}` : '—'}</Detail>
                   <Detail label="Department">{expense.department?.name ?? '—'}</Detail>
                   {expense.report && (

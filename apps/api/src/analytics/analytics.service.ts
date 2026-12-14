@@ -59,7 +59,7 @@ interface Beside {
 /** A claim of a register, as text. Dates are YYYY-MM-DD in the company's time zone. */
 export type RegisterRow = Record<
   | 'date' | 'employee' | 'employeeCode' | 'department' | 'category' | 'subcategory' | 'glCode' | 'details' | 'rules' | 'noReceipt' | 'projectCode' | 'project' | 'client' | 'billable' | 'merchant' | 'description'
-  | 'amount' | 'currency' | 'paidWith' | 'status' | 'submitted' | 'approved' | 'paid' | 'reference' | 'id',
+  | 'amount' | 'currency' | 'billedAmount' | 'billedCurrency' | 'dayRate' | 'paidWith' | 'status' | 'submitted' | 'approved' | 'paid' | 'reference' | 'id',
   string | null
 >;
 
@@ -194,7 +194,7 @@ export class AnalyticsService {
                CASE WHEN ${scope.kind === 'org'}::boolean THEN (SELECT string_agg(f ->> 'message', ' ') FROM jsonb_array_elements(e."policyFlags") f) END AS "rules",
                CASE WHEN ${scope.kind === 'org'}::boolean THEN e."missingReceiptReason" END AS "noReceipt", p."code" AS "projectCode", p."name" AS "project",
                CASE WHEN e."billable" THEN p."client" END AS "client", CASE WHEN e."billable" THEN 'Yes' ELSE 'No' END AS "billable",
-               e."merchant", e."description", e."amount"::text AS "amount", e."currency", e."paymentMode"::text AS "paidWith", e."status"::text AS "status",
+               e."merchant", e."description", e."amount"::text AS "amount", e."currency", trim_scale(e."billedAmount")::text AS "billedAmount", e."billedCurrency", trim_scale(e."dayRate")::text AS "dayRate", e."paymentMode"::text AS "paidWith", e."status"::text AS "status",
                ${localDay('submittedAt')} AS "submitted", ${localDay('decidedAt')} AS "approved", ${localDay('paidAt')} AS "paid",
                e."paymentReference" AS "reference", e."id"::text AS "id"
         ${FROM}

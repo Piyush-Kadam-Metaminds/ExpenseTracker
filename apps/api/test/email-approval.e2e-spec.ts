@@ -90,6 +90,7 @@ describe('Approving from an email link', () => {
         project: null,
         receipts: 0,
         missingReceiptReason: null,
+        billedNote: null,
       },
       brokenRules: [],
       mustOpen: null,

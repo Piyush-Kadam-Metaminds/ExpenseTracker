@@ -4,7 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-work=$(mktemp -d)
+# Beside the scripts, because Docker Desktop shares only some folders with containers.
+work=$(mktemp -d "$PWD/.smoke.XXXXXX")
 export INSTALLATION=et-smoke HTTP_PORT=8081 HTTPS_PORT=8444 MAILPIT_PORT=8026
 export COMPOSE_ENV_FILES="$work/env" COMPOSE_FILE=compose.yml:compose.smoke.yml
 export DOMAIN=localhost PUBLIC_URL=https://localhost:8444 MAIL_FROM='Smoke <smoke@example.test>' SMTP_URL=smtp://mail:1025 EXCHANGE_RATES_URL='' BACKUP_DIR="$work/backups"
@@ -28,8 +29,8 @@ field() { grep -oE "\"$1\":\"[^\"]*\"" | head -n 1 | cut -d'"' -f4; }
 sql() { docker compose exec -T db psql -v ON_ERROR_STOP=1 -U expense -d expense_tracker -At -c "$1"; }
 same() { [ "$2" = "$3" ] || { echo "$1: expected $3, got $2" >&2; exit 1; }; echo "ok: $1"; }
 
-docker compose up -d mail
 ./setup.sh
+docker compose up -d mail
 same "settings are private" "$(stat -c %a "$work/env")" 600
 same "the app answers over https" "$(call -o /dev/null -w '%{http_code}' "$web/login")" 200
 same "the API answers" "$(call "$web/api/health")" '{"status":"ok"}'
@@ -54,13 +55,14 @@ receipt=$(sql 'SELECT id FROM "Receipt"')
 receipt_sum() { call "$web/api/receipts/$receipt/file" | sha256sum; }
 same "a receipt of 9 MB comes back as it was" "$(receipt_sum)" "$(sha256sum < "$work/receipt.png")"
 
+same "an empty database is not backed up" "$(docker compose exec -T backup sh -c 'ls /backups/db | wc -l')" 0
 docker compose exec -T backup backup once
 docker compose exec -T backup backup check
 docker compose exec -T backup backup healthy
+first=$(docker compose exec -T backup ls /backups/db)
 call -X DELETE "$web/api/receipts/$receipt" > /dev/null
 sql "SET app.system = 'on'; UPDATE \"Expense\" SET merchant = 'Changed later'" > /dev/null
 docker compose exec -T backup backup once
-first=$(docker compose exec -T backup ls /backups/db | sort | head -n 1)
 docker compose exec -T backup backup check "$first"
 CONFIRM=yes ./restore.sh "$first"
 same "the restore brings the claim back" "$(call "$web/api/expenses/$claim" | field merchant)" Cafe
@@ -70,3 +72,14 @@ same "row-level security is still on" "$(sql "SELECT count(*) FROM pg_class WHER
 
 ./update.sh
 same "the app runs after an update, still signed in" "$(call "$web/api/auth/me" | field email)" asha@example.test
+
+echo "The server is lost: only the settings and the backups are left"
+docker compose --profile tools down --volumes
+./setup.sh
+docker compose up -d mail
+same "the new server is empty" "$(sql 'SELECT count(*) FROM "Tenant"')" 0
+CONFIRM=yes ./restore.sh
+same "the newest backup brings the claim to the new server" "$(call "$web/api/expenses/$claim" | field merchant)" Cafe
+same "and the receipt" "$(receipt_sum)" "$(sha256sum < "$work/receipt.png")"
+call -F "file=@$work/receipt.png;type=image/png" "$web/api/expenses/$claim/receipts" > /dev/null
+echo "ok: new receipts can be added there"

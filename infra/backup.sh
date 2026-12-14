@@ -14,6 +14,12 @@ backup_once() {
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
   mkdir -p /backups/db /backups/receipts/current /backups/receipts/removed
   rm -f /backups/db/*.part
+  # On a new server the real backups are put back after the first start. An empty one must not be the newest then.
+  if [ "$(psql -v ON_ERROR_STOP=1 -At -c 'SELECT count(*) FROM "Tenant"')" = 0 ]; then
+    touch /backups/last-success
+    echo "Nothing to back up: there is no company yet"
+    return
+  fi
   pg_dump --format=custom --file="/backups/db/$stamp.dump.part"
   # Reads the list of contents back, so a cut-off file is never kept as a backup.
   pg_restore --list "/backups/db/$stamp.dump.part" > /dev/null
@@ -85,6 +91,8 @@ case "${1:-}" in
     trap 'exit 0' TERM INT
     while true; do
       if sh "$0" once; then pause=$((EVERY_HOURS * 3600)); else echo "The backup failed. Next try in 10 minutes" >&2; pause=600; fi
+      # A new installation gets its first backup soon after the first company signs up.
+      [ -n "$(newest)" ] || pause=600
       sleep "$pause" & wait $!
     done ;;
   *) echo "Usage: backup once | loop | check [file] | restore [file] | healthy" >&2; exit 2 ;;

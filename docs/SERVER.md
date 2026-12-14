@@ -28,7 +28,7 @@ Anyone who finds the address can register a company of their own. They cannot se
 
 ## Backups
 
-The app backs itself up every 6 hours and at each update, and keeps 35 days, in `deploy/backups`:
+The app backs itself up within 10 minutes of the first company signing up, then every 6 hours and at each update, and keeps 35 days, in `deploy/backups`:
 
 | Folder | What is in it |
 | --- | --- |

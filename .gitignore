@@ -16,3 +16,4 @@ next-env.d.ts
 # Server installation
 deploy/.env*
 deploy/backups/
+deploy/.smoke.*

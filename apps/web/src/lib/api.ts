@@ -21,7 +21,8 @@ export async function api<T>(path: string, init: { method?: string; body?: Body;
     signal: init.signal,
   });
 
-  if (res.status === 401 && typeof window !== 'undefined' && !path.startsWith('/auth/')) {
+  // Elsewhere under /auth a 401 is the answer to a form on the page.
+  if (res.status === 401 && typeof window !== 'undefined' && (path === '/auth/me' || !path.startsWith('/auth/'))) {
     window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
   }
   if (!res.ok) {

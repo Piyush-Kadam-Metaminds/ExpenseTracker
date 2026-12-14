@@ -5,7 +5,7 @@ import { APP_ENV, AppEnv } from '../config/env';
 const VERSION = 'v1';
 
 /**
- * Encrypts bank details before they reach the database (AES-256-GCM, key from BANK_DETAILS_KEY).
+ * Encrypts bank details and authenticator app keys before they reach the database (AES-256-GCM, key from BANK_DETAILS_KEY).
  * Each value is tied to its owner, so one person's sealed text copied onto another person's row
  * does not open.
  */
@@ -45,7 +45,7 @@ export class Vault {
       decipher.setAuthTag(Buffer.from(tag, 'base64url'));
       return JSON.parse(Buffer.concat([decipher.update(Buffer.from(text, 'base64url')), decipher.final()]).toString('utf8')) as T;
     } catch (e) {
-      this.logger.error(`Bank details of ${owner} could not be opened: ${e instanceof Error ? e.message : 'unknown error'}`);
+      this.logger.error(`Sealed data of ${owner} could not be opened: ${e instanceof Error ? e.message : 'unknown error'}`);
       return null;
     }
   }
@@ -55,4 +55,5 @@ export class Vault {
 export const ownedBy = {
   person: (tenantId: string, userId: string) => `person:${tenantId}:${userId}`,
   company: (tenantId: string) => `company:${tenantId}`,
+  authenticator: (tenantId: string, userId: string) => `authenticator:${tenantId}:${userId}`,
 };

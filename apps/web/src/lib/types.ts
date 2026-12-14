@@ -323,6 +323,8 @@ export interface Person {
   status: 'INVITED' | 'ACTIVE' | 'DEACTIVATED';
   department: Ref | null;
   manager: Ref | null;
+  /** Signs in with an authenticator app. */
+  authenticatorApp: boolean;
 }
 
 /** A report this person gets by email. */

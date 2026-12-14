@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
+import { hkdfSync } from 'node:crypto';
 import { answersFor } from '../budgets/budget-usage';
-import { AuthUser, JwtPayload } from '../common/auth-user';
+import { AuthUser, issuedBefore, JwtPayload } from '../common/auth-user';
 import {
   assertPasswordPolicy,
   hashPassword,
@@ -12,8 +13,10 @@ import {
   RESET_COOLDOWN_SECONDS,
   RESET_TTL_MINUTES,
   sha256Hex,
+  STEP_TTL_MINUTES,
   verifyPassword,
 } from '../common/security';
+import { StepMethod, stepFor } from '../common/two-step';
 import { delegatorsCoveredBy } from '../delegations/active-delegations';
 import { PrismaService } from '../prisma/prisma.service';
 import { asSystem } from '../prisma/tenant-context';
@@ -30,6 +33,7 @@ import { APP_ENV, AppEnv } from '../config/env';
 import { MailService } from '../notifications/mail.service';
 import { renderEmail } from '../notifications/templates';
 import { DEFAULT_CATEGORIES } from './default-categories';
+import { TwoStepService } from './two-step.service';
 
 // Compared against when the email is unknown, so a miss costs the same time as a wrong password.
 let dummyHash: Promise<string> | undefined;
@@ -37,29 +41,38 @@ const getDummyHash = () => (dummyHash ??= hashPassword('not-a-real-password-for-
 
 export const LOGIN_FAILED = `Email or password is incorrect. After ${MAX_FAILED_LOGINS} failed attempts the account is locked for ${LOCKOUT_MINUTES} minutes.`;
 
-export interface SessionResult {
+/** A session, or with `step` a token that only lets its holder enter that code. */
+export interface SignIn {
   token: string;
   userId: string;
+  step?: StepMethod;
 }
+
+const STEP_OVER = 'Too much time has passed, or your sign-in changed. Enter your password again.';
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  private readonly stepSecret: string;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly mail: MailService,
+    private readonly twoStep: TwoStepService,
     @Inject(APP_ENV) private readonly env: AppEnv,
-  ) {}
+  ) {
+    // Its own key, so the token between the two steps can never pass for a session, nor the other way round.
+    this.stepSecret = Buffer.from(hkdfSync('sha256', env.jwtSecret, '', 'sign-in-step', 32)).toString('hex');
+  }
 
   /** Creates a company, its first admin and the default categories in one transaction. */
   // Runs before anyone is signed in, so it looks across tenants.
-  registerCompany(dto: RegisterCompanyDto): Promise<SessionResult> {
+  registerCompany(dto: RegisterCompanyDto): Promise<SignIn> {
     return asSystem(() => this.registerCompanyUnscoped(dto));
   }
 
-  private async registerCompanyUnscoped(dto: RegisterCompanyDto): Promise<SessionResult> {
+  private async registerCompanyUnscoped(dto: RegisterCompanyDto): Promise<SignIn> {
     assertPasswordPolicy(dto.password);
     if (dto.timezone && !isSupportedTimezone(dto.timezone)) {
       throw new BadRequestException('Unknown timezone');
@@ -92,7 +105,7 @@ export class AuthService {
           },
         });
       });
-      return { token: await this.sign(user.id, user.tenantId), userId: user.id };
+      return await this.enter(user);
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
         throw new ConflictException('An account with this email already exists');
@@ -107,11 +120,11 @@ export class AuthService {
    * Every failure, including a locked account or unknown email, gets the same message.
    */
   // Runs before anyone is signed in, so it looks across tenants.
-  login(dto: LoginDto): Promise<SessionResult> {
+  login(dto: LoginDto): Promise<SignIn> {
     return asSystem(() => this.loginUnscoped(dto));
   }
 
-  private async loginUnscoped(dto: LoginDto): Promise<SessionResult> {
+  private async loginUnscoped(dto: LoginDto): Promise<SignIn> {
     const invalid = new UnauthorizedException(LOGIN_FAILED);
     const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (!user || !user.passwordHash) {
@@ -133,16 +146,16 @@ export class AuthService {
     if (user.status !== UserStatus.ACTIVE) {
       throw new UnauthorizedException('This account is not active');
     }
-    return { token: await this.sign(user.id, user.tenantId), userId: user.id };
+    return this.enter(user);
   }
 
   /** Sets the password for an invited employee and activates the account. The token works once. */
   // Runs before anyone is signed in, so it looks across tenants.
-  acceptInvite(dto: AcceptInviteDto): Promise<SessionResult> {
+  acceptInvite(dto: AcceptInviteDto): Promise<SignIn> {
     return asSystem(() => this.acceptInviteUnscoped(dto));
   }
 
-  private async acceptInviteUnscoped(dto: AcceptInviteDto): Promise<SessionResult> {
+  private async acceptInviteUnscoped(dto: AcceptInviteDto): Promise<SignIn> {
     assertPasswordPolicy(dto.password);
     const user = await this.prisma.user.findUnique({ where: { inviteTokenHash: sha256Hex(dto.token) } });
     if (
@@ -161,7 +174,7 @@ export class AuthService {
     if (updated.count !== 1) {
       throw new BadRequestException('This invite link has already been used');
     }
-    return { token: await this.sign(user.id, user.tenantId), userId: user.id };
+    return this.enter({ ...user, passwordHash });
   }
 
   async me(userId: string, tenantId: string) {
@@ -274,8 +287,8 @@ export class AuthService {
   }
 
   /** Changes the signed-in user's password. Other sessions end; the caller gets a fresh one. */
-  async changePassword(userId: string, tenantId: string, dto: ChangePasswordDto): Promise<SessionResult> {
-    const user = await this.confirmPassword(userId, tenantId, dto.currentPassword);
+  async changePassword(actor: AuthUser, dto: ChangePasswordDto): Promise<SignIn> {
+    const user = await this.confirmPassword(actor.id, actor.tenantId, dto.currentPassword);
     assertPasswordPolicy(dto.newPassword);
     if (await verifyPassword(dto.newPassword, user.passwordHash)) {
       throw new BadRequestException('Choose a password different from your current one');
@@ -294,7 +307,7 @@ export class AuthService {
       });
       await this.forgetDevices(tx, user);
     });
-    return { token: await this.sign(user.id, user.tenantId), userId: user.id };
+    return { token: await this.sign(user, actor.secondStep === true), userId: user.id };
   }
 
   /** A new password also turns notifications off on every device: a lost phone must not keep receiving claims to approve. */
@@ -340,8 +353,62 @@ export class AuthService {
     return { ...user, passwordHash: user.passwordHash };
   }
 
-  private sign(userId: string, tenantId: string): Promise<string> {
-    const payload: JwtPayload = { sub: userId, tid: tenantId };
+  sign(user: { id: string; tenantId: string }, secondStep: boolean, recovered = false): Promise<string> {
+    const payload: JwtPayload = { sub: user.id, tid: user.tenantId, ...(secondStep && { mfa: true }), ...(recovered && { rec: true }) };
     return this.jwt.signAsync(payload);
+  }
+
+  /** The password, invite or registration was right. Starts a session, or the second step. */
+  private async enter(user: { id: string; tenantId: string; passwordHash: string | null }): Promise<SignIn> {
+    const person = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, include: { twoStep: true } });
+    // Checking a password takes a moment, in which it can be changed to lock out whoever is signing in.
+    if (person.passwordHash !== user.passwordHash) throw new UnauthorizedException(STEP_OVER);
+    const step = stepFor(person);
+    if (!step) return { token: await this.sign(user, false), userId: user.id };
+    await this.twoStep.begin(person, step);
+    return { token: await this.jwt.signAsync({ sub: user.id, tid: user.tenantId }, { secret: this.stepSecret, expiresIn: `${STEP_TTL_MINUTES}m` }), userId: user.id, step };
+  }
+
+  // These run before anyone is signed in, so they look across tenants.
+  pendingStep(token: string | undefined) {
+    return asSystem(async () => {
+      const { user, step } = await this.waiting(token);
+      return { step, email: user.email };
+    });
+  }
+
+  finishStep(token: string | undefined, code: string): Promise<SignIn> {
+    return asSystem(async () => {
+      const { user, step } = await this.waiting(token);
+      const { recovered } = await this.twoStep.check(user, step, code);
+      return { token: await this.sign(user, true, recovered), userId: user.id };
+    });
+  }
+
+  resendCode(token: string | undefined): Promise<void> {
+    return asSystem(async () => {
+      const { user, step } = await this.waiting(token);
+      if (step !== 'EMAIL') throw new BadRequestException('Enter the code from your authenticator app');
+      await this.twoStep.assertNotLocked(user);
+      if (!(await this.twoStep.emailCode(user))) throw new BadRequestException('We sent you a code less than a minute ago. Wait a moment before asking for another.');
+    });
+  }
+
+  /** Whoever holds this token has entered the right password, and nothing has changed since. */
+  private async waiting(token: string | undefined) {
+    const over = new UnauthorizedException(STEP_OVER);
+    if (!token) throw over;
+    let payload: JwtPayload;
+    try {
+      payload = await this.jwt.verifyAsync<JwtPayload>(token, { secret: this.stepSecret });
+    } catch {
+      throw over;
+    }
+    const user = await this.prisma.user.findFirst({ where: { id: payload.sub, tenantId: payload.tid }, include: { twoStep: true } });
+    if (!user || user.status !== UserStatus.ACTIVE || issuedBefore(payload, user.passwordChangedAt) || issuedBefore(payload, user.twoStep?.changedAt)) throw over;
+    const step = stepFor(user);
+    // They left finance in the meantime: the password alone will do, so they enter it again.
+    if (!step) throw over;
+    return { user, step };
   }
 }

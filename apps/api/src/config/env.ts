@@ -4,7 +4,7 @@ export interface AppEnv {
   databaseUrl: string;
   jwtSecret: string;
   jwtExpiresIn: string;
-  /** Encrypts bank details. Losing it means everyone enters them again. */
+  /** Encrypts bank details and authenticator app keys. Losing it means everyone sets both up again. */
   bankDetailsKey: Buffer;
   port: number;
   receiptStorageDir: string;

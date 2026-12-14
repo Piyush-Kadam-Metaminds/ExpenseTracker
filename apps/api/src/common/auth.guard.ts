@@ -5,8 +5,10 @@ import { Role, UserStatus } from '@prisma/client';
 import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
 import { setRequestTenant } from '../prisma/tenant-context';
-import { AuthUser, JwtPayload, SESSION_COOKIE } from './auth-user';
+import { AuthUser, issuedBefore, JwtPayload, SESSION_COOKIE } from './auth-user';
 import { IS_PUBLIC, ROLES } from './decorators';
+import { RECOVERED_MINUTES } from './security';
+import { stepFor } from './two-step';
 
 /**
  * Global guard: verifies the session (httpOnly cookie for the web app, Bearer token for other clients),
@@ -43,16 +45,20 @@ export class AuthGuard implements CanActivate {
     setRequestTenant(payload.tid);
     const user = await this.prisma.user.findFirst({
       where: { id: payload.sub, tenantId: payload.tid },
-      select: { id: true, tenantId: true, roles: true, name: true, email: true, status: true, passwordChangedAt: true },
+      select: { id: true, tenantId: true, roles: true, name: true, email: true, status: true, passwordChangedAt: true, twoStep: { select: { appSecret: true, changedAt: true } } },
     });
     if (!user || user.status !== UserStatus.ACTIVE) {
       throw new UnauthorizedException('Account is not active');
     }
     // A password change or reset ends every session issued before it.
-    if (user.passwordChangedAt && (payload.iat ?? 0) < Math.floor(user.passwordChangedAt.getTime() / 1000)) {
+    if (issuedBefore(payload, user.passwordChangedAt)) {
       throw new UnauthorizedException('Your password was changed. Sign in again.');
     }
-    req.user = { id: user.id, tenantId: user.tenantId, roles: user.roles, name: user.name, email: user.email };
+    // Also for someone who became an admin or joined finance while signed in with a password alone.
+    if (issuedBefore(payload, user.twoStep?.changedAt) || (stepFor(user) && !payload.mfa)) {
+      throw new UnauthorizedException('The way you sign in has changed. Sign in again.');
+    }
+    req.user = { id: user.id, tenantId: user.tenantId, roles: user.roles, name: user.name, email: user.email, secondStep: payload.mfa === true, recovered: payload.rec === true && !issuedBefore(payload, new Date(Date.now() - RECOVERED_MINUTES * 60_000)) };
 
     const required = this.reflector.getAllAndOverride<Role[] | undefined>(ROLES, targets);
     if (required?.length && !required.some((r) => user.roles.includes(r))) {

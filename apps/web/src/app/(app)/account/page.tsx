@@ -6,6 +6,7 @@ import { DelegationsCard } from '@/components/delegations';
 import { PushDevicesCard } from '@/components/push-devices';
 import { EmailReportsCard } from '@/components/email-reports';
 import { useSession } from '@/components/session';
+import { TwoStepCard } from '@/components/two-step';
 import { Button, Card, ErrorBanner, Field, Input, Notice, PageHeader } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { onHere, turnOn } from '@/lib/push';
@@ -51,6 +52,7 @@ export default function AccountPage() {
       {has('EMPLOYEE', 'MANAGER', 'FINANCE', 'ADMIN') && <BankDetailsCard />}
       <PushDevicesCard key={devicesVersion} />
       <EmailReportsCard />
+      <TwoStepCard onDevicesForgotten={() => setDevicesVersion((v) => v + 1)} />
       <Card className="max-w-lg p-6">
         <h2 className="text-base font-semibold text-slate-900">Change password</h2>
         <p className="mt-1 text-sm text-slate-600">You stay signed in here. Every other device is signed out and stops getting notifications.</p>

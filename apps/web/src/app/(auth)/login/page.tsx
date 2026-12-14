@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useState, type FormEvent } from 'react';
 import { Button, Card, ErrorBanner, Field, Input } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
-import { safeNext } from '@/lib/redirect';
+import { enter, type SignedIn } from '@/lib/redirect';
 
 function LoginForm() {
   const params = useSearchParams();
@@ -18,8 +18,7 @@ function LoginForm() {
     setBusy(true);
     setError(null);
     try {
-      await api('/auth/login', { body: { email: form.get('email'), password: form.get('password') } });
-      window.location.href = safeNext(params.get('next'));
+      enter(await api<SignedIn>('/auth/login', { body: { email: form.get('email'), password: form.get('password') } }), params.get('next'));
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);

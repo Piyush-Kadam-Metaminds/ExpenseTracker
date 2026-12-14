@@ -331,3 +331,25 @@ One round, one fresh reviewer (correctness plus a harm check, because of the mig
 | 11 | nit | Two people in finance can save the same claim's GST one after the other, and the last one wins | Recorded: the history keeps both |
 | 12 | nit | The report does not say which other claim has the same invoice number | Recorded: the supplier's claims can be found from Analytics |
 | 13 | nit | After a rollback, the old API lets people lower an amount below its GST | Recorded in the rollback note |
+
+# Review record: two-step sign-in (PR #22)
+
+One round, one fresh reviewer (correctness and security, plus a harm check, because of the migration and the change to signing in), on commit 23712d3. "Fixed" means fixed in the commit "Fix review findings on two-step sign-in".
+
+| # | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| 1 | must-fix | Codes for a new app could be guessed without limit, so a stolen session could take over a setup in progress | Fixed: a key is withdrawn after five wrong codes; the test fails without the fix |
+| 2 | must-fix | The guide said nobody is locked out on the first day, but an address mistyped at registration gets no code | Fixed: the deploy steps list the addresses to check and how to correct one |
+| 3 | must-fix | The known gaps list still missed requirements | Fixed: gone through again, Must and Should; the table of what is built names the missing fields |
+| 4 | must-fix | Someone whose address a stranger registered was told to change a password they never had, under a name the stranger chose | Fixed: the mail says to ignore it, and uses no name; with a test |
+| 5 | should-fix | A crash while taking the fifth try could block someone for good | Fixed: the last try and the lock are one update; the test fails without the fix |
+| 6 | should-fix | A code typed twice within 30 seconds was called wrong | Fixed: it says to wait for the next one |
+| 7 | should-fix | Adding or removing the app left notifications on for other devices | Fixed, with a test |
+| 8 | should-fix | Signing in with the last recovery code gave no way to change the app | Fixed: for 15 minutes the password is enough, with a test |
+| 9 | should-fix | An address registered without confirming it stays taken | Recorded in the known gaps; it was so before |
+| 10 | should-fix | A sign-in already running went on after a password change | Fixed; the test fails without the fix |
+| 11 | should-fix | Adding an app asks for the password but not an emailed code | Recorded as a decision |
+| 12 | should-fix | A test promised more than it checked | Fixed: it now covers invites, and the shared helper fails when a code is missing or not expected |
+| 13 | should-fix | The guide did not say to switch all API instances together | Fixed |
+| 14 | nit | The right code sent beside wrong ones could leave the account locked; a role removed between the steps gave a confusing page; an unclear message after an app was removed; sessions that come back after a rollback | Fixed |
+| 15 | nit | A session from the same second as a change survives it; a failed mail still counts for the one-minute wait; two people signing in from two tabs share one step; going back after signing in shows "too much time" | Recorded: rare, and none lets anyone in |

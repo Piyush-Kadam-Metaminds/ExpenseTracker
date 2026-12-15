@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { CompanyDetailsCard } from '@/components/company-details';
+import { CostCentersCard } from '@/components/cost-centers';
 import { DepartmentsCard } from '@/components/departments';
 import { InviteCard, type InviteLink } from '@/components/invite-person';
 import { PeopleImport } from '@/components/people-import';
@@ -155,7 +156,7 @@ function SetupGuide() {
           </div>
           <ErrorBanner message={error} />
           {step.id === 'company' && <CompanyDetailsCard onSaved={() => { unsaved.current = false; go('departments'); }} />}
-          {step.id === 'departments' && <DepartmentsCard canEdit onChanged={load} />}
+          {step.id === 'departments' && <DepartmentsStep onChanged={load} />}
           {step.id === 'people' && <PeopleStep people={found.people} departments={found.departments} onAdded={load} />}
           {step.id === 'projects' && <ProjectsCard canEdit onChanged={load} />}
           {step.id === 'categories' && <CategoriesStep categories={found.categories} onChanged={load} />}
@@ -183,6 +184,17 @@ function More({ href, children }: { href: string; children: ReactNode }) {
       <Link href={href} className="text-brand-700 hover:underline">{children}</Link>.
       {me.needsSetup && ' The link at the top of that page brings you back here.'}
     </p>
+  );
+}
+
+function DepartmentsStep({ onChanged }: { onChanged: () => Promise<void> }) {
+  // Read again when there is another cost centre to choose.
+  const [version, setVersion] = useState(0);
+  return (
+    <>
+      <DepartmentsCard version={version} canEdit onChanged={onChanged} />
+      <CostCentersCard canEdit onChanged={() => { setVersion((v) => v + 1); return onChanged(); }} />
+    </>
   );
 }
 

@@ -57,6 +57,9 @@ SMTP_URL='$SMTP_URL'
 # Daily exchange rates for bills in other currencies. Empty turns it off.
 EXCHANGE_RATES_URL='${EXCHANGE_RATES_URL-https://api.frankfurter.dev/v2}'
 
+# Who can register a company: first (only the first company, then nobody), open (anyone) or closed (nobody).
+COMPANY_REGISTRATION='${COMPANY_REGISTRATION:-first}'
+
 # Where backups go, how often they are made and how long they stay.
 BACKUP_DIR='${BACKUP_DIR:-./backups}'
 BACKUP_EVERY_HOURS=6
@@ -83,7 +86,13 @@ url=$(sed -n "s/^PUBLIC_URL='\(.*\)'$/\1/p" "$ENV_FILE")
 echo "The app runs. Looking whether $url can be reached"
 # The certificate can take a minute.
 for _ in $(seq 24); do
-  if curl -fsS --max-time 10 "$url/api/health" > /dev/null 2>&1; then echo "Ready: $url"; exit 0; fi
+  if curl -fsS --max-time 10 "$url/api/health" > /dev/null 2>&1; then
+    echo "Ready: $url"
+    if grep -q "^COMPANY_REGISTRATION='first'" "$ENV_FILE"; then
+      echo "Restore a backup now if you have one. Otherwise register your company right away: the first one is the only one"
+    fi
+    exit 0
+  fi
   sleep 5
 done
 echo "$url cannot be reached yet. Check that the name points to this server and that ports 80 and 443 are open, then look at: docker compose logs proxy" >&2

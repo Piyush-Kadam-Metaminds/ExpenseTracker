@@ -2,11 +2,13 @@ import { randomBytes } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { BudgetPeriod, Prisma, UserStatus } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
+import { fromDateString, toDateString } from '../common/dates';
 import { serializable } from '../common/serializable';
 import { assertStillAdmin } from '../common/still-admin';
+import { assertCostCenter } from './cost-center';
 import { PrismaService } from '../prisma/prisma.service';
 import { CategoryField, fieldsOf } from './category-fields';
-import { CategoryFieldDto, CreateCategoryDto, CreateDepartmentDto, CreateProjectDto, MAX_FIELDS, TOO_MANY_FIELDS, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
+import { CategoryFieldDto, CreateCategoryDto, CreateCostCenterDto, CreateDepartmentDto, CreateProjectDto, MAX_FIELDS, TOO_MANY_FIELDS, UpdateCategoryDto, UpdateCompanyDto, UpdateCostCenterDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 
 const COMPANY_SELECT = {
   id: true, name: true, legalName: true, pan: true, address: true, baseCurrency: true, fiscalYearStartMonth: true, timezone: true, setupDoneAt: true,
@@ -64,7 +66,7 @@ export class OrgService {
     return this.prisma.department.findMany({
       where: { tenantId },
       orderBy: { name: 'asc' },
-      include: { head: { select: { id: true, name: true } } },
+      include: { head: { select: { id: true, name: true } }, costCenter: { select: { id: true, code: true, name: true } } },
     });
   }
 
@@ -73,27 +75,54 @@ export class OrgService {
   }
 
   async updateDepartment(tenantId: string, id: string, dto: UpdateDepartmentDto) {
-    await this.exists(this.prisma.department.findFirst({ where: { id, tenantId } }), 'Department');
+    const department = await this.exists(this.prisma.department.findFirst({ where: { id, tenantId } }), 'Department');
     if (dto.headId) await this.assertActivePerson(tenantId, dto.headId);
+    if (dto.costCenterId) await assertCostCenter(this.prisma, tenantId, dto.costCenterId, department.costCenterId);
     return this.unique(() => this.prisma.department.update({ where: { id }, data: dto }));
   }
 
-  listProjects(tenantId: string, includeInactive: boolean) {
-    return this.prisma.project.findMany({
+  listCostCenters(tenantId: string) {
+    return this.prisma.costCenter.findMany({ where: { tenantId }, orderBy: { code: 'asc' }, select: { id: true, code: true, name: true, active: true } });
+  }
+
+  createCostCenter(tenantId: string, dto: CreateCostCenterDto) {
+    return this.unique(() => this.prisma.costCenter.create({ data: { ...dto, tenantId } }));
+  }
+
+  async updateCostCenter(tenantId: string, id: string, dto: UpdateCostCenterDto) {
+    await this.exists(this.prisma.costCenter.findFirst({ where: { id, tenantId } }), 'Cost centre');
+    return this.prisma.costCenter.update({ where: { id }, data: dto });
+  }
+
+  /** `mine` marks the projects the reader works on. */
+  async listProjects({ tenantId, id }: AuthUser, includeInactive: boolean) {
+    const projects = await this.prisma.project.findMany({
       where: { tenantId, ...(includeInactive ? {} : { active: true }) },
       orderBy: { code: 'asc' },
-      include: { manager: { select: { id: true, name: true } } },
+      include: { manager: { select: { id: true, name: true } }, members: { where: { userId: id }, select: { id: true } } },
     });
+    return projects.map(({ members, ...p }) => ({ ...p, ...daysOf(p), mine: members.length > 0 }));
   }
 
-  createProject(tenantId: string, dto: CreateProjectDto) {
-    return this.unique(() => this.prisma.project.create({ data: { ...dto, tenantId } }));
+  async createProject(tenantId: string, { startsOn, endsOn, ...dto }: CreateProjectDto) {
+    assertOrder(startsOn, endsOn);
+    const project = await this.unique(() => this.prisma.project.create({ data: { ...dto, startsOn: dayOf(startsOn), endsOn: dayOf(endsOn), tenantId } }));
+    return { ...project, ...daysOf(project) };
   }
 
-  async updateProject(tenantId: string, id: string, dto: UpdateProjectDto) {
-    await this.exists(this.prisma.project.findFirst({ where: { id, tenantId } }), 'Project');
-    if (dto.managerId) await this.assertActivePerson(tenantId, dto.managerId);
-    return this.unique(() => this.prisma.project.update({ where: { id }, data: dto }));
+  updateProject(actor: AuthUser, id: string, { startsOn, endsOn, ...dto }: UpdateProjectDto) {
+    const { tenantId } = actor;
+    return this.unique(() =>
+      serializable(this.prisma, async (tx) => {
+        await assertStillAdmin(tx, actor);
+        const before = daysOf(await this.exists(tx.project.findFirst({ where: { id, tenantId } }), 'Project'));
+        if (dto.managerId) await this.assertActivePerson(tenantId, dto.managerId, tx);
+        // One of the two can come alone.
+        assertOrder(startsOn === undefined ? before.startsOn : startsOn, endsOn === undefined ? before.endsOn : endsOn);
+        const project = await tx.project.update({ where: { id }, data: { ...dto, startsOn: dayOf(startsOn), endsOn: dayOf(endsOn) } });
+        return { ...project, ...daysOf(project) };
+      }),
+    );
   }
 
   listCategories(tenantId: string, includeInactive: boolean) {
@@ -108,11 +137,13 @@ export class OrgService {
     return this.unique(() => this.prisma.expenseCategory.create({ data: { ...dto, tenantId }, select: CATEGORY_SELECT }));
   }
 
-  updateCategory(tenantId: string, id: string, { fields, subcategories, updatedAt, ...dto }: UpdateCategoryDto) {
+  updateCategory(actor: AuthUser, id: string, { fields, subcategories, updatedAt, ...dto }: UpdateCategoryDto) {
+    const { tenantId } = actor;
     const taken = 'This category already has a sub-category with that name';
     return this.unique(
       () =>
         serializable(this.prisma, async (tx) => {
+          await assertStillAdmin(tx, actor);
           const category = await this.exists(tx.expenseCategory.findFirst({ where: { id, tenantId }, include: { subcategories: true } }), 'Category');
           if (updatedAt && category.updatedAt.getTime() !== new Date(updatedAt).getTime()) {
             throw new ConflictException('Someone else has changed this category since you opened it. Open it again to see how it stands');
@@ -153,8 +184,8 @@ export class OrgService {
     if (used) throw new ConflictException(`A spending rule uses the choice “${used.option}” of “${used.label}”. Add the new choice, change the rule on the Spending rules page, and then remove this one`);
   }
 
-  private async assertActivePerson(tenantId: string, userId: string) {
-    const user = await this.prisma.user.findFirst({ where: { id: userId, tenantId } });
+  private async assertActivePerson(tenantId: string, userId: string, db: Pick<Prisma.TransactionClient, 'user'> = this.prisma) {
+    const user = await db.user.findFirst({ where: { id: userId, tenantId } });
     if (!user || user.status !== UserStatus.ACTIVE) throw new BadRequestException('Choose an active person from your company');
   }
 
@@ -174,6 +205,14 @@ export class OrgService {
       throw e;
     }
   }
+}
+
+/** As stored: undefined leaves a day as it is, null clears it. */
+const dayOf = (day?: string | null) => (day ? fromDateString(day) : day);
+const daysOf = (p: { startsOn: Date | null; endsOn: Date | null }) => ({ startsOn: p.startsOn && toDateString(p.startsOn), endsOn: p.endsOn && toDateString(p.endsOn) });
+
+function assertOrder(startsOn?: string | null, endsOn?: string | null) {
+  if (startsOn && endsOn && endsOn < startsOn) throw new BadRequestException('The last day of the project is before its first day');
 }
 
 /** The new list, with the ones left out kept at the end, out of use: claims still hold answers to them. */

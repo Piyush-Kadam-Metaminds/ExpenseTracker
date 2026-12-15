@@ -10,6 +10,7 @@ import { APP_ENV, AppEnv } from '../config/env';
 import { MailService } from '../notifications/mail.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { renderEmail } from '../notifications/templates';
+import { assertCostCenter } from '../org/cost-center';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto, UpdateUserDto } from './users.dto';
 
@@ -22,6 +23,8 @@ const USER_SELECT = {
   grade: true,
   roles: true,
   status: true,
+  phone: true,
+  costCenter: { select: { id: true, code: true, name: true } },
   department: { select: { id: true, name: true } },
   manager: { select: { id: true, name: true } },
   createdAt: true,
@@ -39,10 +42,10 @@ export class UsersService {
   async list(actor: AuthUser) {
     const people = await this.prisma.user.findMany({
       where: { tenantId: actor.tenantId },
-      select: { ...USER_SELECT, twoStep: { select: { appSecret: true } } },
+      select: { ...USER_SELECT, twoStep: { select: { appSecret: true } }, projects: { select: { project: { select: { id: true, code: true, name: true } } }, orderBy: { project: { code: 'asc' } } } },
       orderBy: { name: 'asc' },
     });
-    return people.map(({ twoStep, ...p }) => ({ ...p, authenticatorApp: !!twoStep?.appSecret }));
+    return people.map(({ twoStep, projects, ...p }) => ({ ...p, projects: projects.map((m) => m.project), authenticatorApp: !!twoStep?.appSecret }));
   }
 
   /** Creates an invited employee and returns a one-time link for them to set a password. */
@@ -51,6 +54,7 @@ export class UsersService {
     const invite = newToken();
     try {
       const user = await this.prisma.$transaction(async (tx) => {
+        if (dto.costCenterId) await assertCostCenter(tx, actor.tenantId, dto.costCenterId, null);
         const created = await tx.user.create({
           data: {
             tenantId: actor.tenantId,
@@ -62,6 +66,8 @@ export class UsersService {
             grade: dto.grade || null,
             departmentId: dto.departmentId,
             managerId: dto.managerId,
+            phone: dto.phone,
+            costCenterId: dto.costCenterId,
             status: UserStatus.INVITED,
             inviteTokenHash: invite.hash,
             inviteExpiresAt: this.inviteExpiry(),
@@ -69,6 +75,7 @@ export class UsersService {
           select: USER_SELECT,
         });
         if (dto.managerId) await this.ensureManagerRole(tx, actor.tenantId, dto.managerId);
+        if (dto.projectIds) await this.setProjects(tx, actor.tenantId, created.id, dto.projectIds);
         return created;
       });
       await this.sendInvites(actor, [{ email: user.email, name: user.name, token: invite.token }]);
@@ -88,6 +95,7 @@ export class UsersService {
         await assertStillAdmin(tx, actor);
         const existing = await this.findInTenant(actor.tenantId, id, tx);
         await this.assertRefs(actor.tenantId, id, dto.departmentId, dto.managerId, tx);
+        if (dto.costCenterId) await assertCostCenter(tx, actor.tenantId, dto.costCenterId, existing.costCenterId);
         const losesFinance = existing.roles.includes(Role.FINANCE) && dto.roles !== undefined && !dto.roles.includes(Role.FINANCE);
         if (losesFinance) await assertFinanceCoverage(tx, actor.tenantId, existing.id);
         const updated = await tx.user.update({
@@ -100,10 +108,13 @@ export class UsersService {
             grade: dto.grade === undefined ? undefined : dto.grade || null,
             departmentId: dto.departmentId,
             managerId: dto.managerId,
+            phone: dto.phone,
+            costCenterId: dto.costCenterId,
           },
           select: USER_SELECT,
         });
         if (dto.managerId) await this.ensureManagerRole(tx, actor.tenantId, dto.managerId);
+        if (dto.projectIds) await this.setProjects(tx, actor.tenantId, existing.id, dto.projectIds);
         return updated;
       });
     } catch (e) {
@@ -282,6 +293,13 @@ export class UsersService {
     if (!manager.roles.includes(Role.MANAGER)) {
       await tx.user.update({ where: { id: managerId }, data: { roles: { push: Role.MANAGER } } });
     }
+  }
+
+  /** Leaves the ones that stay alone, so the audit log has only what changed. */
+  private async setProjects(tx: Prisma.TransactionClient, tenantId: string, userId: string, projectIds: string[]) {
+    if ((await tx.project.count({ where: { tenantId, id: { in: projectIds } } })) !== projectIds.length) throw new BadRequestException('Project not found');
+    await tx.projectMember.deleteMany({ where: { tenantId, userId, projectId: { notIn: projectIds } } });
+    await tx.projectMember.createMany({ data: projectIds.map((projectId) => ({ tenantId, userId, projectId })), skipDuplicates: true });
   }
 
   private mapUniqueError(e: unknown): unknown {

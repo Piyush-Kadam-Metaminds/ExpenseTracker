@@ -88,6 +88,8 @@ model Tenant {
   users         User[]
   departments   Department[]
   projects      Project[]
+  projectMembers  ProjectMember[]
+  costCenters     CostCenter[]
   categories    ExpenseCategory[]
   subcategories ExpenseSubcategory[]
   expenses      Expense[]
@@ -127,6 +129,10 @@ model User {
   grade             String?
   departmentId      String?     @db.Uuid
   department        Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  phone             String?     @db.VarChar(20)
+  // In place of the department's.
+  costCenterId      String?     @db.Uuid
+  costCenter        CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
   managerId         String?     @db.Uuid
   manager           User?       @relation("ReportingLine", fields: [managerId], references: [id], onDelete: SetNull)
   reports           User[]      @relation("ReportingLine")
@@ -150,6 +156,7 @@ model User {
   notifications Notification[]
   headOf        Department[]       @relation("DepartmentHead")
   manages       Project[]          @relation("ProjectManager")
+  projects      ProjectMember[]
   ruleSteps     ApprovalRuleStep[]
   approvalSteps ExpenseApproval[]  @relation("StepApprover")
   stepDecisions ExpenseApproval[]  @relation("StepDecider")
@@ -212,6 +219,8 @@ model Department {
   // Approves the DEPARTMENT_HEAD step of approval chains.
   headId    String?  @db.Uuid
   head      User?    @relation("DepartmentHead", fields: [headId], references: [id], onDelete: SetNull)
+  costCenterId String?     @db.Uuid
+  costCenter   CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -232,15 +241,51 @@ model Project {
   client    String?
   billable  Boolean  @default(false)
   active    Boolean  @default(true)
+  // The first and last day, if known. Claims outside them get a hint, nothing more.
+  startsOn  DateTime? @db.Date
+  endsOn    DateTime? @db.Date
   // Approves the PROJECT_MANAGER step of approval chains.
   managerId String?  @db.Uuid
   manager   User?    @relation("ProjectManager", fields: [managerId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  members       ProjectMember[]
   expenses      Expense[]
   approvalRules ApprovalRule[]
   budgets       Budget[]
+
+  @@unique([tenantId, code])
+}
+
+/// Someone who works on a project. It only puts the project first in their list: anyone can file for any project.
+model ProjectMember {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  projectId String   @db.Uuid
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([projectId, userId])
+  @@index([tenantId, userId])
+}
+
+/// Where the company's books put someone's spending. The department has one, and a person can have another.
+model CostCenter {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  code      String   @db.VarChar(30)
+  name      String   @db.VarChar(120)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  departments Department[]
+  users       User[]
 
   @@unique([tenantId, code])
 }

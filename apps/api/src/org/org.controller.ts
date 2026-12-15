@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, ParseBoolPipe, ParseUUIDPipe, Patch, Post
 import { Role } from '@prisma/client';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
-import { CreateCategoryDto, CreateDepartmentDto, CreateProjectDto, UpdateCategoryDto, UpdateCompanyDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
+import { CreateCategoryDto, CreateCostCenterDto, CreateDepartmentDto, CreateProjectDto, UpdateCategoryDto, UpdateCompanyDto, UpdateCostCenterDto, UpdateDepartmentDto, UpdateProjectDto } from './org.dto';
 import { OrgService } from './org.service';
 
 /** Reference data. Everyone in the company can read it (to fill an expense); admins change it. */
@@ -38,12 +38,29 @@ export class OrgController {
     return this.org.updateDepartment(u.tenantId, id, dto);
   }
 
+  @Get('cost-centers')
+  listCostCenters(@CurrentUser() u: AuthUser) {
+    return this.org.listCostCenters(u.tenantId);
+  }
+
+  @Post('cost-centers')
+  @Roles(Role.ADMIN)
+  createCostCenter(@CurrentUser() u: AuthUser, @Body() dto: CreateCostCenterDto) {
+    return this.org.createCostCenter(u.tenantId, dto);
+  }
+
+  @Patch('cost-centers/:id')
+  @Roles(Role.ADMIN)
+  updateCostCenter(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCostCenterDto) {
+    return this.org.updateCostCenter(u.tenantId, id, dto);
+  }
+
   @Get('projects')
   listProjects(
     @CurrentUser() u: AuthUser,
     @Query('includeInactive', new ParseBoolPipe({ optional: true })) includeInactive?: boolean,
   ) {
-    return this.org.listProjects(u.tenantId, includeInactive ?? false);
+    return this.org.listProjects(u, includeInactive ?? false);
   }
 
   @Post('projects')
@@ -55,7 +72,7 @@ export class OrgController {
   @Patch('projects/:id')
   @Roles(Role.ADMIN)
   updateProject(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateProjectDto) {
-    return this.org.updateProject(u.tenantId, id, dto);
+    return this.org.updateProject(u, id, dto);
   }
 
   @Get('categories')
@@ -75,6 +92,6 @@ export class OrgController {
   @Patch('categories/:id')
   @Roles(Role.ADMIN)
   updateCategory(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCategoryDto) {
-    return this.org.updateCategory(u.tenantId, id, dto);
+    return this.org.updateCategory(u, id, dto);
   }
 }

@@ -58,7 +58,7 @@ interface Beside {
 
 /** A claim of a register, as text. Dates are YYYY-MM-DD in the company's time zone. */
 export type RegisterRow = Record<
-  | 'date' | 'employee' | 'employeeCode' | 'department' | 'category' | 'subcategory' | 'glCode' | 'details' | 'rules' | 'noReceipt' | 'projectCode' | 'project' | 'client' | 'billable' | 'merchant' | 'description'
+  | 'date' | 'employee' | 'employeeCode' | 'department' | 'costCenter' | 'category' | 'subcategory' | 'glCode' | 'details' | 'rules' | 'noReceipt' | 'projectCode' | 'project' | 'client' | 'billable' | 'merchant' | 'description'
   | 'amount' | 'currency' | 'billedAmount' | 'billedCurrency' | 'dayRate' | 'paidWith' | 'status' | 'submitted' | 'approved' | 'paid' | 'reference' | 'id',
   string | null
 >;
@@ -189,7 +189,7 @@ export class AnalyticsService {
       const fieldsIn = new Map(asked.map((c) => [c.id, fieldsOf(c)]));
       const found = await tx.$queryRaw<(Omit<RegisterRow, 'details'> & { categoryId: string; answers: Details | null })[]>`
         SELECT to_char(e."expenseDate", 'YYYY-MM-DD') AS "date", u."name" AS "employee", u."employeeCode" AS "employeeCode",
-               d."name" AS "department", c."name" AS "category", sc."name" AS "subcategory", coalesce(sc."glCode", c."glCode") AS "glCode",
+               d."name" AS "department", coalesce(ucc."code", dcc."code") AS "costCenter", c."name" AS "category", sc."name" AS "subcategory", coalesce(sc."glCode", c."glCode") AS "glCode",
                e."categoryId"::text AS "categoryId", CASE WHEN ${scope.kind === 'org'}::boolean THEN e."details" END AS "answers",
                CASE WHEN ${scope.kind === 'org'}::boolean THEN (SELECT string_agg(f ->> 'message', ' ') FROM jsonb_array_elements(e."policyFlags") f) END AS "rules",
                CASE WHEN ${scope.kind === 'org'}::boolean THEN e."missingReceiptReason" END AS "noReceipt", p."code" AS "projectCode", p."name" AS "project",
@@ -202,6 +202,8 @@ export class AnalyticsService {
         JOIN "ExpenseCategory" c ON c."id" = e."categoryId"
         LEFT JOIN "ExpenseSubcategory" sc ON sc."id" = e."subcategoryId"
         LEFT JOIN "Department" d ON d."id" = e."departmentId"
+        LEFT JOIN "CostCenter" ucc ON ucc."id" = u."costCenterId"
+        LEFT JOIN "CostCenter" dcc ON dcc."id" = d."costCenterId"
         WHERE ${whereFor(actor, scope, q, reimbursed ? reimbursedIn(q, timezone) : undefined)}
         ORDER BY ${reimbursed ? Prisma.sql`e."paidAt"` : Prisma.sql`e."expenseDate"`}, e."id"
         LIMIT ${max + 1}`;

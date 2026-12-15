@@ -19,7 +19,7 @@ async function main() {
   const passwordHash = await bcrypt.hash(PASSWORD, 12);
 
   await prisma.$transaction(async (tx) => {
-    const tenant = await tx.tenant.create({ data: { name: 'Demo IT Services', baseCurrency: 'INR' } });
+    const tenant = await tx.tenant.create({ data: { name: 'Demo IT Services', baseCurrency: 'INR', setupDoneAt: new Date() } });
     await createDefaultCategories(tx, tenant);
     const eng = await tx.department.create({ data: { tenantId: tenant.id, name: 'Engineering', code: 'ENG' } });
     await tx.project.create({

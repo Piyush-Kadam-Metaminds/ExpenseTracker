@@ -84,7 +84,8 @@ export interface Category {
   subcategories: Subcategory[];
 }
 export type Details = Record<string, string | number>;
-export interface Department { id: string; name: string; code: string; head?: Ref | null }
+export interface CostCenter { id: string; code: string; name: string; active: boolean }
+export interface Department { id: string; name: string; code: string; head?: Ref | null; costCenter?: Omit<CostCenter, 'active'> | null }
 export interface Project {
   id: string;
   code: string;
@@ -93,6 +94,11 @@ export interface Project {
   billable: boolean;
   active: boolean;
   manager?: Ref | null;
+  /** YYYY-MM-DD, if known. */
+  startsOn: string | null;
+  endsOn: string | null;
+  /** The reader works on it. */
+  mine: boolean;
 }
 
 export type ApprovalStepKind = 'REPORTING_MANAGER' | 'PROJECT_MANAGER' | 'DEPARTMENT_HEAD' | 'FINANCE' | 'SPECIFIC_USER';
@@ -437,6 +443,10 @@ export interface Person {
   status: 'INVITED' | 'ACTIVE' | 'DEACTIVATED';
   department: Ref | null;
   manager: Ref | null;
+  phone: string | null;
+  /** In place of the department's. */
+  costCenter: Omit<CostCenter, 'active'> | null;
+  projects: { id: string; code: string; name: string }[];
   /** Signs in with an authenticator app. */
   authenticatorApp: boolean;
 }

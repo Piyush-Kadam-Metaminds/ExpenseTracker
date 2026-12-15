@@ -1,6 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateBy, ValidateIf, ValidateNested } from 'class-validator';
 import { isSupportedTimezone } from '../auth/auth.dto';
+import { isRealDate } from '../common/dates';
 import { IsGstin } from '../common/gst';
 import { FIELD_TYPES, FieldType } from './category-fields';
 
@@ -8,6 +9,12 @@ const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? val
 const upperTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() : value);
 const CODE = /^[A-Z0-9][A-Z0-9_-]{0,29}$/;
 const CODE_MSG = 'Code must be 1–30 letters, digits, - or _';
+
+/** A day as YYYY-MM-DD, or null to clear it. */
+const IsDay = (label: string) => (target: object, key: string) => {
+  ValidateBy({ name: 'isDay', validator: { validate: (v) => typeof v === 'string' && /^(19|20)\d{2}-\d{2}-\d{2}$/.test(v) && isRealDate(v), defaultMessage: () => `${label} is not a real date` } })(target, key);
+  IsOptional()(target, key);
+};
 
 export class CreateDepartmentDto {
   @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
@@ -27,6 +34,18 @@ export class UpdateDepartmentDto {
   /** Approves the department-head step; null clears it. */
   @ValidateIf((_o, v) => v !== null && v !== undefined) @IsUUID()
   headId?: string | null;
+
+  /** Null clears it. */
+  @IsOptional() @IsUUID()
+  costCenterId?: string | null;
+}
+
+export class CreateCostCenterDto {
+  @Transform(upperTrim) @Matches(CODE, { message: CODE_MSG })
+  code: string;
+
+  @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
+  name: string;
 }
 
 export class CreateProjectDto {
@@ -41,6 +60,12 @@ export class CreateProjectDto {
 
   @IsOptional() @IsBoolean()
   billable?: boolean;
+
+  @IsDay('The first day')
+  startsOn?: string | null;
+
+  @IsDay('The last day')
+  endsOn?: string | null;
 }
 
 /** Leaves out null, which IsOptional would let through to a column that needs a value. */
@@ -48,6 +73,14 @@ const given = (_o: unknown, value: unknown) => value !== undefined;
 
 const LINE = /^[^\p{Cc}\p{Cs}]+$/u;
 const emptyIsNull = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() || null : value);
+
+export class UpdateCostCenterDto {
+  @ValidateIf(given) @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)
+  name?: string;
+
+  @ValidateIf(given) @IsBoolean()
+  active?: boolean;
+}
 
 export class UpdateCompanyDto {
   @ValidateIf(given) @Transform(trim) @Matches(LINE, { message: 'Enter the name of the company, on one line' }) @MaxLength(120)
@@ -213,4 +246,12 @@ export class UpdateProjectDto {
   /** Approves the project-manager step; null clears it. */
   @ValidateIf((_o, v) => v !== null && v !== undefined) @IsUUID()
   managerId?: string | null;
+
+  /** Null clears it. */
+  @IsDay('The first day')
+  startsOn?: string | null;
+
+  /** Null clears it. */
+  @IsDay('The last day')
+  endsOn?: string | null;
 }

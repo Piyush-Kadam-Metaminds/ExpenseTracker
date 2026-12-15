@@ -7,6 +7,7 @@ import { Button, Card, ErrorBanner, Field, Input, LinkButton, PageHeader, Spinne
 import { api, errorMessage } from '@/lib/api';
 import { money } from '@/lib/format';
 import { CompanyDetailsCard } from '@/components/company-details';
+import { CostCentersCard } from '@/components/cost-centers';
 import { DepartmentsCard } from '@/components/departments';
 import { MissingReceiptsCard } from '@/components/missing-receipts';
 import { ProjectsCard } from '@/components/projects';
@@ -22,6 +23,8 @@ export default function OrganizationPage() {
   const [categories, setCategories] = useState<Category[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Read again when there is another cost centre to choose.
+  const [departmentsVersion, setDepartmentsVersion] = useState(0);
   const usesGst = me.tenant.baseCurrency === 'INR';
 
   const load = useCallback(async () => {
@@ -69,15 +72,16 @@ export default function OrganizationPage() {
     <>
       <PageHeader
         title="Organization"
-        description={`Details, departments, projects and expense categories for ${me.tenant.name}. Department heads and project managers approve claims when an approval rule includes them.`}
+        description={`Details, departments, projects, cost centres and expense categories for ${me.tenant.name}. Department heads and project managers approve claims when an approval rule includes them.`}
         action={canEdit ? <LinkButton href="/admin/setup" variant="secondary">Setup guide</LinkButton> : undefined}
       />
       <fieldset disabled={!canEdit} className="min-w-0 space-y-6">
         <ErrorBanner message={error} />
         <CompanyDetailsCard />
         <div className="grid items-start gap-6 lg:grid-cols-2">
-          <DepartmentsCard canEdit={canEdit} />
+          <DepartmentsCard version={departmentsVersion} canEdit={canEdit} />
           <ProjectsCard canEdit={canEdit} />
+          <CostCentersCard canEdit={canEdit} onChanged={() => { setDepartmentsVersion((v) => v + 1); return Promise.resolve(); }} />
         </div>
 
         <Card className="flex flex-wrap items-center justify-between gap-4 p-6">

@@ -21,6 +21,12 @@ export class AuthController {
   }
 
   @Public()
+  @Get('registration')
+  async registration() {
+    return { open: await this.auth.registrationOpen() };
+  }
+
+  @Public()
   @Post('login')
   @HttpCode(200)
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {

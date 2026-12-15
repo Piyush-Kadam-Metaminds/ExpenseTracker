@@ -129,3 +129,7 @@ export const OVER_EFFECT: Record<BudgetControl, string> = {
 };
 
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** "1 Apr 2026 to 31 Mar 2027", with one or both days known. */
+export const projectDays = ({ startsOn, endsOn }: { startsOn: string | null; endsOn: string | null }) =>
+  startsOn && endsOn ? `${day(startsOn)} to ${day(endsOn)}` : startsOn ? `From ${day(startsOn)}` : endsOn ? `Until ${day(endsOn)}` : '';

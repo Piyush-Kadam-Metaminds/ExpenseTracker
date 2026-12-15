@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ExpenseStatus, Prisma, Role, UserStatus } from '@prisma/client';
 import { hkdfSync } from 'node:crypto';
@@ -48,6 +48,7 @@ export interface SignIn {
   step?: StepMethod;
 }
 
+const REGISTRATION_CLOSED = 'New companies cannot register here. Ask the person who runs this app';
 const STEP_OVER = 'Too much time has passed, or your sign-in changed. Enter your password again.';
 
 @Injectable()
@@ -72,7 +73,19 @@ export class AuthService {
     return asSystem(() => this.registerCompanyUnscoped(dto));
   }
 
+  /** Whether the sign-in page offers to register a company. */
+  registrationOpen(): Promise<boolean> {
+    return asSystem(() => this.canRegister(this.prisma));
+  }
+
+  private async canRegister(db: Pick<Prisma.TransactionClient, 'tenant'>): Promise<boolean> {
+    if (this.env.registration === 'first') return (await db.tenant.findFirst({ select: { id: true } })) === null;
+    return this.env.registration === 'open';
+  }
+
   private async registerCompanyUnscoped(dto: RegisterCompanyDto): Promise<SignIn> {
+    // Before the costly part, and again below.
+    if (!(await this.canRegister(this.prisma))) throw new ForbiddenException(REGISTRATION_CLOSED);
     assertPasswordPolicy(dto.password);
     if (dto.timezone && !isSupportedTimezone(dto.timezone)) {
       throw new BadRequestException('Unknown timezone');
@@ -81,6 +94,11 @@ export class AuthService {
 
     try {
       const user = await this.prisma.$transaction(async (tx) => {
+        if (this.env.registration === 'first') {
+          // Two at the same moment: the second waits here, and then finds the first.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('first company'))`;
+          if (!(await this.canRegister(tx))) throw new ForbiddenException(REGISTRATION_CLOSED);
+        }
         const tenant = await tx.tenant.create({
           data: {
             name: dto.companyName,

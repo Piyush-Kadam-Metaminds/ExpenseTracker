@@ -5,12 +5,14 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useState, type FormEvent } from 'react';
 import { Button, Card, ErrorBanner, Field, Input } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
+import { useRegistrationOpen } from '@/lib/registration';
 import { enter, type SignedIn } from '@/lib/redirect';
 
 function LoginForm() {
   const params = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const open = useRegistrationOpen();
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -45,12 +47,14 @@ function LoginForm() {
           {busy ? 'Signing in…' : 'Sign in'}
         </Button>
       </form>
-      <p className="mt-6 text-center text-sm text-slate-600">
-        New company?{' '}
-        <Link href="/register" className="font-medium text-brand-700 hover:underline">
-          Register your company
-        </Link>
-      </p>
+      {open && (
+        <p className="mt-6 text-center text-sm text-slate-600">
+          New company?{' '}
+          <Link href="/register" className="font-medium text-brand-700 hover:underline">
+            Register your company
+          </Link>
+        </p>
+      )}
     </Card>
   );
 }

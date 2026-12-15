@@ -292,8 +292,8 @@ describe('Analytics', () => {
       expect(res.headers['content-type']).toMatch(/text\/csv/);
       expect(res.headers['cache-control']).toBe('no-store');
       expect(res.text).toBe(
-        `\ufeffDate,Employee,Employee ID,Department,Category,Sub-category,GL code,Project code,Project,Billable,Client,Merchant,Description,Details,Spending rules broken,Why there is no receipt,Amount,Currency,Billed amount,Billed in,Day's rate,Paid with,Status,Submitted,Approved,Paid on,Payment reference,Claim ID\r\n` +
-          `2026-05-10,Dev,,Engineering,Office food and transportation,,,ACME,Acme web,Yes,Acme Corp,"'=HYPERLINK(""http://x"",""y"")","Lunch, with ""Acme""",,,,1234.50,INR,,,,CASH,APPROVED,2026-05-11,2026-05-11,,,${id}\r\n`,
+        `\ufeffDate,Employee,Employee ID,Department,Category,Sub-category,GL code,Project code,Project,Billable,Client,Merchant,Description,Details,Spending rules broken,Why there is no receipt,Amount,Currency,Billed amount,Billed in,Day's rate,Paid with,Status,Submitted,Approved,Paid on,Payment reference,Claim ID,Cost centre\r\n` +
+          `2026-05-10,Dev,,Engineering,Office food and transportation,,,ACME,Acme web,Yes,Acme Corp,"'=HYPERLINK(""http://x"",""y"")","Lunch, with ""Acme""",,,,1234.50,INR,,,,CASH,APPROVED,2026-05-11,2026-05-11,,,${id},\r\n`,
       );
       // Others do not get descriptions, payment references and reasons for a missing receipt of their team's claims.
       const [head] = await csv(lead);
@@ -308,7 +308,7 @@ describe('Analytics', () => {
       await paid('2026-05-02T06:00:00Z', { paymentMode: 'CORPORATE_CARD' });
       await claim(dev, 1);
       const rows = await csv(fin, `${RANGE}&report=reimbursements`);
-      expect(rows.slice(1).map((r) => r.split(',').at(-2))).toEqual(['2026-05-01T06:00:00Z', '2026-06-30T18:00:00Z']);
+      expect(rows.slice(1).map((r) => r.split(',').at(-3))).toEqual(['2026-05-01T06:00:00Z', '2026-06-30T18:00:00Z']);
       // The same zone written as an offset means the same days.
       await prisma.tenant.update({ where: { id: tenantId }, data: { timezone: '+05:30' } });
       expect(await csv(fin, `${RANGE}&report=reimbursements`)).toEqual(rows);

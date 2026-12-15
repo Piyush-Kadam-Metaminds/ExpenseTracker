@@ -583,7 +583,7 @@ export interface Overview {
     /** When the claim that waits longest was approved. */
     oldest: string | null;
     corporateCard: number;
-    batches: { count: number; late: number; next: { id: string; number: number; payDate: string; total: string; late: boolean }[] };
+    batches: { count: number; total: string; late: number; next: { id: string; number: number; payDate: string; total: string; late: boolean }[] };
   };
   budgets: { running: number; over: number; near: number; fullest: Budget[] };
   flagged: { count: number; newest: (OpenClaim & { reasons: string[] })[] };

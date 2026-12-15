@@ -50,11 +50,12 @@ export class OverviewService {
     });
     return {
       count: _count,
-      total: _sum.amount ?? 0,
+      total: _sum.amount ?? new Prisma.Decimal(0),
       limitHours,
-      late: await tx.expenseApproval.count({ where: { ...pending, pendingSince: { lt: limit } } }),
+      // As the escalation counts it: due at the limit itself.
+      late: await tx.expenseApproval.count({ where: { ...pending, pendingSince: { lte: limit } } }),
       // Without an approver, anyone in finance can decide.
-      oldest: steps.map(({ expense, approver, pendingSince }) => ({ ...expense, approver, since: pendingSince, late: pendingSince !== null && pendingSince < limit })),
+      oldest: steps.map(({ expense, approver, pendingSince }) => ({ ...expense, approver, since: pendingSince, late: pendingSince !== null && pendingSince <= limit })),
     };
   }
 
@@ -77,6 +78,8 @@ export class OverviewService {
       corporateCard: await tx.expense.count({ where: { tenantId, ...UNPAID, paymentMode: PaymentMode.CORPORATE_CARD } }),
       batches: {
         count: await tx.paymentBatch.count({ where: open }),
+        // Still owed, though already in a batch.
+        total: (await tx.paymentBatch.aggregate({ where: open, _sum: { total: true } }))._sum.total ?? new Prisma.Decimal(0),
         late: await tx.paymentBatch.count({ where: { ...open, payDate: { lt: today } } }),
         next: batches.map((b) => ({ ...b, payDate: toDateString(b.payDate), late: b.payDate < today })),
       },

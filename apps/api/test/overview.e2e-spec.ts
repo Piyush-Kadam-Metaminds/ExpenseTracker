@@ -40,8 +40,8 @@ describe('The overview of open work', () => {
     const auditor = await invite(app, admin, { name: 'Audit', roles: ['AUDITOR'] });
     expect(await overview(auditor)).toEqual({
       currency: 'INR',
-      approvals: { count: 0, total: 0, limitHours: 48, late: 0, oldest: [] },
-      payouts: { people: 0, claims: 0, total: '0', oldest: null, corporateCard: 0, batches: { count: 0, late: 0, next: [] } },
+      approvals: { count: 0, total: '0', limitHours: 48, late: 0, oldest: [] },
+      payouts: { people: 0, claims: 0, total: '0', oldest: null, corporateCard: 0, batches: { count: 0, total: '0', late: 0, next: [] } },
       budgets: { running: 0, over: 0, near: 0, fullest: [] },
       flagged: { count: 0, newest: [] },
     });
@@ -68,7 +68,7 @@ describe('The overview of open work', () => {
     expect((await overview()).payouts).toMatchObject({ people: 2, claims: 3, total: '120', oldest: '2026-11-01T00:00:00.000Z', corporateCard: 1, batches: { count: 0 } });
 
     const batch = (await admin.agent.post('/payment-batches').send({ mode: 'NEFT', payDate: today(), expenseIds: [a.id] }).expect(201)).body as { id: string };
-    expect((await overview()).payouts).toMatchObject({ claims: 2, total: '50', batches: { count: 1, late: 0, next: [{ id: batch.id, payDate: today(), total: '70', late: false }] } });
+    expect((await overview()).payouts).toMatchObject({ claims: 2, total: '50', batches: { count: 1, total: '70', late: 0, next: [{ id: batch.id, payDate: today(), total: '70', late: false }] } });
     await prisma.paymentBatch.update({ where: { id: batch.id }, data: { payDate: new Date('2026-11-10') } });
     expect((await overview()).payouts.batches).toMatchObject({ late: 1, next: [{ payDate: '2026-11-10', late: true }] });
   });

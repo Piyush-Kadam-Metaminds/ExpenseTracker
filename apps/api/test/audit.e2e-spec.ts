@@ -266,6 +266,7 @@ describe('Audit log', () => {
   it('covers every table, or says why not', async () => {
     const unlogged = {
       AuditLog: 'the log itself',
+      AiUse: 'counts requests to Claude; nobody changes it',
       ExpenseApproval: 'every decision is in ExpenseEvent, and who is next in Expense',
       ApprovalLink: 'made and removed by the app; using one is logged as the approval',
       Notification: 'a copy of what happened elsewhere',

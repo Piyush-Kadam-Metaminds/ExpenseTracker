@@ -204,14 +204,45 @@ describe('Reading a receipt', () => {
 
   it('reads at most 300 receipts a day for one company', async () => {
     const other = await registerCompany(app, 'Other IT');
-    const companyReads = (reader as unknown as { companyReads: Map<string, number[]> }).companyReads;
     const { tenantId } = await prisma.user.findUniqueOrThrow({ where: { id: admin.id } });
-    companyReads.set(tenantId, Array.from({ length: 300 }, () => Date.now() - 1000));
+    // Kept in the database, so that every API server sees the same count. One from yesterday no longer counts.
+    const before = await prisma.aiUse.count({ where: { tenantId } });
+    await prisma.aiUse.createMany({ data: Array.from({ length: 300 - before }, () => ({ tenantId, feature: 'RECEIPT_READING' as const, outcome: 'READ' as const })) });
+    await prisma.aiUse.create({ data: { tenantId, feature: 'RECEIPT_READING', createdAt: new Date(Date.now() - 25 * 3600_000) } });
     const fresh = await invite(app, admin, { name: 'Fresh' });
     expect((await read(fresh, PNG, 429)).body.message).toMatch(/Your company can have 300 receipts read in a day/);
     reader.replies.push(answer());
     await read(other, PNG, 200);
-    companyReads.delete(tenantId);
+    await prisma.aiUse.deleteMany({ where: { tenantId, userId: null } });
+  });
+
+  it('counts each company\'s readings, with what they cost, for its admins', async () => {
+    const company = await registerCompany(app, 'Counted IT');
+    const filer = await invite(app, company, { name: 'Filer' });
+    reader.replies.push(answer(), answer(), answer({ readable: false }), new Error('overloaded'));
+    await read(filer, PNG, 200);
+    await read(company, PNG, 200);
+    await read(filer, PNG, 400);
+    await read(filer, PNG, 503);
+    // Refused before anything is counted.
+    await read(filer, Buffer.from('hello'), 400);
+    const use = (await company.agent.get('/receipts/reading/use').expect(200)).body as Record<string, unknown>;
+    expect(use).toMatchObject({
+      month: today().slice(0, 7),
+      readings: 4,
+      read: 2,
+      unreadable: 1,
+      failed: 1,
+      inputTokens: 3000,
+      outputTokens: 300,
+      people: [{ id: filer.id, name: 'Filer', readings: 3 }, { id: company.id, readings: 1 }],
+      limits: { perPersonHour: 30, perCompanyDay: 300 },
+    });
+    expect((await company.agent.get('/receipts/reading/use?month=2020-01').expect(200)).body).toMatchObject({ readings: 0, people: [] });
+    await company.agent.get('/receipts/reading/use?month=2020-13').expect(400);
+    await filer.agent.get('/receipts/reading/use').expect(403);
+    // Another company sees only its own.
+    expect((await admin.agent.get('/receipts/reading/use').expect(200)).body.people).not.toContainEqual(expect.objectContaining({ id: filer.id }));
   });
 
   it('is off unless the installation turns it on', () => {

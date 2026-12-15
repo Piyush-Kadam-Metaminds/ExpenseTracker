@@ -1,7 +1,9 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { BadRequestException, HttpException, HttpStatus, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { AiFeature, AiOutcome, Prisma } from '@prisma/client';
 import { isRealDate, todayIn } from '../common/dates';
 import { isGstin } from '../common/gst';
+import { serializable } from '../common/serializable';
 import { oneLine } from '../common/text';
 import { APP_ENV, AppEnv, ReceiptReadingEnv } from '../config/env';
 import { MAX_AMOUNT } from '../expenses/expenses.dto';
@@ -82,8 +84,7 @@ const SYSTEM = `You read receipts and invoices that employees of a company claim
 export class ReceiptReaderService {
   private readonly logger = new Logger(ReceiptReaderService.name);
   private readonly client?: Anthropic;
-  private readonly reads = new Map<string, number[]>();
-  private readonly companyReads = new Map<string, number[]>();
+  /** Readings on this server today. The other limits are counted in the database, for all servers together. */
   private allReads: number[] = [];
   /** With RECEIPT_READING=memory: what the API answers next, as its JSON text, or an error to throw. */
   readonly replies: (string | Error)[] = [];
@@ -102,6 +103,36 @@ export class ReceiptReaderService {
     return !!this.env.receiptReading;
   }
 
+  /** How many receipts the company had read in a month of its own time zone, and by whom. */
+  async use(tenantId: string, month: string | undefined): Promise<ReadingUse> {
+    const { timezone } = await this.prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { timezone: true } });
+    const chosen = month ?? todayIn(timezone).slice(0, 7);
+    if (!/^(19|20)\d{2}-(0[1-9]|1[0-2])$/.test(chosen)) throw new BadRequestException('Give the month as YYYY-MM');
+    const start = Prisma.sql`timezone('UTC', timezone(${timezone}, ${`${chosen}-01`}::date))`;
+    const end = Prisma.sql`timezone('UTC', timezone(${timezone}, ${`${chosen}-01`}::date + interval '1 month'))`;
+    const where = Prisma.sql`u."tenantId" = ${tenantId}::uuid AND u."feature" = 'RECEIPT_READING' AND u."createdAt" >= ${start} AND u."createdAt" < ${end}`;
+    const [totals, people] = await this.prisma.$transaction(async (tx) => [
+      await tx.$queryRaw<{ outcome: AiOutcome; n: number; input: bigint | null; output: bigint | null }[]>`
+        SELECT u."outcome", count(*)::int AS n, sum(u."inputTokens")::bigint AS input, sum(u."outputTokens")::bigint AS output
+        FROM "AiUse" u WHERE ${where} GROUP BY u."outcome"`,
+      await tx.$queryRaw<{ id: string | null; name: string | null; n: number }[]>`
+        SELECT p."id", p."name", count(*)::int AS n FROM "AiUse" u LEFT JOIN "User" p ON p."id" = u."userId"
+        WHERE ${where} GROUP BY p."id", p."name" ORDER BY n DESC, p."name" LIMIT 10`,
+    ]);
+    const of = (outcome: AiOutcome) => totals.find((t) => t.outcome === outcome)?.n ?? 0;
+    return {
+      month: chosen,
+      readings: totals.reduce((sum, t) => sum + t.n, 0),
+      read: of(AiOutcome.READ),
+      unreadable: of(AiOutcome.UNREADABLE),
+      failed: of(AiOutcome.FAILED) + of(AiOutcome.STARTED),
+      inputTokens: totals.reduce((sum, t) => sum + Number(t.input ?? 0), 0),
+      outputTokens: totals.reduce((sum, t) => sum + Number(t.output ?? 0), 0),
+      people: people.map((p) => ({ id: p.id, name: p.name ?? 'Someone who was removed', readings: p.n })),
+      limits: { perPersonHour: READS_PER_HOUR, perCompanyDay: READS_PER_COMPANY_DAY },
+    };
+  }
+
   async read(user: { id: string; tenantId: string }, file: Express.Multer.File | undefined): Promise<ReceiptReading> {
     const reading = this.env.receiptReading;
     if (!reading) throw new NotFoundException('Reading receipts is not turned on for this installation');
@@ -112,11 +143,32 @@ export class ReceiptReaderService {
     if (mime === 'application/pdf' && (file.buffer.length > MAX_PDF_BYTES || pdfPages(file.buffer) > MAX_PDF_PAGES)) {
       throw new BadRequestException(`Only PDFs of up to ${MAX_PDF_PAGES} pages and 2 MB are read. Fill in the claim yourself; the receipt is still attached.`);
     }
-    this.count(user);
-    let image: { mime: Exclude<ReceiptMime, 'image/heic'>; data: Buffer } = { mime, data: file.buffer };
-    if (mime !== 'application/pdf' && file.buffer.length > MAX_IMAGE_BYTES) {
+    const use = await this.count(user);
+    const done: { outcome: AiOutcome; answer?: Answer } = { outcome: AiOutcome.FAILED };
+    try {
+      const reading = await this.readCounted(user, file.buffer, mime, done);
+      done.outcome = AiOutcome.READ;
+      return reading;
+    } catch (e) {
+      if (e instanceof Unreadable) done.outcome = AiOutcome.UNREADABLE;
+      throw e;
+    } finally {
+      // The answer, or the error, matters more to the person than this record of it.
+      await this.prisma.aiUse
+        .update({
+          where: { id: use },
+          data: { outcome: done.outcome, model: done.answer?.model.slice(0, 64), inputTokens: done.answer?.inputTokens ?? 0, outputTokens: done.answer?.outputTokens ?? 0 },
+        })
+        .catch((e: unknown) => this.logger.error(`Could not record reading ${use}: ${e instanceof Error ? e.message : String(e)}`));
+    }
+  }
+
+  private async readCounted(user: { tenantId: string }, data: Buffer, mime: Exclude<ReceiptMime, 'image/heic'>, done: { answer?: Answer }): Promise<ReceiptReading> {
+    const reading = this.env.receiptReading!;
+    let image: { mime: Exclude<ReceiptMime, 'image/heic'>; data: Buffer } = { mime, data };
+    if (mime !== 'application/pdf' && data.length > MAX_IMAGE_BYTES) {
       // Counted before, as a reading: it is work for the server, even when nothing goes to Claude.
-      const smaller = await shrink(file.buffer, mime, this.logger);
+      const smaller = await shrink(data, mime, this.logger);
       if (!smaller) throw new BadRequestException('This photo is too large to read. Fill in the claim yourself; the receipt is still attached.');
       image = { mime: 'image/jpeg', data: smaller };
     }
@@ -153,24 +205,25 @@ export class ReceiptReaderService {
       ],
     };
 
-    const text = await this.send(reading, request, user.tenantId);
+    done.answer = await this.send(reading, request, user.tenantId);
+    if (!done.answer.complete) throw unreadable();
     let raw: unknown;
     try {
-      raw = JSON.parse(text);
+      raw = JSON.parse(done.answer.text);
     } catch {
       throw unreadable();
     }
     return clean(raw, { today, baseCurrency: tenant.baseCurrency, companyGstin: tenant.gstin, categories });
   }
 
-  /** The answer's JSON text. */
-  private async send(reading: ReceiptReadingEnv, request: Anthropic.Beta.MessageCreateParamsNonStreaming, tenantId: string): Promise<string> {
+  /** The answer, with what it cost. */
+  private async send(reading: ReceiptReadingEnv, request: Anthropic.Beta.MessageCreateParamsNonStreaming, tenantId: string): Promise<Answer> {
     if (reading.transport === 'memory') {
       this.requests.push(request);
       const reply = this.replies.shift();
       if (reply === undefined) throw new Error('No reply queued for the receipt reader');
       if (reply instanceof Error) throw failed(reply, this.logger);
-      return reply;
+      return { text: reply, complete: true, model: request.model, ...MEMORY_TOKENS };
     }
     let message: Anthropic.Beta.BetaMessage;
     try {
@@ -180,36 +233,33 @@ export class ReceiptReaderService {
     }
     const { input_tokens, output_tokens } = message.usage;
     this.logger.log(`Read a receipt for company ${tenantId} with ${message.model}: ${input_tokens} tokens in, ${output_tokens} out, ${message.stop_reason}`);
-    if (message.stop_reason !== 'end_turn') throw unreadable();
     const block = message.content.find((b) => b.type === 'text');
-    if (!block) throw unreadable();
-    return block.text;
+    return { text: block?.text ?? '', complete: message.stop_reason === 'end_turn' && !!block, model: message.model, inputTokens: input_tokens, outputTokens: output_tokens };
   }
 
-  /** Counts in memory, so one server is assumed: several would each allow as many. */
-  private count(user: { id: string; tenantId: string }): void {
+  /**
+   * Takes one reading from what a person and their company may still have, or refuses. Each is a row, so that
+   * the limits hold across API servers and restarts. The installation's own limit is counted on each server.
+   */
+  private async count(user: { id: string; tenantId: string }): Promise<string> {
     const now = Date.now();
-    const mine = recent(this.reads, user.id, now - HOUR_MS);
-    const company = recent(this.companyReads, user.tenantId, now - DAY_MS);
-    this.allReads = this.allReads.filter((t) => t > now - DAY_MS);
     const busy = (why: string) => new HttpException(`${why} Fill in this claim yourself, or try again later.`, HttpStatus.TOO_MANY_REQUESTS);
-    if (mine.length >= READS_PER_HOUR) throw busy(`You can have ${READS_PER_HOUR} receipts read in an hour.`);
-    if (company.length >= READS_PER_COMPANY_DAY) throw busy(`Your company can have ${READS_PER_COMPANY_DAY} receipts read in a day.`);
+    this.allReads = this.allReads.filter((t) => t > now - DAY_MS);
     if (this.allReads.length >= READS_PER_DAY) throw busy('No more receipts can be read today.');
-    mine.push(now);
-    company.push(now);
+    const id = await serializable(this.prisma, async (tx) => {
+      const since = (ms: number) => ({ gt: new Date(Date.now() - ms) });
+      const feature = AiFeature.RECEIPT_READING;
+      if ((await tx.aiUse.count({ where: { userId: user.id, feature, createdAt: since(HOUR_MS) } })) >= READS_PER_HOUR) {
+        throw busy(`You can have ${READS_PER_HOUR} receipts read in an hour.`);
+      }
+      if ((await tx.aiUse.count({ where: { tenantId: user.tenantId, feature, createdAt: since(DAY_MS) } })) >= READS_PER_COMPANY_DAY) {
+        throw busy(`Your company can have ${READS_PER_COMPANY_DAY} receipts read in a day.`);
+      }
+      return (await tx.aiUse.create({ data: { tenantId: user.tenantId, userId: user.id, feature }, select: { id: true } })).id;
+    });
     this.allReads.push(now);
-    // Those who stopped reading receipts are not kept.
-    for (const [map, since] of [[this.reads, now - HOUR_MS], [this.companyReads, now - DAY_MS]] as const) {
-      if (map.size > 10_000) for (const [id, times] of map) if (times.every((t) => t <= since)) map.delete(id);
-    }
+    return id;
   }
-}
-
-function recent(map: Map<string, number[]>, key: string, since: number): number[] {
-  const times = (map.get(key) ?? []).filter((t) => t > since);
-  map.set(key, times);
-  return times;
 }
 
 /** Pages that can be counted without reading the PDF properly. Those in compressed object streams are not seen, so it can be too low, never too high. */
@@ -268,7 +318,36 @@ function fileBlock(mime: Exclude<ReceiptMime, 'image/heic'>, data: Buffer): Anth
   return { type: 'image', source: { type: 'base64', media_type: mime, data: base64 } };
 }
 
-const unreadable = () => new BadRequestException('The receipt could not be read. Fill in the claim yourself; the receipt is still attached.');
+/** A company's readings in one month. */
+export interface ReadingUse {
+  month: string;
+  readings: number;
+  read: number;
+  unreadable: number;
+  /** Including those that were refused before Claude, such as a photo that could not be made smaller. */
+  failed: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** Who had the most read, up to ten. */
+  people: { id: string | null; name: string; readings: number }[];
+  limits: { perPersonHour: number; perCompanyDay: number };
+}
+
+/** The answer came, but it says nothing that can be used. */
+class Unreadable extends BadRequestException {}
+const unreadable = () => new Unreadable('The receipt could not be read. Fill in the claim yourself; the receipt is still attached.');
+
+/** What Claude answered, and what it cost. */
+interface Answer {
+  text: string;
+  /** False when it stopped before the end, such as at the limit of its output. */
+  complete: boolean;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+/** What a reading is counted as without the Claude API, so that tests see the sums add up. */
+const MEMORY_TOKENS = { inputTokens: 1_000, outputTokens: 100 };
 
 function failed(e: unknown, logger: Logger): HttpException {
   logger.warn(`Reading a receipt failed: ${e instanceof Error ? e.message : String(e)}`);

@@ -43,6 +43,19 @@ export interface Company {
   entraTenantId: string | null;
 }
 
+/** A company's receipts read with AI in one month. */
+export interface ReadingUse {
+  month: string;
+  readings: number;
+  read: number;
+  unreadable: number;
+  failed: number;
+  inputTokens: number;
+  outputTokens: number;
+  people: { id: string | null; name: string; readings: number }[];
+  limits: { perPersonHour: number; perCompanyDay: number };
+}
+
 /** Which ways of signing in besides a password this installation has apps for. */
 export interface SsoOffered {
   google: boolean;

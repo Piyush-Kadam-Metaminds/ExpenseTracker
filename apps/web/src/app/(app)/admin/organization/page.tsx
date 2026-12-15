@@ -10,6 +10,7 @@ import { CompanyDetailsCard } from '@/components/company-details';
 import { CostCentersCard } from '@/components/cost-centers';
 import { DepartmentsCard } from '@/components/departments';
 import { MissingReceiptsCard } from '@/components/missing-receipts';
+import { ReadingUseCard } from '@/components/reading-use';
 import { SignInProvidersCard } from '@/components/sign-in-providers';
 import { ProjectsCard } from '@/components/projects';
 import { useSession } from '@/components/session';
@@ -98,6 +99,8 @@ export default function OrganizationPage() {
         <MissingReceiptsCard currency={me.tenant.baseCurrency} />
 
         <SignInProvidersCard />
+
+        {canEdit && <ReadingUseCard />}
 
         <Card className="p-6">
           <h2 className="text-sm font-semibold text-slate-900">Expense categories</h2>

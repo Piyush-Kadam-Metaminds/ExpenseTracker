@@ -6,12 +6,14 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Res,
   StreamableFile,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Role } from '@prisma/client';
 import type { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { AuthUser } from '../common/auth-user';
@@ -31,6 +33,13 @@ export class ReceiptsController {
   @Get('receipts/reading')
   reading() {
     return { enabled: this.reader.enabled };
+  }
+
+  /** How many receipts the company had read in a month (YYYY-MM, this one when left out). */
+  @Get('receipts/reading/use')
+  @Roles(Role.ADMIN)
+  readingUse(@CurrentUser() actor: AuthUser, @Query('month') month?: string) {
+    return this.reader.use(actor.tenantId, typeof month === 'string' ? month : undefined);
   }
 
   /** Reads a receipt to fill in a claim. Nothing is kept. */

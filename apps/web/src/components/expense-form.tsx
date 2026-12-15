@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { PAYMENT_MODE_LABEL, todayIn, projectDays } from '@/lib/format';
-import type { Breach, Category, Department, Details, Expense, ExpenseReportSummary, PaymentMode, Project, ReportRef } from '@/lib/types';
-import { AmountFields, amountsFrom, baseAmount, type AmountValues } from './amount-fields';
+import type { Breach, Category, Department, Details, Expense, ExpenseReportSummary, PaymentMode, Project, ReceiptReading, ReportRef } from '@/lib/types';
+import { AmountFields, amountsFrom, baseAmount, type AmountStart, type AmountValues } from './amount-fields';
 import { Breaches } from './breaches';
 import { DetailFields, detailsFrom } from './detail-fields';
 import { GstFields, gstFrom, hasGst, type GstValues } from './gst-fields';
@@ -29,9 +29,11 @@ export interface ExpenseFormValues extends AmountValues {
 
 const projectOption = (p: Project) => <option key={p.id} value={p.id}>{p.code} · {p.name}{p.active ? '' : ' (closed)'}</option>;
 
-/** Create and edit form. `withReceipt` adds a file picker for the first receipt on create. */
+/** Create and edit form. `withReceipt` adds a file picker for the first receipt on create, unless `receipt` was chosen already. */
 export function ExpenseForm({
   initial,
+  prefill,
+  receipt,
   submitLabel,
   withReceipt = false,
   reportId,
@@ -39,6 +41,10 @@ export function ExpenseForm({
   onCancel,
 }: {
   initial?: Expense;
+  /** What a receipt says, for a new claim. */
+  prefill?: ReceiptReading;
+  /** The receipt chosen before the form, saved with the claim. */
+  receipt?: File;
   submitLabel: string;
   withReceipt?: boolean;
   /** The expense report a new claim starts in. */
@@ -53,8 +59,10 @@ export function ExpenseForm({
   const [reports, setReports] = useState<ReportRef[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [categoryId, setCategoryId] = useState(initial?.categoryId ?? '');
-  const [date, setDate] = useState(initial?.expenseDate ?? todayIn(me.tenant.timezone));
+  const [categoryId, setCategoryId] = useState(initial?.categoryId ?? prefill?.categoryId ?? '');
+  const [date, setDate] = useState(initial?.expenseDate ?? prefill?.expenseDate ?? todayIn(me.tenant.timezone));
+  const amounts = initial ?? (prefill && amountStart(prefill, me.tenant.baseCurrency));
+  const gst = initial ?? (prefill && gstStart(prefill));
   // Starts as the category says, until the person decides.
   const [billable, setBillable] = useState<boolean | null>(initial?.billable ?? null);
   const category = categories?.find((c) => c.id === categoryId);
@@ -144,7 +152,7 @@ export function ExpenseForm({
           paymentMode: f.get('paymentMode') as PaymentMode,
           gst: usesGst ? gstFrom(f) : undefined,
         },
-        file instanceof File && file.size > 0 ? file : null,
+        file instanceof File && file.size > 0 ? file : (receipt ?? null),
       );
     } catch (err) {
       setError(errorMessage(err));
@@ -163,9 +171,9 @@ export function ExpenseForm({
         <Field label="Date">
           <Input name="expenseDate" type="date" required max={today} value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
-        <AmountFields base={me.tenant.baseCurrency} date={date} initial={initial} onRate={recheck} />
+        <AmountFields base={me.tenant.baseCurrency} date={date} initial={amounts} onRate={recheck} />
         <Field label="Merchant">
-          <Input name="merchant" required maxLength={120} placeholder="e.g. Uber, AWS, Croma" defaultValue={initial?.merchant} />
+          <Input name="merchant" required maxLength={120} placeholder="e.g. Uber, AWS, Croma" defaultValue={initial?.merchant ?? prefill?.merchant ?? undefined} />
         </Field>
         <Field label="Category">
           <Select name="categoryId" required value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
@@ -226,21 +234,26 @@ export function ExpenseForm({
         </label>
       </div>
       <Field label="Description" hint="What was it for? Approvers read this.">
-        <Textarea name="description" rows={3} maxLength={1000} defaultValue={initial?.description ?? ''} />
+        <Textarea name="description" rows={3} maxLength={1000} defaultValue={initial?.description ?? prefill?.description ?? ''} />
       </Field>
       {usesGst && (
         <details
-          open={initial && hasGst(initial)}
+          open={!!gst && hasGst(gst)}
           // The browser cannot show what is wrong with a field inside a closed section.
           onInvalidCapture={(e) => { e.currentTarget.open = true; }}
           className="rounded-md ring-1 ring-inset ring-slate-200">
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-slate-700">GST on the bill <span className="font-normal text-slate-500">(optional; lets the company claim it back)</span></summary>
           <div className="px-4 pb-4 pt-1">
-            <GstFields initial={initial} />
+            <GstFields initial={gst} />
           </div>
         </details>
       )}
-      {withReceipt && (
+      {withReceipt && receipt && (
+        <p className="text-sm text-slate-700">
+          Receipt: <span className="font-medium">{receipt.name}</span>. It is saved with the claim.
+        </p>
+      )}
+      {withReceipt && !receipt && (
         <Field label="Receipt" hint="JPG, PNG, HEIC or PDF, up to 10 MB. You can add more later.">
           <Input name="receipt" type="file" accept="image/jpeg,image/png,image/heic,application/pdf,.heic" />
         </Field>
@@ -262,6 +275,14 @@ export function ExpenseForm({
     </form>
   );
 }
+
+/** A receipt's total in the company's currency is the amount; in another it is what the bill says, converted at the day's rate. */
+function amountStart(r: ReceiptReading, base: string): AmountStart {
+  const foreign = r.currency && r.currency !== base ? r.currency : null;
+  return { amount: foreign ? '' : (r.amount ?? ''), billedAmount: foreign ? r.amount : null, billedCurrency: foreign, billedNote: null, expenseDate: r.expenseDate ?? '', dayRate: null };
+}
+
+const gstStart = (r: ReceiptReading) => ({ supplierGstin: r.supplierGstin, invoiceNumber: r.invoiceNumber, cgst: r.cgst ?? '0', sgst: r.sgst ?? '0', igst: r.igst ?? '0' });
 
 /** The newest reports, and the one that is meant when it is older. Without an answer the form works all the same, and leaves the claim where it is. */
 async function reportsFor(id?: string): Promise<ReportRef[]> {

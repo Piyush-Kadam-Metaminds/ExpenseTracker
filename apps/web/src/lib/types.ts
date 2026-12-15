@@ -297,6 +297,22 @@ export interface ExpenseEvent {
   actor: Ref | null;
 }
 
+/** What a receipt says, to fill in a claim. Amounts are on the bill, in `currency`. */
+export interface ReceiptReading {
+  merchant: string | null;
+  expenseDate: string | null;
+  amount: string | null;
+  currency: string | null;
+  categoryId: string | null;
+  description: string | null;
+  supplierGstin: string | null;
+  invoiceNumber: string | null;
+  cgst: string | null;
+  sgst: string | null;
+  igst: string | null;
+  lineItems: { description: string; amount: string | null }[];
+}
+
 export interface Expense {
   id: string;
   expenseDate: string;

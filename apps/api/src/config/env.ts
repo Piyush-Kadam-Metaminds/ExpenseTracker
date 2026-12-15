@@ -26,6 +26,14 @@ export interface AppEnv {
   reportCheckMinutes: number;
   /** A service that speaks like https://api.frankfurter.dev/v2. Without one, people enter converted amounts themselves. */
   ratesUrl?: string;
+  /** Reading receipts with Claude. Without it, people fill in claims themselves. */
+  receiptReading?: ReceiptReadingEnv;
+}
+
+export interface ReceiptReadingEnv {
+  model: string;
+  /** anthropic sends receipts to the Claude API; memory answers from `ReceiptReaderService.replies`, for tests. */
+  transport: 'anthropic' | 'memory';
 }
 
 export interface PushEnv {
@@ -64,6 +72,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     approvalCheckMinutes: minutes(source, 'APPROVAL_CHECK_MINUTES'),
     reportCheckMinutes: minutes(source, 'REPORT_CHECK_MINUTES'),
     ratesUrl: ratesUrl(source),
+    receiptReading: receiptReading(source),
   };
 }
 
@@ -72,6 +81,16 @@ function ratesUrl(source: NodeJS.ProcessEnv): string | undefined {
   if (!value) return undefined;
   if (!/^https?:\/\/[^\s?#]+$/.test(value)) throw new Error('EXCHANGE_RATES_URL must be an http(s) address without ? or #');
   return value.replace(/\/+$/, '');
+}
+
+function receiptReading(source: NodeJS.ProcessEnv): ReceiptReadingEnv | undefined {
+  const transport = source.RECEIPT_READING || 'off';
+  if (transport === 'off') return undefined;
+  if (transport !== 'anthropic' && transport !== 'memory') throw new Error('RECEIPT_READING must be off, anthropic or memory');
+  if (transport === 'anthropic' && !source.ANTHROPIC_API_KEY) throw new Error('RECEIPT_READING=anthropic needs ANTHROPIC_API_KEY');
+  const model = source.RECEIPT_READING_MODEL || 'claude-opus-5-5';
+  if (!/^[a-z0-9][a-z0-9.-]{2,63}$/.test(model)) throw new Error('RECEIPT_READING_MODEL must be a model name such as claude-opus-5-5');
+  return { model, transport };
 }
 
 function registration(source: NodeJS.ProcessEnv): AppEnv['registration'] {

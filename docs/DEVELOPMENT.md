@@ -4,7 +4,7 @@ The product requirements live in the BRD (README on the `docs/brd-readme` branch
 
 ## What is built
 
-The first slice of version 1: the foundation and the core expense loop, with no AI yet.
+The first slice of version 1: the foundation and the core expense loop, and the first AI feature, reading receipts.
 
 | Area | What works | BRD IDs |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ The first slice of version 1: the foundation and the core expense loop, with no 
 | Expenses | Create and delete drafts, edit drafts and sent-back claims, submit, status tracking, full history (a submitted claim can no longer be deleted). A bill in another currency is converted at the day's exchange rate, or the person enters what they paid; approvers see both | EXP-01, EXP-03, EXP-11, EXP-12 |
 | Expense reports | Claims that belong together, such as one trip or one month, under a title of the person's own, with their total and dates. Up to 50 claims, submitted together: all of them, or none with what is missing on which. The first approver of each claim gets one message for all of theirs and can approve them together; later steps are told claim by claim. Every claim keeps its own approval, rules and payment | EXP-04 |
 | Receipts | JPG, PNG, HEIC, PDF up to 10 MB, type checked from file contents, SHA-256 stored, receipt required above a per-category limit (default 500 in the company's base currency). Up to an amount that admins set on the Organization page, a claim whose receipt is lost can go without it, with a reason that approvers, the history and the register show | RCP-01, RCP-06, RCP-07 (local disk, not write-once yet) |
+| Reading receipts | When the installation turns it on, a new claim can start from a receipt: Claude reads the photo or PDF and fills in the merchant, date, amount and currency, category, a short description, and the GSTIN, invoice number and GST. The person sees which fields were filled and what the receipt lists, checks them and saves, with the receipt attached. When it cannot be read, they fill in the claim as before | RCP-04, EXP-02 (not HEIC photos, images over 3.75 MB or PDFs over 5 pages yet; no learning from corrections; AI use is logged, not counted per company) |
 | Approvals | Multi-level chains from admin rules matched on amount, category, department, project and grade; steps are reporting manager, project manager, department head, finance or a named person. Steps nobody fills, the filer, or a repeat approver are skipped with the reason shown. Without a matching rule the reporting manager approves. Approve, send back or reject (comment required for the last two); nobody approves their own claim. Admins manage rules on the Approval rules page (auditors see it read-only) and set department heads and project managers on Organization; each claim shows its approval path | APR-01, APR-02, APR-03, APR-09 |
 | Delegation | From the account page, an approver hands their approvals to a colleague between two dates; admins can do it for anyone. The delegate sees and decides claims waiting on that person by name, marked "for X", and the history says who they acted for. Cancelled or ended delegations give no access | APR-05 |
 | Bulk approval | Tick claims in the Approvals list and approve them together, with an optional shared comment. Each is checked, recorded and notified as if approved alone; the ones that could not be approved are listed with the reason | APR-04 |
@@ -368,6 +369,18 @@ UPDATE "Expense" SET "dayRate" = NULL WHERE "dayRate" IS NOT NULL AND "id" IN (
 );
 ```
 
+### Reading receipts
+
+Set `RECEIPT_READING=anthropic` and `ANTHROPIC_API_KEY` to turn it on; `RECEIPT_READING_MODEL` picks the model (default `claude-opus-5-5`). Without them the claim form looks as before. It sends the receipt file, the company's currency, today's date and the names of its active categories to the Claude API, nothing else about the person or the company. Nothing is stored: the answer only fills in the form, and the receipt is saved with the claim as before.
+
+- **The request** has a fixed JSON schema (so the API compiles it once), low effort (reading a receipt needs little thinking), the server-side fallback for a refused request, a 30-second timeout and one retry. Another model in `RECEIPT_READING_MODEL` must take effort and structured outputs, as the current Claude models do. Each reading is logged with the company, the model and the tokens used, as a start on cost per company.
+- **What comes back** is checked as if a person had typed it: a date that is real, not in the future and not before 2000; a currency code that exists, and an amount only with one, within the claim limits; a GSTIN that passes its check digit and is not the company's own; an invoice number of up to 16 characters; GST only for companies in rupees and bills in rupees, and only as the claim accepts it (CGST and SGST alike, or IGST alone, within the highest rate); a category only when its name matches one of the company's; text on one line. What fails is left empty for the person.
+- **Text on a receipt can try to steer the reading**, such as small print that says another total. It can only fill in the form of the person who chose that receipt, who is told to check the amount and date against the receipt itself, and approvers see the receipt beside the claim.
+- **Limits**, so nobody can run up the bill: 30 readings an hour for each person, 300 a day for each company and 2,000 a day for the installation, counted in memory, so on several API servers each counts its own. HEIC photos, images over 3.75 MB (the API's 5 MB once in base64) and PDFs over 2 MB or 5 pages are not sent; the person is told to fill in the claim, and the receipt is still saved. With the default model, 2,000 readings a day cost at most about 120 US dollars, when every one is a PDF of 5 pages.
+- **Tests** use `RECEIPT_READING=memory`, where `ReceiptReaderService.replies` stands in for the API and `requests` keeps what would have been sent.
+
+In production, allow the API to reach `api.anthropic.com`. Each reading costs a few US cents with the default model, more for a PDF of several pages.
+
 ### Company details and the setup guide
 
 Apply the migration (`company_setup`), start the new API, then the new web app. The migration marks every company that exists as set up, so only new ones are pointed to the guide; admins of the others find it on the Organization page. It changes `Tenant`, which nearly every request reads, in an instant, but it waits for queries that run already, and everyone else waits behind it. So do it at a quiet moment, when no large report is being made. The older API runs on the new table. To go back, switch the web app first, then the API; the new columns can stay. A company that registers while the older API runs sees the guide once the new one is back.
@@ -468,6 +481,9 @@ These were settled by the working session and can be overruled.
 | 2026-12-11 | Invite emails go out automatically and the admin still sees the link | The admin can share it another way if mail is blocked |
 | 2026-12-11 | Row-level security uses transaction-local settings on a shared pool, not a database per tenant | Works with one pool and one schema; a dedicated database for enterprise tenants (BRD) can come later |
 | 2026-12-11 | Each standalone query runs in a short transaction that sets the tenant first | Correct with pooled connections; costs one extra round trip per query, fine at pilot scale |
+| 2026-12-15 | Reading receipts is off unless the installation turns it on, and then for every company on it | Receipts go to Anthropic to be read. Whoever runs the installation decides that, and should have a data processing agreement; the BRD asks for zero data retention, which Anthropic arranges per account. A switch per company can come later |
+| 2026-12-15 | Receipts are read with `claude-opus-5-5` at low effort | The current default model; low effort keeps it near the BRD's 5 seconds. Another model is one setting away once there is a test set of real receipts to compare them on |
+| 2026-12-15 | A reading only fills in the form; it is not stored and does not mark the claim | The person checks every field before saving, so the claim says what they confirmed. Storing what was read, to measure accuracy and learn from corrections (AI-02), comes with the test set |
 | 2026-12-11 | A claim's chain is fixed when it is submitted; editing a rule later does not change claims already in flight | Approvers and filers see a stable path; resubmitting a sent-back claim picks up the current rules |
 | 2026-12-11 | A step that nobody can fill is skipped and recorded, not a blocker; submission fails only if every step is skipped | A missing project manager should not freeze spending; the skip reason is visible on the claim |
 | 2026-12-11 | A finance step can be approved by anyone with the Finance role except the filer | Finance works as a team queue; naming one person would create a bottleneck |
@@ -623,7 +639,7 @@ These were settled by the working session and can be overruled.
 The pilot is planned for Friday 18 December 2026, on the web only. Items 2 to 4 are planned for it as far as they fit; the rest comes after. Must items come first, in the order we plan to build them. We went through the BRD's Must and Should items on 2026-12-14; the BRD stays the reference, and Could items are not listed.
 
 1. Spending rules that need a list kept elsewhere: an asset record for each hardware purchase, a check for two tools that do the same, and paying back training when someone leaves early.
-2. AI layer, starting with reading receipts (RCP-04, EXP-02), then questions in plain language (ANL-08) and the rest of the AI section.
+2. AI layer: AI use counted for each company (the BRD names LLM cost as a risk), reading HEIC photos and large images (by making them smaller first), a test set of real receipts to measure accuracy, categories learned from corrections (AI-02), questions in plain language (ANL-08) and the rest of the AI section.
 3. Google and Microsoft sign-in (AUTH-02), checking new passwords against known leaks (AUTH-04), changing an email address, and freeing an address that someone registered without ever confirming it.
 4. Phone numbers, cost centres and projects in the file for adding people.
 5. Object storage with write-once retention for receipts (RCP-07), and the iOS and Android app with camera capture and cropping (RCP-02).

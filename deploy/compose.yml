@@ -61,6 +61,9 @@ services:
       VAPID_SUBJECT: ${PUBLIC_URL:?}
       EXCHANGE_RATES_URL: ${EXCHANGE_RATES_URL:-}
       COMPANY_REGISTRATION: ${COMPANY_REGISTRATION:-first}
+      RECEIPT_READING: ${RECEIPT_READING:-off}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      RECEIPT_READING_MODEL: ${RECEIPT_READING_MODEL:-}
       # The proxy alone stands between the browser and the API.
       TRUSTED_PROXIES: "1"
     volumes:

@@ -28,6 +28,9 @@ function convert(billed: number, rate: string): string {
 
 const numberFrom = (f: FormData, name: string) => Number((f.get(name) as string | null) ?? '') || 0;
 
+/** What the fields start with: a saved claim, or what a receipt says. */
+export type AmountStart = Pick<Expense, 'amount' | 'billedAmount' | 'billedCurrency' | 'billedNote' | 'expenseDate' | 'dayRate'>;
+
 /** What the fields say now. */
 export function amountsFrom(f: FormData): AmountValues {
   const currency = f.get('currency') as string;
@@ -42,7 +45,7 @@ export const baseAmount = (f: FormData) => numberFrom(f, 'amount') || numberFrom
  * The bill's currency and amount. For another currency than the company's it shows what the bill comes to at
  * the rate of `date`, and lets the person enter what they paid instead.
  */
-export function AmountFields({ base, date, initial, onRate }: { base: string; date: string; initial?: Expense; onRate: () => void }) {
+export function AmountFields({ base, date, initial, onRate }: { base: string; date: string; initial?: AmountStart; onRate: () => void }) {
   const [currency, setCurrency] = useState(initial?.billedCurrency ?? '');
   const [billed, setBilled] = useState(initial?.billedAmount ?? '');
   const [paid, setPaid] = useState(initial && (!initial.billedCurrency || !initial.billedNote?.byRate) ? initial.amount : '');

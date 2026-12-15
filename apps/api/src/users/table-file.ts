@@ -19,7 +19,7 @@ const MAX_COLUMNS = 500;
  * No column we read may be this long. Longer text is cut before anything else is done with it: thousands
  * of cells of an Excel file can point to the same long text.
  */
-const MAX_CELL = 500;
+export const MAX_CELL = 500;
 
 /** Reads the rows that have something in them, from a CSV file or the first sheet of an Excel file. */
 export async function readTable(file: Buffer, maxRows: number): Promise<FileRow[]> {
@@ -36,13 +36,17 @@ const startsWith = (file: Buffer, bytes: number[]) => bytes.every((b, i) => file
 const tooLong = (maxRows: number) =>
   new UnreadableFile(`The file has more than ${(maxRows - 1).toLocaleString('en')} rows below the headings. Split it into several files.`);
 
-/** One line of text: spaces of every kind become one plain space, and characters nobody can see or that reorder text go. */
+/**
+ * One line of text: spaces of every kind become one plain space, and characters nobody can see or that reorder
+ * text go. A longer cell keeps one character past MAX_CELL, so that whoever reads it can tell it was cut.
+ */
 const tidy = (cell: string) =>
   cell
-    .slice(0, MAX_CELL)
+    .slice(0, MAX_CELL * 4)
     .replace(/\s+/g, ' ')
     .replace(/[\p{Cc}\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu, '')
-    .trim();
+    .trim()
+    .slice(0, MAX_CELL + 1);
 
 function keep(rows: FileRow[], row: number, cells: string[], maxRows: number): void {
   if (cells.every((cell) => !cell)) return;

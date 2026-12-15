@@ -6,7 +6,7 @@ import { api, ApiError, errorMessage } from '@/lib/api';
 import type { ImportPlan, ImportResult, ImportRow } from '@/lib/types';
 import { Button, Card, ErrorBanner, Field, Input, Notice } from './ui';
 
-const HEADINGS = ['Name', 'Email', 'Employee code', 'Designation', 'Grade', 'Department', 'Manager', 'Roles'];
+const HEADINGS = ['Name', 'Email', 'Employee code', 'Designation', 'Grade', 'Department', 'Manager', 'Roles', 'Phone', 'Cost centre', 'Projects'];
 /** With the mark that tells Excel it is UTF-8. */
 const EMPTY_LIST = `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${HEADINGS.join(',')}\r\n`)}`;
 
@@ -85,7 +85,8 @@ export function PeopleImport({ onAdded }: { onAdded: () => Promise<void> }) {
         </a>
       </p>
       <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-500">
-        <li>Department: its name or code, as on the Organization page.</li>
+        <li>Department and cost centre: the name or code, as on the Organization page. A cost centre here is used in place of the department&apos;s.</li>
+        <li>Projects: their codes or names, with a comma between them.</li>
         <li>Manager: their email or employee code. They can be in the same file.</li>
         <li>Roles: Employee, Manager, Finance, Admin or Auditor, with a comma between them. Empty means Employee, and whoever is named as a manager becomes one.</li>
         <li>In an Excel file, only the first sheet that is not hidden is read.</li>
@@ -174,7 +175,7 @@ function Rows({ rows, withProblems = false }: { rows: ImportRow[]; withProblems?
               <th className="px-3 py-2">What to correct</th>
             ) : (
               <>
-                <th className="px-3 py-2">Department</th>
+                <th className="px-3 py-2">Department, cost centre, projects</th>
                 <th className="px-3 py-2">Manager</th>
                 <th className="px-3 py-2">Roles</th>
               </>
@@ -187,7 +188,7 @@ function Rows({ rows, withProblems = false }: { rows: ImportRow[]; withProblems?
               <td className="px-3 py-2 tabular-nums text-slate-500">{r.row}</td>
               <td className="px-3 py-2">
                 <p className="font-medium text-slate-900">{r.name || '—'}</p>
-                <p className="text-xs text-slate-500">{[r.email, r.employeeCode, r.designation, r.grade && `Grade ${r.grade}`].filter(Boolean).join(' · ')}</p>
+                <p className="text-xs text-slate-500">{[r.email, r.employeeCode, r.designation, r.grade && `Grade ${r.grade}`, r.phone].filter(Boolean).join(' · ')}</p>
               </td>
               {withProblems ? (
                 <td className="px-3 py-2 text-red-800">
@@ -197,7 +198,11 @@ function Rows({ rows, withProblems = false }: { rows: ImportRow[]; withProblems?
                 </td>
               ) : (
                 <>
-                  <td className="px-3 py-2">{r.department?.name ?? '—'}</td>
+                  <td className="px-3 py-2">
+                    <p>{r.department?.name ?? '—'}</p>
+                    {r.costCenter && <p className="text-xs text-slate-500">Cost centre {r.costCenter.name}</p>}
+                    {r.projects.length > 0 && <p className="text-xs text-slate-500">{r.projects.length === 1 ? 'Project' : 'Projects'} {r.projects.map((x) => x.name).join(', ')}</p>}
+                  </td>
                   <td className="px-3 py-2">{r.manager?.name ?? '—'}</td>
                   <td className="px-3 py-2 text-xs">{roleNames(r)}</td>
                 </>

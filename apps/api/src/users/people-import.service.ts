@@ -44,13 +44,18 @@ export class PeopleImportService {
     return this.readable(() => readTable(file.buffer, MAX_IMPORT + 1));
   }
 
-  private plan(db: Pick<Prisma.TransactionClient, 'user' | 'department'>, actor: AuthUser, table: FileRow[]): Promise<ImportPlan> {
+  private plan(db: Pick<Prisma.TransactionClient, 'user' | 'department' | 'costCenter' | 'project'>, actor: AuthUser, table: FileRow[]): Promise<ImportPlan> {
     const { tenantId } = actor;
+    const thing = { id: true, name: true, code: true, active: true } as const;
     return this.readable(async () =>
       planImport(
         table,
         await db.user.findMany({ where: { tenantId }, select: { id: true, name: true, email: true, employeeCode: true, status: true, roles: true } }),
-        await db.department.findMany({ where: { tenantId }, select: { id: true, name: true, code: true } }),
+        {
+          departments: await db.department.findMany({ where: { tenantId }, select: { id: true, name: true, code: true } }),
+          costCenters: await db.costCenter.findMany({ where: { tenantId }, select: thing }),
+          projects: await db.project.findMany({ where: { tenantId }, select: thing }),
+        },
       ),
     );
   }
@@ -86,6 +91,8 @@ export class PeopleImportService {
         designation: row.designation,
         grade: row.grade,
         departmentId: row.department?.id,
+        phone: row.phone,
+        costCenterId: row.costCenter?.id,
         status: UserStatus.INVITED,
         inviteTokenHash: invite.hash,
         inviteExpiresAt: this.users.inviteExpiry(),
@@ -95,6 +102,8 @@ export class PeopleImportService {
     const created = await tx.user.findMany({ where: { tenantId, id: { in: people.map((p) => p.id) } }, select: { id: true } });
     const createdIds = new Set(created.map((p) => p.id));
     const added = people.filter((p) => createdIds.has(p.id));
+
+    await tx.projectMember.createMany({ data: added.flatMap(({ row, id }) => row.projects.map((p) => ({ tenantId, userId: id, projectId: p.id }))) });
 
     // Managers come after everyone is in, because a manager can be anywhere in the same file.
     const newIds = new Map(added.map((p) => [p.row.email, p.id]));

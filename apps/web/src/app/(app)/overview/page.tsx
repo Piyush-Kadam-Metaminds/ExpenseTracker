@@ -22,13 +22,16 @@ export default function OverviewPage() {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const allowed = has('ADMIN', 'FINANCE', 'AUDITOR');
+
   useEffect(() => {
+    if (!allowed) return;
     api<Overview>('/overview')
       .then(setData)
       .catch((e: unknown) => setError(errorMessage(e)));
-  }, []);
+  }, [allowed]);
 
-  if (!has('ADMIN', 'FINANCE', 'AUDITOR')) return <ErrorBanner message="Only finance, admins and auditors can open this page" />;
+  if (!allowed) return <ErrorBanner message="Only finance, admins and auditors can open this page" />;
   if (!data) return error ? <ErrorBanner message={error} /> : <Spinner />;
   const { approvals, payouts, budgets, flagged, currency } = data;
   const alerts = budgets.over + budgets.near;
@@ -43,12 +46,12 @@ export default function OverviewPage() {
           unit={approvals.count === 1 ? 'claim' : 'claims'}
           note={approvals.count === 0 ? 'No claims are waiting.' : `${money(approvals.total, currency)} in all.`}
           alert={approvals.late > 0 && `${many(approvals.late, 'has', 'have')} been with the same approver for longer than ${many(approvals.limitHours, 'hour', 'hours')}, your limit.`}
-          listed={approvals.oldest.length > 0 && 'Waiting longest'}
+          listed={approvals.oldest.length > 0 && 'Longest with the same approver'}
           more={approvals.count > approvals.oldest.length}
         >
           {approvals.oldest.map((c) => (
             <Line key={c.id} href={`/expenses/${c.id}`} title={c.merchant} amount={money(c.amount, currency)}>
-              {c.user.name}, waiting {ago(c.since)} for {c.approver?.name ?? 'finance'}
+              {c.user.name}, {c.since ? `with ${c.approver?.name ?? 'finance'} for ${ago(c.since)}` : `waiting for ${c.approver?.name ?? 'finance'}`}
               {c.late && <strong className="font-medium text-red-700"> · over the limit</strong>}
             </Line>
           ))}
@@ -58,7 +61,10 @@ export default function OverviewPage() {
           title="To pay back"
           figure={payouts.claims}
           unit={payouts.claims === 1 ? 'claim' : 'claims'}
-          note={payouts.claims === 0 ? 'Everything approved is paid or in a payment batch.' : `${money(payouts.total, currency)} to ${many(payouts.people, 'person', 'people')}. The oldest was approved ${ago(payouts.oldest)} ago.`}
+          note={[
+            payouts.claims === 0 ? 'Everything approved is paid or in a payment batch.' : `${money(payouts.total, currency)} to ${many(payouts.people, 'person', 'people')}.${payouts.oldest ? ` The oldest was approved ${ago(payouts.oldest)} ago.` : ''}`,
+            payouts.batches.count > 0 ? `Besides, ${money(payouts.batches.total, currency)} in payment batches not paid yet.` : '',
+          ].join(' ').trim()}
           alert={payouts.batches.late > 0 && `${many(payouts.batches.late, 'payment batch is', 'payment batches are')} past the expected payment date.`}
           listed={payouts.batches.next.length > 0 && `Payment batches not paid yet: ${payouts.batches.count}`}
           more={payouts.batches.count > payouts.batches.next.length}

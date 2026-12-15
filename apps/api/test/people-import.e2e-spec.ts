@@ -100,6 +100,38 @@ describe('Adding people from a file (EMP-01)', () => {
     expect(await people()).toHaveLength(2);
   });
 
+  it('gives people a phone number, a cost centre and projects', async () => {
+    const make = async (path: string, body: object) => (await admin.agent.post(path).send(body).expect(201)).body as { id: string };
+    const cc = await make('/cost-centers', { code: 'CC-100', name: 'Delivery' });
+    const old = await make('/cost-centers', { code: 'CC-OLD', name: 'Old' });
+    await admin.agent.patch(`/cost-centers/${old.id}`).send({ active: false }).expect(200);
+    await make('/projects', { code: 'AA', name: 'Alpha' });
+    await make('/projects', { code: 'BB', name: 'Beta' });
+    const [dev, ops] = [uniqueEmail('dev'), uniqueEmail('ops')];
+    const csv = [
+      'Name,Email,Mobile No.,Cost Centre,Projects',
+      `Dev,${dev},+91 98765–43210,delivery,"aa; Beta, AA"`,
+      `Ops,${ops},,CC-100,`,
+      'Bad,bad@x.in,12ab,CC-OLD,"AA, Gamma"',
+      'Worse,worse@x.in,,Nowhere,',
+    ].join('\n');
+    const plan = await check(csv);
+    expect(plan.ignored).toEqual([]);
+    expect(plan.rows.map((r) => r.problems)).toEqual([
+      [],
+      [],
+      ['"12ab" is not a valid phone number. Use digits, with + and the country code in front if you like.', 'The cost centre CC-OLD is no longer in use.', 'There is no project "Gamma". Add it on the Organization page, or correct it in the file.'],
+      ['There is no cost centre "Nowhere". Add it on the Organization page, or correct it in the file.'],
+    ]);
+    expect(plan.rows[0]).toMatchObject({ phone: '+91 98765-43210', costCenter: { id: cc.id, name: 'Delivery' }, projects: [{ name: 'Alpha' }, { name: 'Beta' }] });
+
+    const good = csv.split('\n').slice(0, 3).join('\n');
+    expect(await add(good, (await check(good)).checked)).toMatchObject({ added: 2 });
+    const all = (await admin.agent.get('/users').expect(200)).body as (Person & { phone: string | null; costCenter: { code: string } | null; projects: { code: string }[] })[];
+    expect(all.find((p) => p.email === dev)).toMatchObject({ phone: '+91 98765-43210', costCenter: { code: 'CC-100' }, projects: [{ code: 'AA' }, { code: 'BB' }] });
+    expect(all.find((p) => p.email === ops)).toMatchObject({ phone: null, costCenter: { code: 'CC-100' }, projects: [] });
+  });
+
   it('finds people who are in the file twice, codes that are taken, and managers who left', async () => {
     const gone = await invite(app, admin, { name: 'Gone', managerId: admin.id });
     await admin.agent.post(`/users/${gone.id}/deactivate`).expect(200);

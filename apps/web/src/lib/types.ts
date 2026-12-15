@@ -487,6 +487,9 @@ export interface ImportRow {
   designation: string | null;
   grade: string | null;
   department: Ref | null;
+  phone: string | null;
+  costCenter: Ref | null;
+  projects: Ref[];
   manager: { name: string; email: string } | null;
   roles: Role[];
 }

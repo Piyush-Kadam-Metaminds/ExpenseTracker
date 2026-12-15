@@ -21,14 +21,18 @@ const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? val
 const lowerTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() : value);
 
 /** As people write it: +91 98765 43210, (020) 1234-5678. */
+/** Spaces and dots as one space, and every kind of dash as a hyphen. Empty is none. */
+export const cleanPhone = (value: unknown) => (typeof value === 'string' ? value.replace(/[\s.]+/g, ' ').replace(/[\u2010-\u2015\u2212]/g, '-').trim() || null : value);
+export const PHONE = /^(?=(?:\D*\d){6,15}\D*$)\+?[\d ()-]{6,20}$/;
+
 const IsPhone = () => (target: object, key: string) => {
-  Matches(/^(?=(?:\D*\d){6,15}\D*$)\+?[\d ()-]{6,20}$/, { message: 'That is not a valid phone number. Use digits, with + and the country code in front if you like' })(target, key);
+  Matches(PHONE, { message: 'That is not a valid phone number. Use digits, with + and the country code in front if you like' })(target, key);
   IsOptional()(target, key);
-  Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.replace(/[\s.]+/g, ' ').replace(/[\u2010-\u2015\u2212]/g, '-').trim() || null : value))(target, key);
+  Transform(({ value }: { value: unknown }) => cleanPhone(value))(target, key);
 };
 
 /** More than anyone works on, so that a request stays small. */
-const MAX_PROJECTS = 100;
+export const MAX_PROJECTS = 100;
 
 export class CreateUserDto {
   @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(120)

@@ -3,7 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { createHash } from 'node:crypto';
 import { FileRow, UnreadableFile } from './table-file';
-import { CreateUserDto } from './users.dto';
+import { cleanPhone, CreateUserDto, MAX_PROJECTS, PHONE } from './users.dto';
 
 /** People in one file. Each gets an email, and all are saved together. */
 export const MAX_IMPORT = 1000;
@@ -19,6 +19,9 @@ const COLUMNS = {
   department: ['department', 'dept', 'departmentcode', 'departmentname'],
   manager: ['manager', 'reportingmanager', 'manageremail', 'reportingmanageremail', 'managercode', 'reportsto'],
   roles: ['roles', 'role'],
+  phone: ['phone', 'phonenumber', 'phoneno', 'mobile', 'mobilenumber', 'mobileno', 'contactnumber', 'contactno'],
+  costCenter: ['costcentre', 'costcenter', 'costcentrecode', 'costcentercode', 'costcentrename', 'costcentername'],
+  projects: ['projects', 'project', 'projectcodes', 'projectcode', 'projectnames'],
 } as const;
 type Column = keyof typeof COLUMNS;
 
@@ -35,6 +38,15 @@ export interface KnownDepartment {
   name: string;
   code: string;
 }
+/** A cost centre or a project. */
+export interface KnownThing extends KnownDepartment {
+  active: boolean;
+}
+export interface KnownLists {
+  departments: KnownDepartment[];
+  costCenters: KnownThing[];
+  projects: KnownThing[];
+}
 
 export interface ImportRow {
   row: number;
@@ -49,6 +61,10 @@ export interface ImportRow {
   designation: string | null;
   grade: string | null;
   department: { id: string; name: string } | null;
+  phone: string | null;
+  /** In place of the department's. */
+  costCenter: { id: string; name: string } | null;
+  projects: { id: string; name: string }[];
   /** id is null for someone who is added by the same file. */
   manager: { id: string | null; name: string; email: string } | null;
   /** With Manager for whoever the file names as one. */
@@ -66,7 +82,7 @@ export interface ImportPlan {
 }
 
 /** Works out what a file would do, without doing it. */
-export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[], departments: KnownDepartment[]): ImportPlan {
+export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[], { departments, costCenters, projects: allProjects }: KnownLists): ImportPlan {
   const { columns, ignored } = readHeadings(headings.cells);
   if (lines.length === 0) throw new UnreadableFile('There is nobody in the file below the headings.');
   const entries = lines.map(({ row, cells }) => {
@@ -111,7 +127,10 @@ export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[
   const rows = entries.map(({ row, text, failed, email }): ImportRow => {
     const problems: string[] = [];
     const here = byEmail.get(email);
-    const department = text.department ? findDepartment(text.department, departments) : null;
+    const department = text.department ? findIn('department', text.department, departments) : null;
+    const costCenter = text.costCenter ? findIn('cost centre', text.costCenter, costCenters) : null;
+    const projects = splitList(text.projects ?? '').map((p) => findIn('project', p, allProjects));
+    const phone = cleanPhone(text.phone ?? '') as string | null;
     const { manager, problem: managerProblem } = text.manager ? findManager(text.manager, email) : { manager: null };
     const roles = readRoles(text.roles ?? '');
     const person: ImportRow = {
@@ -125,6 +144,9 @@ export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[
       designation: text.designation || null,
       grade: text.grade || null,
       department: typeof department === 'string' ? null : department,
+      phone,
+      costCenter: typeof costCenter === 'string' ? null : costCenter,
+      projects: [...new Map(projects.flatMap((p) => (typeof p === 'string' ? [] : [[p.id, p] as const]))).values()],
       manager,
       roles: roles.known,
     };
@@ -133,6 +155,10 @@ export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[
     problems.push(...failed.map(([column, error]) => `The ${LABEL[column]} is an error from Excel: ${error}.`));
     problems.push(...checkFields(person, failed.map(([column]) => column)));
     if (typeof department === 'string') problems.push(department);
+    if (phone && !PHONE.test(phone)) problems.push(`"${phone}" is not a valid phone number. Use digits, with + and the country code in front if you like.`);
+    if (typeof costCenter === 'string') problems.push(costCenter);
+    problems.push(...projects.filter((p) => typeof p === 'string'));
+    if (person.projects.length > MAX_PROJECTS) problems.push(`That is more than ${MAX_PROJECTS} projects.`);
     if (managerProblem) problems.push(managerProblem);
     if (roles.unknown.length > 0) {
       problems.push(`${roles.unknown.map((r) => `"${r}"`).join(', ')} is not a role. Use Employee, Manager, Finance, Admin or Auditor, with a comma between them.`);
@@ -178,18 +204,24 @@ function readHeadings(cells: string[]): { columns: Map<Column, number>; ignored:
   return { columns, ignored };
 }
 
-/** The department, or what is wrong with the text. */
-function findDepartment(text: string, departments: KnownDepartment[]): { id: string; name: string } | string {
+/** The department, cost centre or project with that code or name, or what is wrong with the text. */
+function findIn(kind: string, text: string, things: (KnownDepartment & { active?: boolean })[]): { id: string; name: string } | string {
   const same = (a: string) => a.trim().toLowerCase() === text.toLowerCase();
-  const byCode = departments.filter((d) => same(d.code));
-  const found = byCode.length > 0 ? byCode : departments.filter((d) => same(d.name));
-  if (found.length === 1) return { id: found[0].id, name: found[0].name };
-  if (found.length > 1) return `More than one department is called "${text}". Use its exact code.`;
-  return `There is no department "${text}". Add it on the Organization page, or correct it in the file.`;
+  const byCode = things.filter((d) => same(d.code));
+  const found = byCode.length > 0 ? byCode : things.filter((d) => same(d.name));
+  if (found.length > 1) return `More than one ${kind} is called "${text}". Use its exact code.`;
+  if (found.length === 0) return `There is no ${kind} "${text}". Add it on the Organization page, or correct it in the file.`;
+  if (found[0].active === false) return `The ${kind} ${found[0].code} is no longer in use.`;
+  return { id: found[0].id, name: found[0].name };
+}
+
+/** Several in one cell, with a comma, semicolon, slash or bar between them. */
+function splitList(text: string): string[] {
+  return text.split(/[,;/|]/).map((w) => w.trim()).filter(Boolean);
 }
 
 function readRoles(text: string): { known: Role[]; unknown: string[] } {
-  const words = text.split(/[,;/|]/).map((w) => w.trim()).filter(Boolean);
+  const words = splitList(text);
   const roleOf = (word: string) => Object.values(Role).find((r) => r === word.toUpperCase());
   const known = [...new Set(words.flatMap((w) => roleOf(w) ?? []))];
   return { known: words.length > 0 ? known : [Role.EMPLOYEE], unknown: words.filter((w) => !roleOf(w)) };
@@ -204,6 +236,9 @@ const LABEL: Record<Column, string> = {
   department: 'department',
   manager: 'manager',
   roles: 'role',
+  phone: 'phone number',
+  costCenter: 'cost centre',
+  projects: 'projects',
 };
 
 /** What a cell holds when its formula failed. */

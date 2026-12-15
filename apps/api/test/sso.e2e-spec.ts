@@ -111,7 +111,8 @@ describe('Signing in with Google or Microsoft', () => {
     // A company that has not named its domain lets nobody in with Google.
     const other = await registerCompany(app, 'Other IT');
     expect((await signIn('google', google(other.email))).outcome).toBe('not-allowed');
-    expect((await signIn('google', google(uniqueEmail('nobody')))).outcome).toBe('unknown');
+    // No account looks the same, so nobody learns who has one.
+    expect((await signIn('google', google(uniqueEmail('nobody')))).outcome).toBe('not-allowed');
   });
 
   it('refuses an ID token that is not for this sign-in', async () => {
@@ -136,6 +137,10 @@ describe('Signing in with Google or Microsoft', () => {
     const start = await agent.get('/auth/sso/google').expect(302);
     const state = new URL(start.headers.location).searchParams.get('state')!;
     expect((await agent.get('/auth/sso/google/callback').query({ error: 'access_denied', state }).expect(200)).text).toContain('sso=cancelled');
+    // Another refusal, such as an app the directory admin has not approved.
+    const refused = await agent.get('/auth/sso/google').expect(302);
+    const s1 = new URL(refused.headers.location).searchParams.get('state')!;
+    expect((await agent.get('/auth/sso/google/callback').query({ error: 'consent_required', state: s1 }).expect(200)).text).toContain('sso=failed');
     // Started for Google, back at Microsoft.
     const again = await agent.get('/auth/sso/google').expect(302);
     const s2 = new URL(again.headers.location).searchParams.get('state')!;
@@ -160,20 +165,20 @@ describe('Signing in with Google or Microsoft', () => {
     expect((await agent.get('/auth/step').expect(200)).body).toEqual({ step: 'EMAIL', email: admin.email });
     await agent.post('/auth/step').send({ code: takeCode(app, admin.email) }).expect(200);
     await agent.get('/auth/me').expect(200);
+
+    // With the second step locked after wrong codes, the page says so instead of showing an error.
+    await prisma.twoStep.update({ where: { userId: admin.id }, data: { lockedUntil: new Date(Date.now() + 60_000) } });
+    expect((await signIn('google', google(admin.email))).outcome).toBe('locked');
+    await prisma.twoStep.update({ where: { userId: admin.id }, data: { lockedUntil: null } });
   });
 
-  it('accepts a pending invite, but not one that has expired, and not for someone who left', async () => {
+  it('sends someone invited to their invite first, and lets nobody in who left', async () => {
     const email = uniqueEmail('newcomer');
     await admin.agent.post('/users').send({ name: 'Newcomer', email }).expect(201);
     const { agent, outcome } = await signIn('microsoft', microsoft(email));
-    expect(outcome).toBe('ok');
-    expect((await agent.get('/auth/me').expect(200)).body.email).toBe(email);
-    expect(await prisma.user.findUniqueOrThrow({ where: { email } })).toMatchObject({ status: 'ACTIVE', inviteTokenHash: null });
-
-    const late = uniqueEmail('late');
-    await admin.agent.post('/users').send({ name: 'Late', email: late }).expect(201);
-    await prisma.user.update({ where: { email: late }, data: { inviteExpiresAt: new Date(Date.now() - 1000) } });
-    expect((await signIn('microsoft', microsoft(late))).outcome).toBe('inactive');
+    expect(outcome).toBe('invited');
+    await agent.get('/auth/me').expect(401);
+    expect(await prisma.user.findUniqueOrThrow({ where: { email } })).toMatchObject({ status: 'INVITED' });
 
     const leaver = await invite(app, admin, { name: 'Leaver' });
     await admin.agent.post(`/users/${leaver.id}/deactivate`).expect(200);

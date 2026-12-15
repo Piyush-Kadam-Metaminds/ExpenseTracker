@@ -12,7 +12,7 @@ import { PrismaService } from '../prisma/prisma.service';
 
 const ISSUER = 'IT Expense Tracker';
 const ago = (ms: number) => new Date(Date.now() - ms);
-const LOCKED = `Too many wrong codes. Try again in ${LOCKOUT_MINUTES} minutes.`;
+export const LOCKED = `Too many wrong codes. Try again in ${LOCKOUT_MINUTES} minutes.`;
 
 type Result = 'right' | 'wrong' | 'used';
 
@@ -59,7 +59,7 @@ export class TwoStepService {
     // nothing from the person who did, not even a name, and does not say that there is an account.
     await this.tell({ email: user.email }, 'Your sign-in code', [
       `Your code is ${code}. It works once, for ${EMAIL_CODE_TTL_MINUTES} minutes.`,
-      'Nobody from your company or from us will ever ask you for it. If you did not ask for this code, you can ignore it. But if you do use IT Expense Tracker, change your password: someone else has entered it.',
+      'Nobody from your company or from us will ever ask you for it. If you did not ask for this code, you can ignore it. But if you do use IT Expense Tracker, someone else has your password or your work account: change your password, and tell your admin.',
     ]);
     return true;
   }

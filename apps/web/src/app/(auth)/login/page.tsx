@@ -14,9 +14,10 @@ const SSO_ERROR: Record<string, string> = {
   cancelled: 'Signing in was cancelled.',
   expired: 'That took too long, or was started in another browser. Try again.',
   failed: 'Signing in with that account did not work. Try again, or use your password.',
-  unknown: 'There is no account here for that address. Ask your admin for an invite.',
-  'not-allowed': 'Your company does not let you sign in with that account. Use your work account, or your password.',
-  inactive: 'This account is not active, or its invite has expired. Ask your admin.',
+  'not-allowed': 'That account cannot sign in here. Use your work account or your password. Someone new needs an invite from their admin first.',
+  inactive: 'This account is not active. Ask your admin.',
+  invited: 'Accept your invite first: set a password with the link in the invite email. After that you can sign in this way too.',
+  locked: 'Too many wrong codes. Try again later.',
 };
 
 function LoginForm() {

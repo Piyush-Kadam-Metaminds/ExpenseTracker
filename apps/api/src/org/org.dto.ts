@@ -139,7 +139,6 @@ export class UpdateCompanyDto {
   entraTenantId?: string | null;
 }
 
-
 const IsLabel = (label: string, max: number) => (target: object, key: string) => {
   MaxLength(max, { message: `${label} can have at most ${max} characters` })(target, key);
   Matches(LINE, { message: `${label} is needed, on one line` })(target, key);

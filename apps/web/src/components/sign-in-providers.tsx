@@ -46,7 +46,7 @@ export function SignInProvidersCard() {
     <Card className="p-6">
       <h2 className="text-sm font-semibold text-slate-900">Signing in with Google or Microsoft</h2>
       <p className="mt-1 text-sm text-slate-600">
-        People who have an account here can sign in with their work account instead of a password, but only from your company&apos;s own Google Workspace or Microsoft Entra ID. Someone invited can sign in this way without setting a password. Finance and admins still enter a code after it. Leave a box empty to turn that way off.
+        People who have an account here can sign in with their work account instead of a password, but only from your company&apos;s own Google Workspace or Microsoft Entra ID. Someone invited sets a password with their invite first. Finance and admins still enter a code after it. Leave a box empty to turn that way off.
       </p>
       {!company || !offered ? (
         <ErrorBanner message={error} />

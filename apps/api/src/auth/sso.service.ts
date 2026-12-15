@@ -1,16 +1,17 @@
-import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { APP_ENV, AppEnv, SsoClient } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { asSystem } from '../prisma/tenant-context';
 import { AuthService, SignIn } from './auth.service';
+import { LOCKED } from './two-step.service';
 
 export type Provider = 'google' | 'microsoft';
 export const PROVIDERS: readonly Provider[] = ['google', 'microsoft'];
 
 /** Why signing in with a provider did not work, for the sign-in page to explain. */
-export type SsoError = 'cancelled' | 'expired' | 'failed' | 'unknown' | 'not-allowed' | 'inactive';
+export type SsoError = 'cancelled' | 'expired' | 'failed' | 'not-allowed' | 'inactive' | 'invited' | 'locked';
 
 /** The sign-in started here is finished within this time, or started again. */
 export const SSO_STATE_MINUTES = 10;
@@ -109,6 +110,11 @@ export class SsoService {
     // Only the browser that started can finish, and only for the provider it went to.
     if (state.p !== provider || typeof query.state !== 'string' || query.state !== state.s) return fail('expired');
     if (query.error === 'access_denied') return fail('cancelled');
+    if (query.error) {
+      // Such as an app that the company's directory admin has not approved yet.
+      this.logger.warn(`${provider} refused to sign someone in: ${text(query.error).slice(0, 100)}: ${text(query.error_description).slice(0, 500)}`);
+      return fail('failed');
+    }
     if (typeof query.code !== 'string' || !query.code || query.code.length > 4096) return fail('failed');
 
     let claims: Claims;
@@ -119,19 +125,35 @@ export class SsoService {
       return fail('failed');
     }
     const email = this.emailOf(provider, claims);
-    if (!email) return fail('not-allowed');
+    // From where they signed in, for the log: never the address.
+    const from = provider === 'google' ? `Google domain ${text(claims.hd) || 'none'}` : `Entra tenant ${text(claims.tid)}`;
+    // No account and an account of another company look the same, so this tells nobody who has one.
+    const refuse = (why: string) => {
+      this.logger.warn(`Refused signing in with ${provider} from ${from}: ${why}`);
+      return fail('not-allowed');
+    };
+    if (!email) return refuse('no verified address');
 
-    return asSystem(async () => {
-      const user = await this.prisma.user.findUnique({ where: { email }, select: { id: true, tenant: { select: { googleDomain: true, entraTenantId: true } } } });
-      if (!user) return fail('unknown');
-      const allowed =
-        provider === 'google'
-          ? !!user.tenant.googleDomain && claims.hd === user.tenant.googleDomain
-          : !!user.tenant.entraTenantId && claims.tid === user.tenant.entraTenantId;
-      if (!allowed) return fail('not-allowed');
-      const signIn = await this.auth.enterFromProvider(user.id);
-      return signIn === 'inactive' ? fail('inactive') : { next: state.next, signIn };
-    });
+    try {
+      return await asSystem(async () => {
+        const user = await this.prisma.user.findUnique({ where: { email }, select: { id: true, tenant: { select: { googleDomain: true, entraTenantId: true } } } });
+        if (!user) return refuse('no account');
+        const allowed =
+          provider === 'google'
+            ? !!user.tenant.googleDomain && claims.hd === user.tenant.googleDomain
+            : !!user.tenant.entraTenantId && claims.tid === user.tenant.entraTenantId;
+        if (!allowed) return refuse(`not the company's own, for user ${user.id}`);
+        const signIn = await this.auth.enterFromProvider(user.id);
+        if (typeof signIn === 'string') return fail(signIn);
+        this.logger.log(`User ${user.id} signed in with ${provider} from ${from}`);
+        return { next: state.next, signIn };
+      });
+    } catch (e) {
+      // Such as a second step locked after wrong codes, or mail that could not be sent.
+      if (e instanceof BadRequestException && e.message === LOCKED) return fail('locked');
+      this.logger.error(`Signing in with ${provider} failed after the provider: ${e instanceof Error ? e.message : String(e)}`);
+      return fail('failed');
+    }
   }
 
   /**
@@ -194,4 +216,9 @@ const random = () => randomBytes(32).toString('base64url');
 /** A path on this site; the web app checks it again before going there. */
 function cleanNext(next: unknown): string {
   return typeof next === 'string' && next.length <= 500 && /^\/(?![/\\])[\x21-\x7e]*$/.test(next) ? next : '/expenses';
+}
+
+/** A value from the query or the ID token, which may be anything. */
+function text(v: unknown): string {
+  return typeof v === 'string' ? v : '';
 }

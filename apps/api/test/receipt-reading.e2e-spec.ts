@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import sharp from 'sharp';
 import { gstinCheck } from '../src/common/gst';
 import { loadEnv } from '../src/config/env';
 import { ReceiptReaderService } from '../src/receipts/receipt-reader.service';
@@ -151,6 +152,23 @@ describe('Reading a receipt', () => {
     expect((await read(dev, Buffer.concat([PDF, Buffer.alloc(2 * 1024 * 1024)]), 400, 'a.pdf')).body.message).toMatch(/up to 5 pages/);
     await dev.agent.post('/receipts/read').expect(400);
     expect(reader.requests).toHaveLength(3);
+  });
+
+  it('makes a photo that is too large smaller before reading it', async () => {
+    // A phone photo of 12 megapixels on its side, with noise so that it stays large.
+    const photo = await sharp({ create: { width: 4000, height: 3000, channels: 3, background: '#ffffff', noise: { type: 'gaussian', mean: 128, sigma: 40 } } })
+      .jpeg({ quality: 80 })
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+    expect(photo.length).toBeGreaterThan(4 * 1024 * 1024);
+    reader.replies.push(answer());
+    await read(dev, photo, 200, 'photo.jpg');
+    const [file] = reader.requests[0].messages[0].content as { source: { media_type: string; data: string } }[];
+    expect(file.source.media_type).toBe('image/jpeg');
+    const sent = Buffer.from(file.source.data, 'base64');
+    expect(sent.length).toBeLessThanOrEqual((5 * 1024 * 1024 * 3) / 4);
+    // Upright, and at most 2,000 pixels a side.
+    expect(await sharp(sent).metadata()).toMatchObject({ width: 1500, height: 2000, format: 'jpeg' });
   });
 
   it('is only for people who file claims', async () => {

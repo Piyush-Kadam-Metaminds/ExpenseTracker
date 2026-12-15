@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { BadRequestException, HttpException, HttpStatus, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import sharp from 'sharp';
 import { isRealDate, todayIn } from '../common/dates';
 import { isGstin } from '../common/gst';
 import { oneLine } from '../common/text';
@@ -109,13 +110,16 @@ export class ReceiptReaderService {
     const mime = sniffReceiptType(file.buffer);
     if (!mime) throw new BadRequestException('Receipts must be JPG, PNG, HEIC or PDF files');
     if (mime === 'image/heic') throw new BadRequestException('HEIC photos cannot be read yet. Fill in the claim yourself; the receipt is still attached.');
-    if (mime !== 'application/pdf' && file.buffer.length > MAX_IMAGE_BYTES) {
-      throw new BadRequestException('This photo is too large to read. Fill in the claim yourself; the receipt is still attached.');
-    }
     if (mime === 'application/pdf' && (file.buffer.length > MAX_PDF_BYTES || pdfPages(file.buffer) > MAX_PDF_PAGES)) {
       throw new BadRequestException(`Only PDFs of up to ${MAX_PDF_PAGES} pages and 2 MB are read. Fill in the claim yourself; the receipt is still attached.`);
     }
     this.count(user);
+    let image: { mime: Exclude<ReceiptMime, 'image/heic'>; data: Buffer } = { mime, data: file.buffer };
+    if (mime !== 'application/pdf' && file.buffer.length > MAX_IMAGE_BYTES) {
+      const smaller = await shrink(file.buffer);
+      if (!smaller) throw new BadRequestException('This photo is too large to read. Fill in the claim yourself; the receipt is still attached.');
+      image = { mime: 'image/jpeg', data: smaller };
+    }
 
     const [tenant, categories] = await Promise.all([
       this.prisma.tenant.findUniqueOrThrow({ where: { id: user.tenantId }, select: { baseCurrency: true, timezone: true, gstin: true } }),
@@ -133,7 +137,7 @@ export class ReceiptReaderService {
         {
           role: 'user',
           content: [
-            fileBlock(mime, file.buffer),
+            fileBlock(image.mime, image.data),
             {
               type: 'text',
               text: [
@@ -211,6 +215,30 @@ function recent(map: Map<string, number[]>, key: string, since: number): number[
 /** Pages that can be counted without reading the PDF properly. Those in compressed object streams are not seen, so it can be too low, never too high. */
 function pdfPages(pdf: Buffer): number {
   return pdf.toString('latin1').match(/\/Type\s*\/Page(?![a-zA-Z])/g)?.length ?? 0;
+}
+
+/** Larger than anyone needs to read a receipt, and well within what the model looks at. */
+const SHRUNK_SIDE = 2000;
+
+/**
+ * A photo too large to send, made smaller: upright, at most SHRUNK_SIDE pixels a side, as JPEG on white.
+ * Null when that is still too large or the file is not a picture after all.
+ */
+async function shrink(data: Buffer): Promise<Buffer | null> {
+  try {
+    for (const quality of [85, 65]) {
+      const out = await sharp(data, { limitInputPixels: 100_000_000 })
+        .rotate()
+        .resize({ width: SHRUNK_SIDE, height: SHRUNK_SIDE, fit: 'inside', withoutEnlargement: true })
+        .flatten({ background: '#ffffff' })
+        .jpeg({ quality, mozjpeg: true })
+        .toBuffer();
+      if (out.length <= MAX_IMAGE_BYTES) return out;
+    }
+  } catch {
+    // Not a picture sharp can open, or larger than 100 million pixels.
+  }
+  return null;
 }
 
 function fileBlock(mime: Exclude<ReceiptMime, 'image/heic'>, data: Buffer): Anthropic.Beta.BetaContentBlockParam {

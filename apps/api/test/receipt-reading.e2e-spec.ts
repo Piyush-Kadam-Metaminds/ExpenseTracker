@@ -115,8 +115,26 @@ describe('Reading a receipt', () => {
   it('keeps a bill in another currency, without GST', async () => {
     reader.replies.push(answer({ currency: 'usd', total: 20.1234, cgst: 1, supplierGstin: GSTIN }));
     expect((await read(dev, PNG, 200)).body).toMatchObject({ amount: '20.123', currency: 'USD', cgst: null, supplierGstin: null, invoiceNumber: null });
-    reader.replies.push(answer({ currency: 'XYZ' }));
-    expect((await read(dev, PNG, 200)).body).toMatchObject({ amount: '1180', currency: null });
+    // Without its currency, the total would be taken for rupees.
+    for (const currency of ['XYZ', null]) {
+      reader.replies.push(answer({ currency }));
+      expect((await read(dev, PNG, 200)).body).toMatchObject({ amount: null, currency: null, cgst: null, supplierGstin: null });
+    }
+  });
+
+  it('keeps GST only as the claim form accepts it', async () => {
+    const gst = async (over: Record<string, unknown>) => {
+      reader.replies.push(answer(over));
+      const { cgst, sgst, igst, supplierGstin } = (await read(dev, PNG, 200)).body;
+      return { cgst, sgst, igst, supplierGstin };
+    };
+    expect(await gst({ igst: 180, cgst: null, sgst: null })).toMatchObject({ cgst: null, sgst: null, igst: '180' });
+    expect(await gst({ igst: 180 })).toMatchObject({ cgst: null, sgst: null, igst: null });
+    expect(await gst({ cgst: 90, sgst: 60 })).toMatchObject({ cgst: null, sgst: null });
+    expect(await gst({ cgst: 500, sgst: 500 })).toMatchObject({ cgst: null, sgst: null });
+    await prisma.tenant.updateMany({ data: { gstin: GSTIN } });
+    expect(await gst({})).toMatchObject({ cgst: '90', supplierGstin: null });
+    await prisma.tenant.updateMany({ data: { gstin: null } });
   });
 
   it('says so when it cannot read the receipt, and the claim can still be filled in', async () => {
@@ -128,6 +146,9 @@ describe('Reading a receipt', () => {
     expect((await read(dev, Buffer.from('hello'), 400)).body.message).toMatch(/JPG, PNG, HEIC or PDF/);
     const big = Buffer.concat([PNG, Buffer.alloc(4 * 1024 * 1024)]);
     expect((await read(dev, big, 400)).body.message).toMatch(/too large to read/);
+    const longPdf = Buffer.concat([PDF, Buffer.from('<< /Type /Page >>\n'.repeat(6)), Buffer.from('<< /Type /Pages >>')]);
+    expect((await read(dev, longPdf, 400, 'a.pdf')).body.message).toMatch(/up to 5 pages and 2 MB/);
+    expect((await read(dev, Buffer.concat([PDF, Buffer.alloc(2 * 1024 * 1024)]), 400, 'a.pdf')).body.message).toMatch(/up to 5 pages/);
     await dev.agent.post('/receipts/read').expect(400);
     expect(reader.requests).toHaveLength(3);
   });
@@ -145,6 +166,18 @@ describe('Reading a receipt', () => {
     expect((await read(busy, PNG, 429)).body.message).toMatch(/30 receipts read in an hour/);
     reader.replies.push(answer());
     await read(admin, PNG, 200);
+  });
+
+  it('reads at most 300 receipts a day for one company', async () => {
+    const other = await registerCompany(app, 'Other IT');
+    const companyReads = (reader as unknown as { companyReads: Map<string, number[]> }).companyReads;
+    const { tenantId } = await prisma.user.findUniqueOrThrow({ where: { id: admin.id } });
+    companyReads.set(tenantId, Array.from({ length: 300 }, () => Date.now() - 1000));
+    const fresh = await invite(app, admin, { name: 'Fresh' });
+    expect((await read(fresh, PNG, 429)).body.message).toMatch(/Your company can have 300 receipts read in a day/);
+    reader.replies.push(answer());
+    await read(other, PNG, 200);
+    companyReads.delete(tenantId);
   });
 
   it('is off unless the installation turns it on', () => {

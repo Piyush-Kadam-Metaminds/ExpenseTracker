@@ -10,10 +10,16 @@ import { ReceiptMime, sniffReceiptType } from './file-type';
 
 /** The Claude API takes images up to 5 MB once in base64, which is 4/3 of the file. */
 const MAX_IMAGE_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4);
-/** Each reading costs money, so one person cannot run up the bill. */
+/** Each reading costs money: these bound what one person, one company and the whole installation can spend. */
 const READS_PER_HOUR = 30;
+const READS_PER_COMPANY_DAY = 300;
+const READS_PER_DAY = 2_000;
 const HOUR_MS = 60 * 60_000;
-const TIMEOUT_MS = 60_000;
+const DAY_MS = 24 * HOUR_MS;
+/** A receipt is a page or two. Longer PDFs cost more to read and are rarely receipts. */
+const MAX_PDF_BYTES = 2 * 1024 * 1024;
+const MAX_PDF_PAGES = 5;
+const TIMEOUT_MS = 30_000;
 const MAX_LINE_ITEMS = 50;
 
 /** What a receipt says, as far as it could be read. Every field may be null: the person fills in the rest. */
@@ -77,6 +83,8 @@ export class ReceiptReaderService {
   private readonly logger = new Logger(ReceiptReaderService.name);
   private readonly client?: Anthropic;
   private readonly reads = new Map<string, number[]>();
+  private readonly companyReads = new Map<string, number[]>();
+  private allReads: number[] = [];
   /** With RECEIPT_READING=memory: what the API answers next, as its JSON text, or an error to throw. */
   readonly replies: (string | Error)[] = [];
   /** With RECEIPT_READING=memory: the requests it was sent. */
@@ -104,10 +112,13 @@ export class ReceiptReaderService {
     if (mime !== 'application/pdf' && file.buffer.length > MAX_IMAGE_BYTES) {
       throw new BadRequestException('This photo is too large to read. Fill in the claim yourself; the receipt is still attached.');
     }
-    this.count(user.id);
+    if (mime === 'application/pdf' && (file.buffer.length > MAX_PDF_BYTES || pdfPages(file.buffer) > MAX_PDF_PAGES)) {
+      throw new BadRequestException(`Only PDFs of up to ${MAX_PDF_PAGES} pages and 2 MB are read. Fill in the claim yourself; the receipt is still attached.`);
+    }
+    this.count(user);
 
     const [tenant, categories] = await Promise.all([
-      this.prisma.tenant.findUniqueOrThrow({ where: { id: user.tenantId }, select: { baseCurrency: true, timezone: true } }),
+      this.prisma.tenant.findUniqueOrThrow({ where: { id: user.tenantId }, select: { baseCurrency: true, timezone: true, gstin: true } }),
       this.prisma.expenseCategory.findMany({ where: { tenantId: user.tenantId, active: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
     ]);
     const today = todayIn(tenant.timezone);
@@ -145,7 +156,7 @@ export class ReceiptReaderService {
     } catch {
       throw unreadable();
     }
-    return clean(raw, { today, baseCurrency: tenant.baseCurrency, categories });
+    return clean(raw, { today, baseCurrency: tenant.baseCurrency, companyGstin: tenant.gstin, categories });
   }
 
   /** The answer's JSON text. */
@@ -171,20 +182,35 @@ export class ReceiptReaderService {
     return block.text;
   }
 
-  /** Allows READS_PER_HOUR in any hour. One server is assumed; several would each allow as many. */
-  private count(userId: string): void {
+  /** Counts in memory, so one server is assumed: several would each allow as many. */
+  private count(user: { id: string; tenantId: string }): void {
     const now = Date.now();
-    const recent = (this.reads.get(userId) ?? []).filter((t) => t > now - HOUR_MS);
-    if (recent.length >= READS_PER_HOUR) {
-      throw new HttpException(`You can have ${READS_PER_HOUR} receipts read in an hour. Fill in this claim yourself, or try again later.`, HttpStatus.TOO_MANY_REQUESTS);
-    }
-    recent.push(now);
-    this.reads.set(userId, recent);
-    // People who stopped reading receipts are not kept.
-    if (this.reads.size > 10_000) {
-      for (const [id, times] of this.reads) if (times.every((t) => t <= now - HOUR_MS)) this.reads.delete(id);
+    const mine = recent(this.reads, user.id, now - HOUR_MS);
+    const company = recent(this.companyReads, user.tenantId, now - DAY_MS);
+    this.allReads = this.allReads.filter((t) => t > now - DAY_MS);
+    const busy = (why: string) => new HttpException(`${why} Fill in this claim yourself, or try again later.`, HttpStatus.TOO_MANY_REQUESTS);
+    if (mine.length >= READS_PER_HOUR) throw busy(`You can have ${READS_PER_HOUR} receipts read in an hour.`);
+    if (company.length >= READS_PER_COMPANY_DAY) throw busy(`Your company can have ${READS_PER_COMPANY_DAY} receipts read in a day.`);
+    if (this.allReads.length >= READS_PER_DAY) throw busy('No more receipts can be read today.');
+    mine.push(now);
+    company.push(now);
+    this.allReads.push(now);
+    // Those who stopped reading receipts are not kept.
+    for (const [map, since] of [[this.reads, now - HOUR_MS], [this.companyReads, now - DAY_MS]] as const) {
+      if (map.size > 10_000) for (const [id, times] of map) if (times.every((t) => t <= since)) map.delete(id);
     }
   }
+}
+
+function recent(map: Map<string, number[]>, key: string, since: number): number[] {
+  const times = (map.get(key) ?? []).filter((t) => t > since);
+  map.set(key, times);
+  return times;
+}
+
+/** Pages that can be counted without reading the PDF properly. Those in compressed object streams are not seen, so it can be too low, never too high. */
+function pdfPages(pdf: Buffer): number {
+  return pdf.toString('latin1').match(/\/Type\s*\/Page(?![a-zA-Z])/g)?.length ?? 0;
 }
 
 function fileBlock(mime: Exclude<ReceiptMime, 'image/heic'>, data: Buffer): Anthropic.Beta.BetaContentBlockParam {
@@ -197,6 +223,8 @@ const unreadable = () => new BadRequestException('The receipt could not be read.
 
 function failed(e: unknown, logger: Logger): HttpException {
   logger.warn(`Reading a receipt failed: ${e instanceof Error ? e.message : String(e)}`);
+  // Such as a damaged image: trying again will not help.
+  if (e instanceof Anthropic.BadRequestError) return unreadable();
   if (e instanceof Anthropic.RateLimitError) return new ServiceUnavailableException('Too many receipts are being read just now. Fill in the claim yourself, or try again in a minute.');
   return new ServiceUnavailableException('Receipts cannot be read just now. Fill in the claim yourself; the receipt is still attached.');
 }
@@ -204,6 +232,7 @@ function failed(e: unknown, logger: Logger): HttpException {
 interface Context {
   today: string;
   baseCurrency: string;
+  companyGstin: string | null;
   categories: { id: string; name: string }[];
 }
 
@@ -216,11 +245,13 @@ const CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
 export function clean(raw: unknown, ctx: Context): ReceiptReading {
   if (!isObject(raw) || raw.readable !== true) throw unreadable();
   const currency = typeof raw.currency === 'string' && CURRENCIES.has(raw.currency.toUpperCase()) ? raw.currency.toUpperCase() : null;
-  const amount = money(raw.total, currency && currency !== ctx.baseCurrency ? 10_000_000_000 : MAX_AMOUNT, currency && currency !== ctx.baseCurrency ? 3 : 2);
+  // Without its currency, an amount would be taken for one in the company's.
+  const foreign = currency !== null && currency !== ctx.baseCurrency;
+  const amount = currency ? money(raw.total, foreign ? 10_000_000_000 : MAX_AMOUNT, foreign ? 3 : 2) : null;
   const date = typeof raw.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) && isRealDate(raw.date) && raw.date >= '2000-01-01' && raw.date <= ctx.today ? raw.date : null;
   // GST is in rupees and part of an Indian bill.
-  const gst = ctx.baseCurrency === 'INR' && (currency === null || currency === 'INR');
-  const tax = (v: unknown) => (gst ? money(v, MAX_AMOUNT, 2) : null);
+  const gst = ctx.baseCurrency === 'INR' && currency === 'INR';
+  const taxes = gstAmounts(gst ? [raw.cgst, raw.sgst, raw.igst].map((v) => money(v, MAX_AMOUNT, 2)) : [null, null, null], amount);
   const gstin = typeof raw.supplierGstin === 'string' ? raw.supplierGstin.replace(/\s+/g, '').toUpperCase() : '';
   const invoice = typeof raw.invoiceNumber === 'string' ? raw.invoiceNumber.trim().toUpperCase() : '';
   const category = typeof raw.category === 'string' ? ctx.categories.find((c) => c.name.trim().toLowerCase() === (raw.category as string).trim().toLowerCase()) : undefined;
@@ -232,16 +263,28 @@ export function clean(raw: unknown, ctx: Context): ReceiptReading {
     currency: amount ? currency : null,
     categoryId: category?.id ?? null,
     description: line(raw.description, 300),
-    supplierGstin: gst && isGstin(gstin) ? gstin : null,
+    // The company's own GSTIN is on many bills too, as the buyer's.
+    supplierGstin: gst && isGstin(gstin) && gstin !== ctx.companyGstin ? gstin : null,
     invoiceNumber: gst && invoice && invoice.length <= 16 && /^[^\s\p{C}][^\p{C}]*$/u.test(invoice) ? invoice : null,
-    cgst: tax(raw.cgst),
-    sgst: tax(raw.sgst),
-    igst: tax(raw.igst),
+    ...taxes,
     lineItems: items.flatMap((i) => {
       const description = line(i.description, 120);
       return description ? [{ description, amount: money(i.amount, 10_000_000_000, 3) }] : [];
     }),
   };
+}
+
+/**
+ * The tax split as the claim form accepts it (see assertGst): CGST and SGST alike, or IGST alone, and not more
+ * than the highest rate allows. Anything else is left for the person to enter.
+ */
+function gstAmounts([cgst, sgst, igst]: (string | null)[], amount: string | null) {
+  const none = { cgst: null, sgst: null, igst: null };
+  const [c, s, i] = [cgst, sgst, igst].map(Number);
+  if (igst && (cgst || sgst)) return none;
+  if (Math.abs(c - s) > 1) return none;
+  if (amount && c + s + i > (Number(amount) - (c + s + i)) * 0.4 + 1) return none;
+  return { cgst, sgst, igst };
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

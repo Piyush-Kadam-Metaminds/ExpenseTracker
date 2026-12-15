@@ -17,7 +17,7 @@ export default function NewExpensePage() {
 }
 
 /** Where reading the chosen receipt has got to. */
-type Read = { state: 'none' } | { state: 'reading'; file: File } | { state: 'done'; file: File; reading: ReceiptReading; n: number } | { state: 'failed'; file: File; message: string };
+type Read = { state: 'none' } | { state: 'reading'; file: File } | { state: 'done'; file: File; reading: ReceiptReading } | { state: 'failed'; file: File; message: string };
 
 function NewExpense() {
   const router = useRouter();
@@ -25,6 +25,8 @@ function NewExpense() {
   const back = reportId ? `/expense-reports/${reportId}` : '/expenses';
   const [canRead, setCanRead] = useState(false);
   const [read, setRead] = useState<Read>({ state: 'none' });
+  // The form starts over only when a reading fills it in, so a failed one leaves what was typed.
+  const [filled, setFilled] = useState<{ reading: ReceiptReading; n: number } | null>(null);
   const asked = useRef(0);
 
   useEffect(() => {
@@ -32,14 +34,17 @@ function NewExpense() {
   }, []);
 
   async function readReceipt(file: File | undefined) {
+    // Cancelling the file picker keeps the receipt that was chosen.
+    if (!file) return;
     const n = ++asked.current;
-    if (!file) return setRead({ state: 'none' });
     setRead({ state: 'reading', file });
     const form = new FormData();
     form.append('file', file);
     try {
       const reading = await api<ReceiptReading>('/receipts/read', { body: form });
-      if (n === asked.current) setRead({ state: 'done', file, reading, n });
+      if (n !== asked.current) return;
+      setRead({ state: 'done', file, reading });
+      setFilled({ reading, n });
     } catch (e) {
       if (n === asked.current) setRead({ state: 'failed', file, message: errorMessage(e) });
     }
@@ -51,7 +56,7 @@ function NewExpense() {
       <PageHeader title="New expense" description="Saved as a draft. Submit it for approval from the next screen." />
       {canRead && (
         <Card className="mb-6 max-w-3xl p-6">
-          <Field label="Start from a receipt" hint="JPG, PNG or PDF, up to 10 MB. The claim is filled in from it; check every field before you save.">
+          <Field label="Start from a receipt" hint="A JPG or PNG photo, or a PDF of up to 5 pages. The claim below is filled in from it, in place of what you typed. HEIC photos are saved with the claim but not read.">
             <Input type="file" accept="image/jpeg,image/png,image/heic,application/pdf,.heic" disabled={read.state === 'reading'} onChange={(e) => void readReceipt(e.target.files?.[0])} />
           </Field>
           <div aria-live="polite" className="mt-3 text-sm">
@@ -62,15 +67,14 @@ function NewExpense() {
         </Card>
       )}
       <Card className="max-w-3xl p-6">
-        {read.state === 'reading' ? (
-          <Spinner />
-        ) : (
+        {/* Kept on the page while the receipt is read, so nothing typed is lost if it cannot be. */}
+        <fieldset disabled={read.state === 'reading'} className="disabled:opacity-60">
           <ExpenseForm
             // A new reading starts the form over with what it says.
-            key={read.state === 'done' ? read.n : 0}
+            key={filled?.n ?? 0}
             submitLabel="Save draft"
             withReceipt
-            prefill={read.state === 'done' ? read.reading : undefined}
+            prefill={filled?.reading}
             receipt={file}
             reportId={reportId}
             onCancel={() => router.push(back)}
@@ -89,7 +93,7 @@ function NewExpense() {
               router.push(`/expenses/${created.id}`);
             }}
           />
-        )}
+        </fieldset>
       </Card>
     </>
   );
@@ -97,11 +101,11 @@ function NewExpense() {
 
 /** What was read, so the person knows which fields came from the receipt. */
 function ReadingSummary({ reading }: { reading: ReceiptReading }) {
-  const filled = [reading.merchant && 'merchant', reading.expenseDate && 'date', reading.amount && 'amount', reading.categoryId && 'category', reading.description && 'description', (reading.supplierGstin || reading.invoiceNumber || reading.cgst || reading.igst) && 'GST'].filter(Boolean);
+  const filled = [reading.merchant && 'merchant', reading.expenseDate && 'date', reading.amount && 'amount', reading.categoryId && 'category', reading.description && 'description', (reading.supplierGstin || reading.invoiceNumber || reading.cgst || reading.sgst || reading.igst) && 'GST'].filter(Boolean);
   return (
     <div className="space-y-2">
       <p className="text-slate-700">
-        {filled.length > 0 ? `Filled in from the receipt: ${filled.join(', ')}. Check them, and fill in the rest.` : 'Nothing could be read from this receipt. Fill in the claim yourself; the receipt is still saved with it.'}
+        {filled.length > 0 ? `Filled in from the receipt: ${filled.join(', ')}. Check the amount and date against the receipt itself, and fill in the rest.` : 'Nothing could be read from this receipt. Fill in the claim yourself; the receipt is still saved with it.'}
       </p>
       {reading.lineItems.length > 0 && (
         <details>

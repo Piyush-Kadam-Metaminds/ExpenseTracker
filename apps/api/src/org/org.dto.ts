@@ -82,6 +82,8 @@ export class UpdateCostCenterDto {
   active?: boolean;
 }
 
+const lowerOrNull = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() || null : value);
+
 export class UpdateCompanyDto {
   @ValidateIf(given) @Transform(trim) @Matches(LINE, { message: 'Enter the name of the company, on one line' }) @MaxLength(120)
   name?: string;
@@ -125,6 +127,16 @@ export class UpdateCompanyDto {
   /** Up to this amount, a claim without its receipt can be submitted with a reason. 0 turns it off. */
   @ValidateIf(given) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(999_999_999)
   receiptDeclarationUpTo?: number;
+
+  /** People in this Google Workspace domain can sign in with Google. Null turns it off. */
+  @IsOptional() @Transform(lowerOrNull)
+  @Matches(/^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, { message: 'Enter the domain of your Google Workspace, such as example.com' })
+  @ValidateBy({ name: 'notGmail', validator: { validate: (v) => v !== 'gmail.com' && v !== 'googlemail.com', defaultMessage: () => 'Personal Gmail accounts cannot be used. Enter the domain of your Google Workspace' } })
+  googleDomain?: string | null;
+
+  /** People in this Microsoft Entra tenant can sign in with Microsoft. Null turns it off. */
+  @IsOptional() @Transform(lowerOrNull) @IsUUID('all', { message: 'The tenant ID is a code like 3f2504e0-4f89-41d3-9a0c-0305e82c3301, from the Overview page of Microsoft Entra ID' })
+  entraTenantId?: string | null;
 }
 
 const IsLabel = (label: string, max: number) => (target: object, key: string) => {

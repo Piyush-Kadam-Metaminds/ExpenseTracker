@@ -39,6 +39,14 @@ export interface Company {
   approvalSlaHours: number;
   emailApprovals: boolean;
   receiptDeclarationUpTo: string;
+  googleDomain: string | null;
+  entraTenantId: string | null;
+}
+
+/** Which ways of signing in besides a password this installation has apps for. */
+export interface SsoOffered {
+  google: boolean;
+  microsoft: boolean;
 }
 
 /** What an Approve link shows before the claim is approved. */

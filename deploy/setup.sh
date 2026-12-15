@@ -57,6 +57,12 @@ SMTP_URL='$SMTP_URL'
 # Daily exchange rates for bills in other currencies. Empty turns it off.
 EXCHANGE_RATES_URL='${EXCHANGE_RATES_URL-https://api.frankfurter.dev/v2}'
 
+# Signing in with Google or Microsoft: the pair of an app registered with each. Empty turns it off. See docs/SERVER.md.
+GOOGLE_CLIENT_ID='${GOOGLE_CLIENT_ID:-}'
+GOOGLE_CLIENT_SECRET='${GOOGLE_CLIENT_SECRET:-}'
+MICROSOFT_CLIENT_ID='${MICROSOFT_CLIENT_ID:-}'
+MICROSOFT_CLIENT_SECRET='${MICROSOFT_CLIENT_SECRET:-}'
+
 # Reading receipts with Claude: off, or anthropic with a key from the Claude Console.
 # With anthropic, receipt files are sent to the Claude API to fill in claims. See docs/SERVER.md.
 RECEIPT_READING='${RECEIPT_READING:-off}'

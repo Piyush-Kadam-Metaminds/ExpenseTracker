@@ -193,6 +193,19 @@ export class AuthService {
     return this.enter({ ...user, passwordHash });
   }
 
+  /**
+   * Google or Microsoft vouched for this person, from where their company allows (see SsoService). Only for
+   * someone who has accepted their invite. Runs inside asSystem.
+   */
+  async enterFromProvider(userId: string): Promise<SignIn | 'inactive' | 'invited'> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (user.status === UserStatus.DEACTIVATED) return 'inactive';
+    // Saving bank details, the authenticator app and recovery codes ask for the password, and it is
+    // the way back in if the company stops this way of signing in. So people set one first.
+    if (user.status === UserStatus.INVITED || !user.passwordHash) return 'invited';
+    return this.enter(user);
+  }
+
   async me(userId: string, tenantId: string) {
     const user = await this.prisma.user.findFirstOrThrow({
       where: { id: userId, tenantId },

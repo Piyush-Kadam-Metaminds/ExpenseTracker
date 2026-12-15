@@ -28,6 +28,13 @@ export interface AppEnv {
   ratesUrl?: string;
   /** Reading receipts with Claude. Without it, people fill in claims themselves. */
   receiptReading?: ReceiptReadingEnv;
+  /** Apps registered with Google and Microsoft for signing in. Each provider is off without its pair. */
+  sso: { google?: SsoClient; microsoft?: SsoClient };
+}
+
+export interface SsoClient {
+  clientId: string;
+  clientSecret: string;
 }
 
 export interface ReceiptReadingEnv {
@@ -73,6 +80,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     reportCheckMinutes: minutes(source, 'REPORT_CHECK_MINUTES'),
     ratesUrl: ratesUrl(source),
     receiptReading: receiptReading(source),
+    sso: { google: ssoClient(source, 'GOOGLE'), microsoft: ssoClient(source, 'MICROSOFT') },
   };
 }
 
@@ -81,6 +89,15 @@ function ratesUrl(source: NodeJS.ProcessEnv): string | undefined {
   if (!value) return undefined;
   if (!/^https?:\/\/[^\s?#]+$/.test(value)) throw new Error('EXCHANGE_RATES_URL must be an http(s) address without ? or #');
   return value.replace(/\/+$/, '');
+}
+
+function ssoClient(source: NodeJS.ProcessEnv, name: 'GOOGLE' | 'MICROSOFT'): SsoClient | undefined {
+  const clientId = source[`${name}_CLIENT_ID`];
+  const clientSecret = source[`${name}_CLIENT_SECRET`];
+  if (!clientId && !clientSecret) return undefined;
+  if (!clientId || !clientSecret) throw new Error(`${name}_CLIENT_ID and ${name}_CLIENT_SECRET go together`);
+  if (!/^[\w.-]{8,200}$/.test(clientId)) throw new Error(`${name}_CLIENT_ID does not look like a client ID`);
+  return { clientId, clientSecret };
 }
 
 function receiptReading(source: NodeJS.ProcessEnv): ReceiptReadingEnv | undefined {

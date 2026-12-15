@@ -57,6 +57,11 @@ SMTP_URL='$SMTP_URL'
 # Daily exchange rates for bills in other currencies. Empty turns it off.
 EXCHANGE_RATES_URL='${EXCHANGE_RATES_URL-https://api.frankfurter.dev/v2}'
 
+# Reading receipts with Claude: off, or anthropic with a key from the Claude Console.
+# With anthropic, receipt files are sent to the Claude API to fill in claims. See docs/SERVER.md.
+RECEIPT_READING='${RECEIPT_READING:-off}'
+ANTHROPIC_API_KEY='${ANTHROPIC_API_KEY:-}'
+
 # Who can register a company: first (only the first company, then nobody), open (anyone) or closed (nobody).
 COMPANY_REGISTRATION='${COMPANY_REGISTRATION:-first}'
 

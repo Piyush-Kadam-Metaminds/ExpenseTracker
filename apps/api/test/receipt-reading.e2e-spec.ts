@@ -1,0 +1,160 @@
+import { INestApplication } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
+import { gstinCheck } from '../src/common/gst';
+import { loadEnv } from '../src/config/env';
+import { ReceiptReaderService } from '../src/receipts/receipt-reader.service';
+import { createApp, invite, PNG, registerCompany, Session, today } from './helpers';
+
+const PDF = Buffer.from('%PDF-1.4\nfake pdf for tests\n');
+const HEIC = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic'), Buffer.alloc(12)]);
+const GSTIN = `29ABCDE1234F1Z${gstinCheck('29ABCDE1234F1Z')}`;
+
+/** A full answer, as the schema asks for it. */
+const answer = (over: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    readable: true,
+    merchant: 'Croma',
+    date: '2026-12-01',
+    currency: 'INR',
+    total: 1180,
+    cgst: 90,
+    sgst: 90,
+    igst: null,
+    supplierGstin: GSTIN,
+    invoiceNumber: 'cr/2026/0042',
+    category: 'laptop and hardware purchases',
+    description: 'USB-C dock',
+    lineItems: [{ description: 'USB-C dock', amount: 1000 }, { description: 'GST', amount: 180 }],
+    ...over,
+  });
+
+describe('Reading a receipt', () => {
+  let app: INestApplication;
+  let prisma: PrismaClient;
+  let reader: ReceiptReaderService;
+  let admin: Session;
+  let dev: Session;
+
+  const read = (s: Session, file: Buffer, status: number, name = 'receipt.png') => s.agent.post('/receipts/read').attach('file', file, name).expect(status);
+
+  beforeAll(async () => {
+    ({ app, prisma } = await createApp());
+    reader = app.get(ReceiptReaderService);
+    admin = await registerCompany(app);
+    dev = await invite(app, admin, { name: 'Dev' });
+  });
+  afterAll(() => app.close());
+  beforeEach(() => {
+    reader.replies.length = 0;
+    reader.requests.length = 0;
+  });
+
+  it('fills in a claim from what the receipt says', async () => {
+    expect((await dev.agent.get('/receipts/reading').expect(200)).body).toEqual({ enabled: true });
+    reader.replies.push(answer());
+    const laptop = await prisma.expenseCategory.findFirstOrThrow({ where: { code: 'HARDWARE' } });
+    expect((await read(dev, PNG, 200)).body).toEqual({
+      merchant: 'Croma',
+      expenseDate: '2026-12-01',
+      amount: '1180',
+      currency: 'INR',
+      categoryId: laptop.id,
+      description: 'USB-C dock',
+      supplierGstin: GSTIN,
+      invoiceNumber: 'CR/2026/0042',
+      cgst: '90',
+      sgst: '90',
+      igst: null,
+      lineItems: [{ description: 'USB-C dock', amount: '1000' }, { description: 'GST', amount: '180' }],
+    });
+    // Nothing is stored.
+    expect(await prisma.receipt.count()).toBe(0);
+    expect(await prisma.expense.count()).toBe(0);
+  });
+
+  it('sends the image or PDF, the categories and the day, with a fixed schema', async () => {
+    reader.replies.push(answer(), answer());
+    await read(dev, PNG, 200);
+    await read(dev, PDF, 200, 'bill.pdf');
+    const [image, pdf] = reader.requests;
+    expect(image).toMatchObject({ model: 'claude-opus-5-5', fallbacks: 'default', output_config: { effort: 'low', format: { type: 'json_schema' } } });
+    const [file, text] = image.messages[0].content as { type: string; source?: { media_type: string; data: string }; text?: string }[];
+    expect(file).toMatchObject({ type: 'image', source: { media_type: 'image/png', data: PNG.toString('base64') } });
+    expect(text.text).toContain('Office food and transportation\n');
+    expect(text.text).toContain(`Today is ${today()}.`);
+    expect(text.text).toContain('in INR');
+    expect((pdf.messages[0].content as { type: string }[])[0]).toMatchObject({ type: 'document', source: { media_type: 'application/pdf' } });
+    // The same schema for every company, so it is compiled once.
+    expect(JSON.stringify(pdf.output_config)).toBe(JSON.stringify(image.output_config));
+  });
+
+  it('leaves out what cannot be right', async () => {
+    const tomorrow = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+    reader.replies.push(
+      answer({
+        merchant: 'Croma\n‮evil  shop\u0000',
+        date: tomorrow,
+        total: -5,
+        supplierGstin: '29ABCDE1234F1ZX',
+        invoiceNumber: 'AN-INVOICE-NUMBER-TOO-LONG',
+        category: 'Holidays',
+        cgst: 'ninety',
+        description: 'x'.repeat(400),
+        lineItems: [{ description: '  ', amount: 3 }, { description: 'Cable', amount: 0 }],
+      }),
+    );
+    const body = (await read(dev, PNG, 200)).body;
+    expect(body).toMatchObject({ merchant: 'Croma evil shop', expenseDate: null, amount: null, currency: null, supplierGstin: null, invoiceNumber: null, categoryId: null, cgst: null, lineItems: [{ description: 'Cable', amount: null }] });
+    expect(body.description).toHaveLength(300);
+    for (const date of ['2026-02-30', '1999-12-31', '01/12/2026']) {
+      reader.replies.push(answer({ date }));
+      expect((await read(dev, PNG, 200)).body.expenseDate).toBeNull();
+    }
+  });
+
+  it('keeps a bill in another currency, without GST', async () => {
+    reader.replies.push(answer({ currency: 'usd', total: 20.1234, cgst: 1, supplierGstin: GSTIN }));
+    expect((await read(dev, PNG, 200)).body).toMatchObject({ amount: '20.123', currency: 'USD', cgst: null, supplierGstin: null, invoiceNumber: null });
+    reader.replies.push(answer({ currency: 'XYZ' }));
+    expect((await read(dev, PNG, 200)).body).toMatchObject({ amount: '1180', currency: null });
+  });
+
+  it('says so when it cannot read the receipt, and the claim can still be filled in', async () => {
+    reader.replies.push(answer({ readable: false }), 'not json', new Error('overloaded'));
+    expect((await read(dev, PNG, 400)).body.message).toMatch(/could not be read.*still attached/);
+    expect((await read(dev, PNG, 400)).body.message).toMatch(/could not be read/);
+    expect((await read(dev, PNG, 503)).body.message).toMatch(/cannot be read just now/);
+    expect((await read(dev, HEIC, 400, 'a.heic')).body.message).toMatch(/HEIC photos cannot be read yet/);
+    expect((await read(dev, Buffer.from('hello'), 400)).body.message).toMatch(/JPG, PNG, HEIC or PDF/);
+    const big = Buffer.concat([PNG, Buffer.alloc(4 * 1024 * 1024)]);
+    expect((await read(dev, big, 400)).body.message).toMatch(/too large to read/);
+    await dev.agent.post('/receipts/read').expect(400);
+    expect(reader.requests).toHaveLength(3);
+  });
+
+  it('is only for people who file claims', async () => {
+    const auditor = await invite(app, admin, { name: 'Audra', roles: ['AUDITOR'] });
+    await read(auditor, PNG, 403);
+    expect(reader.requests).toHaveLength(0);
+  });
+
+  it('reads at most 30 receipts an hour for one person', async () => {
+    const busy = await invite(app, admin, { name: 'Busy' });
+    for (let i = 0; i < 30; i++) reader.replies.push(answer());
+    for (let i = 0; i < 30; i++) await read(busy, PNG, 200);
+    expect((await read(busy, PNG, 429)).body.message).toMatch(/30 receipts read in an hour/);
+    reader.replies.push(answer());
+    await read(admin, PNG, 200);
+  });
+
+  it('is off unless the installation turns it on', () => {
+    const base = { DATABASE_URL: 'x', JWT_SECRET: 'x'.repeat(32), BANK_DETAILS_KEY: Buffer.alloc(32).toString('base64') };
+    expect(loadEnv(base).receiptReading).toBeUndefined();
+    expect(loadEnv({ ...base, RECEIPT_READING: 'off' }).receiptReading).toBeUndefined();
+    expect(() => loadEnv({ ...base, RECEIPT_READING: 'anthropic' })).toThrow(/ANTHROPIC_API_KEY/);
+    expect(() => loadEnv({ ...base, RECEIPT_READING: 'yes' })).toThrow(/off, anthropic or memory/);
+    expect(loadEnv({ ...base, RECEIPT_READING: 'anthropic', ANTHROPIC_API_KEY: 'k' }).receiptReading).toEqual({ model: 'claude-opus-5-5', transport: 'anthropic' });
+    expect(loadEnv({ ...base, RECEIPT_READING: 'memory', RECEIPT_READING_MODEL: 'claude-sonnet-5-5' }).receiptReading).toEqual({ model: 'claude-sonnet-5-5', transport: 'memory' });
+    expect(() => loadEnv({ ...base, RECEIPT_READING: 'memory', RECEIPT_READING_MODEL: 'a b' })).toThrow(/RECEIPT_READING_MODEL/);
+  });
+});

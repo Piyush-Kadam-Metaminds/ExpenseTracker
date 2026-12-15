@@ -29,6 +29,8 @@ Then:
 
 To let other companies register on your server too, set `COMPANY_REGISTRATION='open'` in `deploy/.env`, then run `docker compose up -d`. They cannot see each other. With `'closed'` nobody can register, not even the first.
 
+To have receipts read when people file a claim, create an API key in the Claude Console (console.anthropic.com), set `RECEIPT_READING='anthropic'` and `ANTHROPIC_API_KEY` in `deploy/.env`, then run `docker compose up -d`. Receipt files then go to Anthropic to be read, so first make sure the companies on your server agree to that; ask Anthropic about zero data retention for the key's organization. Each reading costs a few US cents. To turn it off again, set `'off'`.
+
 If the code never comes because the email address was mistyped, or someone else was first, set `'open'` the same way, register your company, and set `'first'` again. The other company stays in the database, where only its own admin could use it.
 
 ## Backups

@@ -17,11 +17,32 @@ import { memoryStorage } from 'multer';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
 import { FILERS } from '../common/roles';
+import { ReceiptReaderService } from './receipt-reader.service';
 import { MAX_RECEIPT_BYTES, ReceiptsService } from './receipts.service';
 
 @Controller()
 export class ReceiptsController {
-  constructor(private readonly receipts: ReceiptsService) {}
+  constructor(
+    private readonly receipts: ReceiptsService,
+    private readonly reader: ReceiptReaderService,
+  ) {}
+
+  /** Whether the claim form can offer to read a receipt. */
+  @Get('receipts/reading')
+  reading() {
+    return { enabled: this.reader.enabled };
+  }
+
+  /** Reads a receipt to fill in a claim. Nothing is kept. */
+  @Post('receipts/read')
+  @Roles(...FILERS)
+  @HttpCode(200)
+  @UseInterceptors(
+    FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: MAX_RECEIPT_BYTES, files: 1, fields: 5 } }),
+  )
+  read(@CurrentUser() actor: AuthUser, @UploadedFile() file: Express.Multer.File | undefined) {
+    return this.reader.read(actor, file);
+  }
 
   @Post('expenses/:id/receipts')
   @Roles(...FILERS)

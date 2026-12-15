@@ -5,13 +5,14 @@ import { api, errorMessage } from '@/lib/api';
 import type { ReadingUse } from '@/lib/types';
 import { Card, ErrorBanner, Field, Input, Spinner } from './ui';
 
-const thisMonth = () => new Date().toISOString().slice(0, 7);
 const count = (n: number) => n.toLocaleString('en-IN');
 
 /** How many receipts the company had read with Claude in a month, and by whom. Only when reading is on. */
 export function ReadingUseCard() {
   const [enabled, setEnabled] = useState(false);
   const [month, setMonth] = useState('');
+  /** The company's month now, as the API sees it in its time zone. */
+  const [current, setCurrent] = useState('');
   const [use, setUse] = useState<ReadingUse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -21,13 +22,17 @@ export function ReadingUseCard() {
 
   useEffect(() => {
     if (!enabled) return;
-    let current = true;
+    let live = true;
     setError(null);
     api<ReadingUse>(`/receipts/reading/use${month ? `?month=${month}` : ''}`)
-      .then((u) => current && setUse(u))
-      .catch((e: unknown) => current && setError(errorMessage(e)));
+      .then((u) => {
+        if (!live) return;
+        setUse(u);
+        if (!month) setCurrent(u.month);
+      })
+      .catch((e: unknown) => live && setError(errorMessage(e)));
     return () => {
-      current = false;
+      live = false;
     };
   }, [enabled, month]);
 
@@ -40,7 +45,7 @@ export function ReadingUseCard() {
         {use && ` Each person can have ${use.limits.perPersonHour} read in an hour, and the company ${count(use.limits.perCompanyDay)} in a day.`}
       </p>
       <Field label="Month" className="mt-4 max-w-xs">
-        <Input type="month" value={month || use?.month || thisMonth()} max={thisMonth()} onChange={(e) => setMonth(e.target.value)} />
+        <Input type="month" value={month || use?.month || ''} max={current || undefined} onChange={(e) => setMonth(e.target.value)} />
       </Field>
       <ErrorBanner message={error} />
       {!use ? (
@@ -48,7 +53,7 @@ export function ReadingUseCard() {
       ) : (
         <div className="mt-4 grid gap-6 sm:grid-cols-2">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-            <dt className="text-slate-600">Receipts sent</dt>
+            <dt className="text-slate-600">Readings</dt>
             <dd className="text-right font-medium tabular-nums text-slate-900">{count(use.readings)}</dd>
             <dt className="text-slate-600">Filled in a claim</dt>
             <dd className="text-right tabular-nums">{count(use.read)}</dd>
@@ -56,6 +61,12 @@ export function ReadingUseCard() {
             <dd className="text-right tabular-nums">{count(use.unreadable)}</dd>
             <dt className="text-slate-600">Did not work</dt>
             <dd className="text-right tabular-nums">{count(use.failed)}</dd>
+            {use.started > 0 && (
+              <>
+                <dt className="text-slate-600">Not finished</dt>
+                <dd className="text-right tabular-nums">{count(use.started)}</dd>
+              </>
+            )}
             <dt className="text-slate-600">Tokens in and out</dt>
             <dd className="text-right tabular-nums">
               {count(use.inputTokens)} / {count(use.outputTokens)}

@@ -3,7 +3,6 @@ import { BadRequestException, HttpException, HttpStatus, Inject, Injectable, Log
 import { AiFeature, AiOutcome, Prisma } from '@prisma/client';
 import { isRealDate, todayIn } from '../common/dates';
 import { isGstin } from '../common/gst';
-import { serializable } from '../common/serializable';
 import { oneLine } from '../common/text';
 import { APP_ENV, AppEnv, ReceiptReadingEnv } from '../config/env';
 import { MAX_AMOUNT } from '../expenses/expenses.dto';
@@ -108,8 +107,10 @@ export class ReceiptReaderService {
     const { timezone } = await this.prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { timezone: true } });
     const chosen = month ?? todayIn(timezone).slice(0, 7);
     if (!/^(19|20)\d{2}-(0[1-9]|1[0-2])$/.test(chosen)) throw new BadRequestException('Give the month as YYYY-MM');
-    const start = Prisma.sql`timezone('UTC', timezone(${timezone}, ${`${chosen}-01`}::date))`;
-    const end = Prisma.sql`timezone('UTC', timezone(${timezone}, ${`${chosen}-01`}::date + interval '1 month'))`;
+    // Midnight in the company's zone, as UTC without a zone, like "createdAt". A timestamp, not a date: from a
+    // date, Postgres would take it for midnight in UTC and move it the other way.
+    const start = Prisma.sql`timezone('UTC', timezone(${timezone}, ${`${chosen}-01`}::timestamp))`;
+    const end = Prisma.sql`timezone('UTC', timezone(${timezone}, ${`${chosen}-01`}::timestamp + interval '1 month'))`;
     const where = Prisma.sql`u."tenantId" = ${tenantId}::uuid AND u."feature" = 'RECEIPT_READING' AND u."createdAt" >= ${start} AND u."createdAt" < ${end}`;
     const [totals, people] = await this.prisma.$transaction(async (tx) => [
       await tx.$queryRaw<{ outcome: AiOutcome; n: number; input: bigint | null; output: bigint | null }[]>`
@@ -125,7 +126,8 @@ export class ReceiptReaderService {
       readings: totals.reduce((sum, t) => sum + t.n, 0),
       read: of(AiOutcome.READ),
       unreadable: of(AiOutcome.UNREADABLE),
-      failed: of(AiOutcome.FAILED) + of(AiOutcome.STARTED),
+      failed: of(AiOutcome.FAILED),
+      started: of(AiOutcome.STARTED),
       inputTokens: totals.reduce((sum, t) => sum + Number(t.input ?? 0), 0),
       outputTokens: totals.reduce((sum, t) => sum + Number(t.output ?? 0), 0),
       people: people.map((p) => ({ id: p.id, name: p.name ?? 'Someone who was removed', readings: p.n })),
@@ -246,7 +248,10 @@ export class ReceiptReaderService {
     const busy = (why: string) => new HttpException(`${why} Fill in this claim yourself, or try again later.`, HttpStatus.TOO_MANY_REQUESTS);
     this.allReads = this.allReads.filter((t) => t > now - DAY_MS);
     if (this.allReads.length >= READS_PER_DAY) throw busy('No more receipts can be read today.');
-    const id = await serializable(this.prisma, async (tx) => {
+    // Readings of one company take turns, on every server, so two cannot both take the last one. A lock of
+    // its own, not serializable(), so readings neither clash with other companies' nor wait behind approvals.
+    const id = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`ai-use:${user.tenantId}`}, 0))::text AS locked`;
       const since = (ms: number) => ({ gt: new Date(Date.now() - ms) });
       const feature = AiFeature.RECEIPT_READING;
       if ((await tx.aiUse.count({ where: { userId: user.id, feature, createdAt: since(HOUR_MS) } })) >= READS_PER_HOUR) {
@@ -326,6 +331,8 @@ export interface ReadingUse {
   unreadable: number;
   /** Including those that were refused before Claude, such as a photo that could not be made smaller. */
   failed: number;
+  /** Waiting for Claude's answer, or ended without one when an API server stopped. */
+  started: number;
   inputTokens: number;
   outputTokens: number;
   /** Who had the most read, up to ten. */

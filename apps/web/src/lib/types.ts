@@ -50,6 +50,7 @@ export interface ReadingUse {
   read: number;
   unreadable: number;
   failed: number;
+  started: number;
   inputTokens: number;
   outputTokens: number;
   people: { id: string | null; name: string; readings: number }[];

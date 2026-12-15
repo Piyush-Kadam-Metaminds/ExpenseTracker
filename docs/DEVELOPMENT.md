@@ -392,9 +392,9 @@ In production, allow the API to reach `api.anthropic.com`. Each reading costs a 
 
 ### Counting AI use
 
-Apply the migration (`ai_use`), then start the new API and the new web app. To go back, start the old API first; the table stays and is not used. It is not in the audit log, because it records use rather than a change, and it is kept for good, as the audit log is. A row is small: a year of 300 readings a day for 100 companies is about 11 million rows.
+Apply the migration (`ai_use`) at a quiet moment: its links to companies and people hold back changes to them while it runs, and it waits for long reports to finish. Then start the new API and the new web app; the new API cannot read receipts before the migration. To go back, start the old API first; the table stays and is not used. It is not in the audit log, because it records use rather than a change, and it is kept for good, as the audit log is. A row is small: a year of 300 readings a day for 100 companies is about 11 million rows.
 
-To see every company's readings of the last 30 days, as the database owner:
+To see every company's readings of the last 30 days, run this as the database owner (first `SET app.system = 'on';` if the owner is not a superuser, or it sees no rows):
 
 ```sql
 SELECT t."name", count(*) AS readings, sum(u."inputTokens") AS tokens_in, sum(u."outputTokens") AS tokens_out

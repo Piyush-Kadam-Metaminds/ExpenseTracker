@@ -120,7 +120,7 @@ describe('Adding people from a file (EMP-01)', () => {
     expect(plan.rows.map((r) => r.problems)).toEqual([
       [],
       [],
-      ['"12ab" is not a valid phone number. Use digits, with + and the country code in front if you like.', 'The cost centre CC-OLD is no longer in use.', 'There is no project "Gamma". Add it on the Organization page, or correct it in the file.'],
+      ['"12ab" is not a valid phone number. Use digits, with + and the country code in front if you like.', 'The cost centre CC-OLD is no longer in use.', 'There is no project "Gamma". Add it on the Organization page, or correct it in the file. A name with a comma, semicolon, slash or bar in it cannot be told apart from two: use the code.'],
       ['There is no cost centre "Nowhere". Add it on the Organization page, or correct it in the file.'],
     ]);
     expect(plan.rows[0]).toMatchObject({ phone: '+91 98765-43210', costCenter: { id: cc.id, name: 'Delivery' }, projects: [{ name: 'Alpha' }, { name: 'Beta' }] });
@@ -130,6 +130,17 @@ describe('Adding people from a file (EMP-01)', () => {
     const all = (await admin.agent.get('/users').expect(200)).body as (Person & { phone: string | null; costCenter: { code: string } | null; projects: { code: string }[] })[];
     expect(all.find((p) => p.email === dev)).toMatchObject({ phone: '+91 98765-43210', costCenter: { code: 'CC-100' }, projects: [{ code: 'AA' }, { code: 'BB' }] });
     expect(all.find((p) => p.email === ops)).toMatchObject({ phone: null, costCenter: { code: 'CC-100' }, projects: [] });
+
+    // A project in use comes before an old one with that code; one not in use is refused.
+    const gone = await make('/projects', { code: 'OLD', name: 'Old' });
+    const oldBeta = await make('/projects', { code: 'BETA', name: 'Beta before' });
+    for (const p of [gone, oldBeta]) await admin.agent.patch(`/projects/${p.id}`).send({ active: false }).expect(200);
+    const alpha = all.find((p) => p.email === dev)!.projects.find((p) => p.code === 'AA') as unknown as { id: string };
+    await admin.agent.patch(`/projects/${alpha.id}`).send({ active: false }).expect(200);
+    const { rows } = await check(`Name,Email,Projects\nNew,new@x.in,"Alpha, OLD, BB"\nLong,long@x.in,"${'BB, '.repeat(130)}"`);
+    expect(rows[0].problems).toEqual(['The project AA is no longer in use.', 'The project OLD is no longer in use.']);
+    expect(rows[1].problems).toContain('The projects take more than 500 characters. Give the rest on the People page after adding them.');
+    expect((await check('Name,Email,Projects\nNew,new@x.in,beta')).rows[0]).toMatchObject({ problems: [], projects: [{ name: 'Beta' }] });
   });
 
   it('finds people who are in the file twice, codes that are taken, and managers who left', async () => {

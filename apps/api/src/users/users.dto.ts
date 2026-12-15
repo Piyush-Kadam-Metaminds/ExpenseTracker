@@ -20,11 +20,11 @@ import {
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const lowerTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() : value);
 
-/** As people write it: +91 98765 43210, (020) 1234-5678. */
 /** Spaces and dots as one space, and every kind of dash as a hyphen. Empty is none. */
 export const cleanPhone = (value: unknown) => (typeof value === 'string' ? value.replace(/[\s.]+/g, ' ').replace(/[\u2010-\u2015\u2212]/g, '-').trim() || null : value);
 export const PHONE = /^(?=(?:\D*\d){6,15}\D*$)\+?[\d ()-]{6,20}$/;
 
+/** As people write it: +91 98765 43210, (020) 1234-5678. */
 const IsPhone = () => (target: object, key: string) => {
   Matches(PHONE, { message: 'That is not a valid phone number. Use digits, with + and the country code in front if you like' })(target, key);
   IsOptional()(target, key);

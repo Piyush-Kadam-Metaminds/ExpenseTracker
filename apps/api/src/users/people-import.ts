@@ -2,7 +2,7 @@ import { Role, UserStatus } from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { createHash } from 'node:crypto';
-import { FileRow, UnreadableFile } from './table-file';
+import { FileRow, MAX_CELL, UnreadableFile } from './table-file';
 import { cleanPhone, CreateUserDto, MAX_PROJECTS, PHONE } from './users.dto';
 
 /** People in one file. Each gets an email, and all are saved together. */
@@ -159,6 +159,8 @@ export function planImport([headings, ...lines]: FileRow[], people: KnownPerson[
     if (typeof costCenter === 'string') problems.push(costCenter);
     problems.push(...projects.filter((p) => typeof p === 'string'));
     if (person.projects.length > MAX_PROJECTS) problems.push(`That is more than ${MAX_PROJECTS} projects.`);
+    // Longer cells are cut, which would leave projects out or name another one.
+    if ((text.projects ?? '').length > MAX_CELL) problems.push(`The projects take more than ${MAX_CELL} characters. Give the rest on the People page after adding them.`);
     if (managerProblem) problems.push(managerProblem);
     if (roles.unknown.length > 0) {
       problems.push(`${roles.unknown.map((r) => `"${r}"`).join(', ')} is not a role. Use Employee, Manager, Finance, Admin or Auditor, with a comma between them.`);
@@ -207,10 +209,15 @@ function readHeadings(cells: string[]): { columns: Map<Column, number>; ignored:
 /** The department, cost centre or project with that code or name, or what is wrong with the text. */
 function findIn(kind: string, text: string, things: (KnownDepartment & { active?: boolean })[]): { id: string; name: string } | string {
   const same = (a: string) => a.trim().toLowerCase() === text.toLowerCase();
-  const byCode = things.filter((d) => same(d.code));
-  const found = byCode.length > 0 ? byCode : things.filter((d) => same(d.name));
+  const inUse = (list: typeof things) => list.filter((d) => d.active !== false);
+  const [byCode, byName] = [things.filter((d) => same(d.code)), things.filter((d) => same(d.name))];
+  // One in use comes before one that is not, so an old code does not hide a name in use.
+  const found = [inUse(byCode), inUse(byName), byCode, byName].find((list) => list.length > 0) ?? [];
   if (found.length > 1) return `More than one ${kind} is called "${text}". Use its exact code.`;
-  if (found.length === 0) return `There is no ${kind} "${text}". Add it on the Organization page, or correct it in the file.`;
+  if (found.length === 0) {
+    const hint = kind === 'project' ? ' A name with a comma, semicolon, slash or bar in it cannot be told apart from two: use the code.' : '';
+    return `There is no ${kind} "${text}". Add it on the Organization page, or correct it in the file.${hint}`;
+  }
   if (found[0].active === false) return `The ${kind} ${found[0].code} is no longer in use.`;
   return { id: found[0].id, name: found[0].name };
 }
@@ -238,7 +245,7 @@ const LABEL: Record<Column, string> = {
   roles: 'role',
   phone: 'phone number',
   costCenter: 'cost centre',
-  projects: 'projects',
+  projects: 'project list',
 };
 
 /** What a cell holds when its formula failed. */

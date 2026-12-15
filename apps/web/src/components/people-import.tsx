@@ -86,7 +86,7 @@ export function PeopleImport({ onAdded }: { onAdded: () => Promise<void> }) {
       </p>
       <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-500">
         <li>Department and cost centre: the name or code, as on the Organization page. A cost centre here is used in place of the department&apos;s.</li>
-        <li>Projects: their names or codes, with a comma between them.</li>
+        <li>Projects: their codes or names, with a comma between them.</li>
         <li>Manager: their email or employee code. They can be in the same file.</li>
         <li>Roles: Employee, Manager, Finance, Admin or Auditor, with a comma between them. Empty means Employee, and whoever is named as a manager becomes one.</li>
         <li>In an Excel file, only the first sheet that is not hidden is read.</li>

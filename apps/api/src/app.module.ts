@@ -14,6 +14,7 @@ import { ExpensesModule } from './expenses/expenses.module';
 import { HealthController } from './health/health.controller';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OrgModule } from './org/org.module';
+import { OverviewModule } from './overview/overview.module';
 import { PaymentsModule } from './payments/payments.module';
 import { PoliciesModule } from './policies/policies.module';
 import { PrismaModule } from './prisma/prisma.module';
@@ -52,6 +53,7 @@ class EnvModule {}
     BankDetailsModule,
     AnalyticsModule,
     AuditModule,
+    OverviewModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],

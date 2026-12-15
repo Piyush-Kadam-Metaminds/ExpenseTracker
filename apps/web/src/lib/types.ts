@@ -552,3 +552,23 @@ export interface ItReport {
   subscriptions: { items: ItSubscription[]; total: number; yearly: string; withoutYearly: number; unknown: number; cutOff: boolean };
   hardware: ItSum & { untracked: number; kinds: (ItSum & { name: string | null })[] };
 }
+
+/** A claim in the overview of open work. */
+interface OpenClaim { id: string; merchant: string; amount: string; status: ExpenseStatus; user: Ref }
+
+/** What waits for someone across the company. The lists hold the first few; the counts are of everything. */
+export interface Overview {
+  currency: string;
+  approvals: { count: number; total: string; limitHours: number; late: number; oldest: (OpenClaim & { approver: Ref | null; since: string | null; late: boolean })[] };
+  payouts: {
+    people: number;
+    claims: number;
+    total: string;
+    /** When the claim that waits longest was approved. */
+    oldest: string | null;
+    corporateCard: number;
+    batches: { count: number; total: string; late: number; next: { id: string; number: number; payDate: string; total: string; late: boolean }[] };
+  };
+  budgets: { running: number; over: number; near: number; fullest: Budget[] };
+  flagged: { count: number; newest: (OpenClaim & { reasons: string[] })[] };
+}

@@ -16,7 +16,8 @@ const QUEUE_LIMIT = 1000;
 const TX = { timeout: 30_000 };
 
 /** Approved and not being paid by a batch already. Scheduled on its own still counts. */
-const UNPAID = { status: { in: [ExpenseStatus.APPROVED, ExpenseStatus.SCHEDULED] }, payoutId: null } satisfies Prisma.ExpenseWhereInput;
+/** Approved, and neither paid nor in a batch. */
+export const UNPAID = { status: { in: [ExpenseStatus.APPROVED, ExpenseStatus.SCHEDULED] }, payoutId: null } satisfies Prisma.ExpenseWhereInput;
 
 const MODE_LABEL: Record<PayoutMode, string> = { NEFT: 'NEFT', IMPS: 'IMPS', UPI: 'UPI', CHEQUE: 'cheque', PAYROLL: 'payroll' };
 

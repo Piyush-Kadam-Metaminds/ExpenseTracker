@@ -80,6 +80,10 @@ model Tenant {
   receiptDeclarationUpTo Decimal @default(0) @db.Decimal(14, 2)
   // When an admin finished the setup guide. Until then the app points admins to it.
   setupDoneAt          DateTime?
+  // Its people can sign in with Google when their account is in this Google Workspace domain (AUTH-02).
+  googleDomain         String?  @db.VarChar(253)
+  // Its people can sign in with Microsoft when their account is in this Microsoft Entra tenant (AUTH-02).
+  entraTenantId        String?  @db.Uuid
   // The last payment batch number given out; batches count up from 1 in each company.
   lastBatchNumber      Int      @default(0)
   createdAt            DateTime @default(now())

@@ -2,17 +2,42 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useState, type FormEvent } from 'react';
+import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import { Button, Card, ErrorBanner, Field, Input } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { useRegistrationOpen } from '@/lib/registration';
-import { enter, type SignedIn } from '@/lib/redirect';
+import { enter, safeNext, type SignedIn } from '@/lib/redirect';
+import type { SsoOffered } from '@/lib/types';
+
+/** What went wrong when signing in with Google or Microsoft, by the code the API sends back. */
+const SSO_ERROR: Record<string, string> = {
+  cancelled: 'Signing in was cancelled.',
+  expired: 'That took too long, or was started in another browser. Try again.',
+  failed: 'Signing in with that account did not work. Try again, or use your password.',
+  unknown: 'There is no account here for that address. Ask your admin for an invite.',
+  'not-allowed': 'Your company does not let you sign in with that account. Use your work account, or your password.',
+  inactive: 'This account is not active, or its invite has expired. Ask your admin.',
+};
 
 function LoginForm() {
   const params = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const open = useRegistrationOpen();
+  const [offered, setOffered] = useState<SsoOffered>({ google: false, microsoft: false });
+  const sso = params.get('sso');
+  const next = params.get('next');
+
+  useEffect(() => {
+    // Back from Google or Microsoft: the API has set the session, or the step before it.
+    if (sso === 'ok') window.location.replace(safeNext(next));
+    else if (sso === 'step') window.location.replace(`/verify?next=${encodeURIComponent(safeNext(next))}`);
+    else if (sso) setError(SSO_ERROR[sso] ?? SSO_ERROR.failed);
+    api<SsoOffered>('/auth/sso').then(setOffered, () => undefined);
+  }, [sso, next]);
+
+  const providerLink = (provider: string) => `/api/auth/sso/${provider}${next ? `?next=${encodeURIComponent(next)}` : ''}`;
+  if (sso === 'ok' || sso === 'step') return <Card className="p-8"><p className="text-sm text-slate-600">Signing in…</p></Card>;
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -47,6 +72,12 @@ function LoginForm() {
           {busy ? 'Signing in…' : 'Sign in'}
         </Button>
       </form>
+      {(offered.google || offered.microsoft) && (
+        <div className="mt-6 space-y-3 border-t border-slate-200 pt-6">
+          {offered.google && <a href={providerLink('google')} className="block w-full rounded-md bg-white px-4 py-2 text-center text-sm font-medium text-slate-900 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">Sign in with Google</a>}
+          {offered.microsoft && <a href={providerLink('microsoft')} className="block w-full rounded-md bg-white px-4 py-2 text-center text-sm font-medium text-slate-900 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">Sign in with Microsoft</a>}
+        </div>
+      )}
       {open && (
         <p className="mt-6 text-center text-sm text-slate-600">
           New company?{' '}

@@ -29,6 +29,11 @@ Then:
 
 To let other companies register on your server too, set `COMPANY_REGISTRATION='open'` in `deploy/.env`, then run `docker compose up -d`. They cannot see each other. With `'closed'` nobody can register, not even the first.
 
+To let people sign in with Google or Microsoft, register an app with each and put its pair in `deploy/.env`, then run `docker compose up -d`. Each company's admin then names its Google Workspace domain or Microsoft Entra tenant on the Organization page; until then nobody of that company can sign in that way.
+
+- **Google:** in the Google Cloud console, under APIs & Services, set up the OAuth consent screen (External, with the scopes `openid`, `email` and `profile`), then create an OAuth client ID of the type Web application. Its authorised redirect URI is `https://<your domain>/api/auth/sso/google/callback`. Copy the client ID and secret into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+- **Microsoft:** in Microsoft Entra ID, under App registrations, make a new registration for accounts in any organizational directory (multitenant), with the Web redirect URI `https://<your domain>/api/auth/sso/microsoft/callback`. Under Certificates & secrets, make a client secret. Copy the Application (client) ID and the secret's value into `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`. A secret runs out after the time chosen there; put a new one in before it does.
+
 To have receipts read when people file a claim, create an API key in the Claude Console (console.anthropic.com), set `RECEIPT_READING='anthropic'` and `ANTHROPIC_API_KEY` in `deploy/.env`, then run `docker compose up -d`. Receipt files then go to Anthropic to be read, so first make sure the companies on your server agree to that; ask Anthropic about zero data retention for the key's organization. Each reading costs a few US cents. To turn it off again, set `'off'`.
 
 If the code never comes because the email address was mistyped, or someone else was first, set `'open'` the same way, register your company, and set `'first'` again. The other company stays in the database, where only its own admin could use it.

@@ -12,7 +12,7 @@ import { CategoryFieldDto, CreateCategoryDto, CreateCostCenterDto, CreateDepartm
 
 const COMPANY_SELECT = {
   id: true, name: true, legalName: true, pan: true, address: true, baseCurrency: true, fiscalYearStartMonth: true, timezone: true, setupDoneAt: true,
-  approvalSlaHours: true, emailApprovals: true, gstin: true, receiptDeclarationUpTo: true,
+  approvalSlaHours: true, emailApprovals: true, gstin: true, receiptDeclarationUpTo: true, googleDomain: true, entraTenantId: true,
 } satisfies Prisma.TenantSelect;
 const CATEGORY_SELECT = {
   id: true,

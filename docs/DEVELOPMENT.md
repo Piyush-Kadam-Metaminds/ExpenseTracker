@@ -9,6 +9,7 @@ The first slice of version 1: the foundation and the core expense loop, and the 
 | Area | What works | BRD IDs |
 | --- | --- | --- |
 | Login and registration | Company self-registration, which can be closed or kept to the first company, email + password login, 12-character minimum, 15-minute lockout after 5 failed attempts, invite emails, password reset by email, change password; a password change or reset signs out every other session | AUTH-01 (for people who register a company, or are invited to finance or as an admin), AUTH-04 (no breach check yet), AUTH-05, AUTH-06 |
+| Google and Microsoft sign-in | When the installation has an app with Google or Microsoft, people can sign in with their work account instead of a password, but only if they have an account here and only from the Google Workspace domain or Microsoft Entra tenant their admin has named on the Organization page. Someone invited can start this way without setting a password. Finance and admins still enter a code after it | AUTH-02 (no user sync from the directory yet) |
 | Two-step sign-in | Finance and admins always enter a code after their password: one we email, or from an authenticator app they set up on the account page. Everyone else can set up the app too. Ten recovery codes cover a lost phone, and another admin can reset the app on the People page. Registering a company, and accepting an invite to finance or as an admin, ends with the emailed code, so the address is known to work. Five wrong codes block signing in for 15 minutes and warn the person by email | AUTH-03 |
 | Organization | Company profile with registered name, PAN, GSTIN, address, fiscal year and time zone; departments, projects with client, billable flag, first and last day; cost centres for departments and people, shown in the Excel and CSV registers | ORG-01, ORG-04, ADM-02 |
 | Setup guide | After registering, the admin goes through company details, departments with cost centres, people, projects, categories, approvals and spending rules. Every step saves on its own and can be skipped; a line on every page leads back until the guide is finished, and it stays on the Organization page | ORG-02 |
@@ -369,6 +370,14 @@ UPDATE "Expense" SET "dayRate" = NULL WHERE "dayRate" IS NOT NULL AND "id" IN (
 );
 ```
 
+### Signing in with Google or Microsoft
+
+Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, or `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`, to offer a provider; `docs/SERVER.md` says how to get them. The redirect address to register is `WEB_APP_URL` followed by `/api/auth/sso/google/callback` or `/api/auth/sso/microsoft/callback`.
+
+- **The flow** is the authorization code flow with PKCE, a state and a nonce, kept for 10 minutes in a signed `et_sso` cookie (SameSite=Lax, so it comes back with the provider's redirect). The ID token comes straight from the provider's token endpoint over https, so its signature is not checked (OpenID Connect Core 3.1.3.7); its issuer, audience, times and nonce are.
+- **Who gets in:** someone whose address has an account here, whose company has named the Google Workspace domain (the token's `hd`, with a verified address) or the Microsoft Entra tenant (the token's `tid`) they signed in from. An email address alone proves little: anyone who runs a Microsoft directory can give an account any address. Nobody is created this way; an invited person becomes active, as with a password.
+- **Afterwards** the API answers with a page that moves on to `/login?sso=…` by itself, because after a redirect from another site browsers hold back the session cookie, which is strict. The sign-in page then goes on, to the second step for finance and admins, or says what went wrong.
+
 ### Reading receipts
 
 Set `RECEIPT_READING=anthropic` and `ANTHROPIC_API_KEY` to turn it on; `RECEIPT_READING_MODEL` picks the model (default `claude-opus-5-5`). Without them the claim form looks as before. It sends the receipt file, the company's currency, today's date and the names of its active categories to the Claude API, nothing else about the person or the company. Nothing is stored: the answer only fills in the form, and the receipt is saved with the claim as before.
@@ -481,6 +490,9 @@ These were settled by the working session and can be overruled.
 | 2026-12-11 | Invite emails go out automatically and the admin still sees the link | The admin can share it another way if mail is blocked |
 | 2026-12-11 | Row-level security uses transaction-local settings on a shared pool, not a database per tenant | Works with one pool and one schema; a dedicated database for enterprise tenants (BRD) can come later |
 | 2026-12-11 | Each standalone query runs in a short transaction that sets the tenant first | Correct with pooled connections; costs one extra round trip per query, fine at pilot scale |
+| 2026-12-17 | Signing in with Google or Microsoft needs the company to name its Google Workspace domain or Microsoft Entra tenant; a matching email address is not enough | Without it, anyone who controls a Microsoft directory, or an address at a domain that later changes hands, could sign in as someone else |
+| 2026-12-17 | Signing in with Google or Microsoft only finds people who have an account here; it creates none | Admins decide who is in the company and with which roles and manager. Creating people from the directory (user sync) can come later |
+| 2026-12-17 | Finance and admins still enter our code after Google or Microsoft | We cannot see whether the company's directory asked for a second factor, and the rule for these roles stays the same |
 | 2026-12-15 | Reading receipts is off unless the installation turns it on, and then for every company on it | Receipts go to Anthropic to be read. Whoever runs the installation decides that, and should have a data processing agreement; the BRD asks for zero data retention, which Anthropic arranges per account. A switch per company can come later |
 | 2026-12-15 | Receipts are read with `claude-opus-5-5` at low effort | The current default model; low effort keeps it near the BRD's 5 seconds. Another model is one setting away once there is a test set of real receipts to compare them on |
 | 2026-12-15 | A reading only fills in the form; it is not stored and does not mark the claim | The person checks every field before saving, so the claim says what they confirmed. Storing what was read, to measure accuracy and learn from corrections (AI-02), comes with the test set |
@@ -640,7 +652,7 @@ The pilot is planned for Friday 18 December 2026, on the web only. Items 2 to 4 
 
 1. Spending rules that need a list kept elsewhere: an asset record for each hardware purchase, a check for two tools that do the same, and paying back training when someone leaves early.
 2. AI layer: AI use counted for each company (the BRD names LLM cost as a risk), reading HEIC photos and large images (by making them smaller first), a test set of real receipts to measure accuracy, categories learned from corrections (AI-02), questions in plain language (ANL-08) and the rest of the AI section.
-3. Google and Microsoft sign-in (AUTH-02), checking new passwords against known leaks (AUTH-04), changing an email address, and freeing an address that someone registered without ever confirming it.
+3. Creating people from Google Workspace or Microsoft Entra (user sync, AUTH-02), checking new passwords against known leaks (AUTH-04), changing an email address, and freeing an address that someone registered without ever confirming it.
 4. Phone numbers, cost centres and projects in the file for adding people.
 5. Object storage with write-once retention for receipts (RCP-07), and the iOS and Android app with camera capture and cropping (RCP-02).
 6. Running it as a service: plans, seats and billing (ORG-06) and our own console (ADM-09). Open question for the product owner: should there be a limit on how many invites a company can send in a day? A new company can now invite 1,000 addresses at once, under a name it chooses.

@@ -193,6 +193,24 @@ export class AuthService {
     return this.enter({ ...user, passwordHash });
   }
 
+  /**
+   * Google or Microsoft vouched for this person, from where their company allows (see SsoService). Accepts a
+   * pending invite on the way, as setting a password would. Runs inside asSystem.
+   */
+  async enterFromProvider(userId: string): Promise<SignIn | 'inactive'> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (user.status === UserStatus.DEACTIVATED) return 'inactive';
+    if (user.status === UserStatus.INVITED) {
+      if (!user.inviteExpiresAt || user.inviteExpiresAt < new Date()) return 'inactive';
+      const accepted = await this.prisma.user.updateMany({
+        where: { id: user.id, status: UserStatus.INVITED },
+        data: { status: UserStatus.ACTIVE, inviteTokenHash: null, inviteExpiresAt: null },
+      });
+      if (accepted.count !== 1) return 'inactive';
+    }
+    return this.enter(user);
+  }
+
   async me(userId: string, tenantId: string) {
     const user = await this.prisma.user.findFirstOrThrow({
       where: { id: userId, tenantId },

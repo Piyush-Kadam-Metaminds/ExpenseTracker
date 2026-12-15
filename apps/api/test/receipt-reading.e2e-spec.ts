@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import sharp from 'sharp';
 import { gstinCheck } from '../src/common/gst';
 import { loadEnv } from '../src/config/env';
 import { ReceiptReaderService } from '../src/receipts/receipt-reader.service';
@@ -151,6 +152,39 @@ describe('Reading a receipt', () => {
     expect((await read(dev, Buffer.concat([PDF, Buffer.alloc(2 * 1024 * 1024)]), 400, 'a.pdf')).body.message).toMatch(/up to 5 pages/);
     await dev.agent.post('/receipts/read').expect(400);
     expect(reader.requests).toHaveLength(3);
+  });
+
+  it('makes a photo that is too large smaller before reading it', async () => {
+    // A phone photo of 12 megapixels on its side, with noise so that it stays large.
+    const photo = await sharp({ create: { width: 4000, height: 3000, channels: 3, background: '#ffffff', noise: { type: 'gaussian', mean: 128, sigma: 40 } } })
+      .jpeg({ quality: 80 })
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+    expect(photo.length).toBeGreaterThan(4 * 1024 * 1024);
+    reader.replies.push(answer());
+    await read(dev, photo, 200, 'photo.jpg');
+    const [file] = reader.requests[0].messages[0].content as { source: { media_type: string; data: string } }[];
+    expect(file.source.media_type).toBe('image/jpeg');
+    const sent = Buffer.from(file.source.data, 'base64');
+    expect(sent.length).toBeLessThanOrEqual((5 * 1024 * 1024 * 3) / 4);
+    // Upright, at most 2,000 pixels a side, and without the camera's details.
+    const meta = await sharp(sent).metadata();
+    expect(meta).toMatchObject({ width: 1500, height: 2000, format: 'jpeg' });
+    expect([meta.exif, meta.orientation]).toEqual([undefined, undefined]);
+
+    // A see-through PNG comes out on white.
+    const clear = await sharp({ create: { width: 1400, height: 1000, channels: 3, background: '#ffffff', noise: { type: 'gaussian', mean: 128, sigma: 60 } } }).ensureAlpha(0).png().toBuffer();
+    expect(clear.length).toBeGreaterThan(4 * 1024 * 1024);
+    reader.replies.push(answer());
+    await read(dev, clear, 200, 'clear.png');
+    const [png] = reader.requests[1].messages[0].content as { source: { media_type: string; data: string } }[];
+    const { channels } = await sharp(Buffer.from(png.source.data, 'base64')).stats();
+    expect(channels.map((c) => Math.round(c.mean))).toEqual([255, 255, 255]);
+
+    // One with more pixels than may be opened is refused.
+    const huge = Buffer.concat([await sharp({ create: { width: 6000, height: 5000, channels: 3, background: '#888888' } }).png().toBuffer(), Buffer.alloc(4 * 1024 * 1024)]);
+    expect((await read(dev, huge, 400, 'huge.png')).body.message).toMatch(/too large to read/);
+    expect(reader.requests).toHaveLength(2);
   });
 
   it('is only for people who file claims', async () => {

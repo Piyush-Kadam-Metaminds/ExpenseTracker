@@ -109,13 +109,17 @@ export class ReceiptReaderService {
     const mime = sniffReceiptType(file.buffer);
     if (!mime) throw new BadRequestException('Receipts must be JPG, PNG, HEIC or PDF files');
     if (mime === 'image/heic') throw new BadRequestException('HEIC photos cannot be read yet. Fill in the claim yourself; the receipt is still attached.');
-    if (mime !== 'application/pdf' && file.buffer.length > MAX_IMAGE_BYTES) {
-      throw new BadRequestException('This photo is too large to read. Fill in the claim yourself; the receipt is still attached.');
-    }
     if (mime === 'application/pdf' && (file.buffer.length > MAX_PDF_BYTES || pdfPages(file.buffer) > MAX_PDF_PAGES)) {
       throw new BadRequestException(`Only PDFs of up to ${MAX_PDF_PAGES} pages and 2 MB are read. Fill in the claim yourself; the receipt is still attached.`);
     }
     this.count(user);
+    let image: { mime: Exclude<ReceiptMime, 'image/heic'>; data: Buffer } = { mime, data: file.buffer };
+    if (mime !== 'application/pdf' && file.buffer.length > MAX_IMAGE_BYTES) {
+      // Counted before, as a reading: it is work for the server, even when nothing goes to Claude.
+      const smaller = await shrink(file.buffer, mime, this.logger);
+      if (!smaller) throw new BadRequestException('This photo is too large to read. Fill in the claim yourself; the receipt is still attached.');
+      image = { mime: 'image/jpeg', data: smaller };
+    }
 
     const [tenant, categories] = await Promise.all([
       this.prisma.tenant.findUniqueOrThrow({ where: { id: user.tenantId }, select: { baseCurrency: true, timezone: true, gstin: true } }),
@@ -133,7 +137,7 @@ export class ReceiptReaderService {
         {
           role: 'user',
           content: [
-            fileBlock(mime, file.buffer),
+            fileBlock(image.mime, image.data),
             {
               type: 'text',
               text: [
@@ -211,6 +215,51 @@ function recent(map: Map<string, number[]>, key: string, since: number): number[
 /** Pages that can be counted without reading the PDF properly. Those in compressed object streams are not seen, so it can be too low, never too high. */
 function pdfPages(pdf: Buffer): number {
   return pdf.toString('latin1').match(/\/Type\s*\/Page(?![a-zA-Z])/g)?.length ?? 0;
+}
+
+/** Larger than anyone needs to read a receipt, and well within what the model looks at. */
+const SHRUNK_SIDE = 2000;
+/**
+ * The most pixels a photo may have to be made smaller. A JPEG is scaled down while it is read, but a PNG is read
+ * whole, at up to 8 bytes a pixel.
+ */
+const MAX_PIXELS = { 'image/jpeg': 50_000_000, 'image/png': 25_000_000 } as const;
+
+/** One photo at a time is made smaller, on one thread, so that it cannot take the server's memory or its other work. */
+let shrinking: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const turn = shrinking.then(work, work);
+  shrinking = turn.catch(() => undefined);
+  return turn;
+}
+
+/**
+ * A photo too large to send, made smaller: upright, at most SHRUNK_SIDE pixels a side, as JPEG on white, without
+ * the camera's details such as where it was taken. Null when that is still too large or the photo cannot be opened.
+ */
+function shrink(data: Buffer, mime: keyof typeof MAX_PIXELS, logger: Logger): Promise<Buffer | null> {
+  return oneAtATime(async () => {
+    try {
+      // Loaded only here, so that the API starts even where the image library cannot.
+      const { default: sharp } = await import('sharp');
+      sharp.concurrency(1);
+      const resized = await sharp(data, { limitInputPixels: MAX_PIXELS[mime], failOn: 'error' })
+        .rotate()
+        .resize({ width: SHRUNK_SIDE, height: SHRUNK_SIDE, fit: 'inside', withoutEnlargement: true })
+        .flatten({ background: '#ffffff' })
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const { width, height, channels } = resized.info;
+      for (const quality of [85, 65]) {
+        const out = await sharp(resized.data, { raw: { width, height, channels } }).jpeg({ quality, mozjpeg: true }).toBuffer();
+        if (out.length <= MAX_IMAGE_BYTES) return out;
+      }
+      logger.warn(`A photo of ${data.length} bytes is still too large to read after making it smaller`);
+    } catch (e) {
+      logger.warn(`A photo of ${data.length} bytes could not be made smaller: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    return null;
+  });
 }
 
 function fileBlock(mime: Exclude<ReceiptMime, 'image/heic'>, data: Buffer): Anthropic.Beta.BetaContentBlockParam {

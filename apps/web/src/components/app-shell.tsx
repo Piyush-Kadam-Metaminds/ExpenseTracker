@@ -1,12 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { dropOthers, turnOffHere } from '@/lib/push';
 import { useUnreadCount } from '@/lib/notifications';
-import type { Role } from '@/lib/types';
+import type { Me, Role } from '@/lib/types';
 import { useSession } from './session';
 
 const NAV: { href: string; label: string; roles?: Role[]; only?: 'approves' | 'seesBudgets' }[] = [
@@ -23,10 +23,31 @@ const NAV: { href: string; label: string; roles?: Role[]; only?: 'approves' | 's
   { href: '/admin/audit', label: 'Audit log', roles: ['ADMIN', 'AUDITOR'] },
 ];
 
+type Area = Pick<(typeof NAV)[number], 'href' | 'roles' | 'only'>;
+
+// The pages under the menu's entries, and the admin pages it has no entry for (setup, bank file).
+const AREAS: Area[] = [...NAV, { href: '/admin', roles: ['ADMIN', 'AUDITOR'] }];
+
+/**
+ * Whether the menu would show the area a page belongs to. After a session ends on a page, the next
+ * person to sign in on that browser is sent back to it; one it is not theirs to see goes to My expenses
+ * instead of showing "You do not have permission for this action".
+ */
+function canOpen(pathname: string, me: Me, has: (...roles: Role[]) => boolean): boolean {
+  const area = AREAS.filter((a) => pathname === a.href || pathname.startsWith(`${a.href}/`)).sort((a, b) => b.href.length - a.href.length)[0];
+  return !area || ((!area.roles || has(...area.roles)) && (!area.only || me[area.only]));
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const { me, has } = useSession();
   const pathname = usePathname();
+  const router = useRouter();
   const unread = useUnreadCount(pathname);
+  const allowed = canOpen(pathname, me, has);
+
+  useEffect(() => {
+    if (!allowed) router.replace('/expenses');
+  }, [allowed, router]);
 
   useEffect(() => {
     void dropOthers();
@@ -96,7 +117,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           Your company is not set up yet. <Link href="/admin/setup" className="font-medium underline">Go on with the setup</Link>
         </p>
       )}
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">{allowed ? children : null}</main>
     </div>
   );
 }

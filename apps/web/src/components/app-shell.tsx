@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { dropOthers, turnOffHere } from '@/lib/push';
@@ -23,10 +23,33 @@ const NAV: { href: string; label: string; roles?: Role[]; only?: 'approves' | 's
   { href: '/admin/audit', label: 'Audit log', roles: ['ADMIN', 'AUDITOR'] },
 ];
 
+type Area = { href: string; roles?: Role[] };
+
+// The pages under the menu's entries, and the admin pages it has no entry for: setup, and the bank file,
+// which finance and auditors also read. The most specific match counts.
+const AREAS: Area[] = [...NAV, { href: '/admin', roles: ['ADMIN', 'AUDITOR'] }, { href: '/admin/bank-file', roles: ['ADMIN', 'FINANCE', 'AUDITOR'] }];
+
+/**
+ * Whether the person's roles allow the area a page belongs to. After a session ends on a page, the next
+ * person to sign in on that browser is sent back to it; one their roles do not allow goes to My expenses
+ * instead of showing "You do not have permission for this action". `approves` and `seesBudgets` are left
+ * out: they are read once at sign-in and can become true meanwhile, and those pages refuse nobody.
+ */
+function canOpen(pathname: string, has: (...roles: Role[]) => boolean): boolean {
+  const area = AREAS.filter((a) => pathname === a.href || pathname.startsWith(`${a.href}/`)).sort((a, b) => b.href.length - a.href.length)[0];
+  return !area?.roles || has(...area.roles);
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const { me, has } = useSession();
   const pathname = usePathname();
+  const router = useRouter();
   const unread = useUnreadCount(pathname);
+  const allowed = canOpen(pathname, has);
+
+  useEffect(() => {
+    if (!allowed) router.replace('/expenses');
+  }, [allowed, router]);
 
   useEffect(() => {
     void dropOthers();
@@ -96,7 +119,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           Your company is not set up yet. <Link href="/admin/setup" className="font-medium underline">Go on with the setup</Link>
         </p>
       )}
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">{allowed ? children : null}</main>
     </div>
   );
 }
